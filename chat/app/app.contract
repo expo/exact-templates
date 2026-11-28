@@ -1,4 +1,4 @@
-use Message, Thread, Window, ChosenMessage, Found, Change, Viewport, Time, Canvas, Ink, Secondary, CardRow, CardTile, CardGlyph, Avatar, Initials, fade, Page, margin, timeTravel from "./types.contract"
+use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, CardRow, CardTile, CardGlyph, Avatar, Initials, fade, Page, margin, timeTravel from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
 use Composer, ChoiceBar from "./composer.contract"
 use EmptyState from "exact:content"
@@ -9,6 +9,10 @@ use EmptyState from "exact:content"
 routes nav
   inbox "/"
     thread "/conversations/:id"
+
+// How many conversations the list loads first, and how many more each time it
+// reaches its end: more than a screen holds
+fn inboxPage(): number = 50
 
 component ExactChat
   // The draft and reply of `editing`, the conversation being written in;
@@ -87,9 +91,9 @@ component ExactChat
   state dragging = false
   state dragThread = ""
   // The part of the open conversation its transcript shows: its latest
-  // messages, which the list answers with it, until the
-  // reader reaches the first; then a window of the conversation, between
-  // these cursors, which loads more at each edge it reaches
+  // messages (`recent`), until the reader reaches the first; then a window of
+  // the conversation, between these cursors, which loads more at each edge it
+  // reaches
   state windowStart = ""
   state windowEnd = ""
   // The conversation last opened, kept across launches. Beside the list one
@@ -100,28 +104,50 @@ component ExactChat
   state leftOpen = false persist
   resource viewport = exactViewport() as shape Viewport
   resource wall = exactTime() as shape Time
-  resource inbox = loadInbox() as shape Thread[] else empty()
+  // The list's first conversations, the most recent first, which a launch
+  // shows from the last launch's answer until the store answers; then more,
+  // each time the list reaches its end (`moreConversations`)
+  resource inbox = loadInbox(0, inboxPage()) as shape Thread[] else empty()
+  state moreRows = 0
+  resource moreThreads = loadInbox(inboxPage(), moreRows) when moreRows > 0 as shape Thread[] else empty() transient
+  derive listed = inbox.map(t => t.id)
+  derive threads = inbox.concat(moreThreads.filter(t => not listed.includes(t.id)))
+  // The conversations a row can be pressed on: the list's, and a search's
+  // the list has not loaded
+  derive known = threads.concat(shown.filter(t => not threads.map(l => l.id).includes(t.id)))
+  // The latest messages of the open conversation, else of the one last
+  // opened, apart from the list: a launch shows the last launch's answer for
+  // that one from its first frame, before the store answers, and reopens it
+  // (`reopen`)
+  derive recentId = openId != "" ? openId : selected
+  resource recent = loadTranscript(recentId, "", "") as shape Window else empty()
   derive windowed = windowStart != "" or windowEnd != ""
-  resource window = loadTranscript(windowed ? openId : "", windowStart, windowEnd) as shape Window else empty()
-  // The messages a search finds, the newest first
-  resource matches = searchMessages(query.trim()) as shape Found[] else empty()
-  mutation changed as shape Change queue refreshes inbox, matches, window then afterChange
+  resource window = loadTranscript(windowed ? openId : "", windowStart, windowEnd) as shape Window else empty() transient
+  // The conversation the list's long-press menu peeks at
+  resource peekRows = loadTranscript(peeked, "", "") when peeked != "" as shape Window else empty() transient
+  // The conversations and messages a search finds, the most recent first
+  resource matches = searchMessages(query.trim()) as shape Search else empty() transient
+  mutation changed as shape Change queue refreshes inbox, moreThreads, recent, window, peekRows, matches then afterChange
   mutation drafted as shape Change queue refreshes inbox
   derive openId = top(nav).name == "thread" ? top(nav).params.id : ""
   // How far the transcript's drag has moved its balloons, in the conversation it began in (`timeTravel`)
   derive times = dragThread == openId ? timeTravel(pull) : 0
-  derive conversation = match inbox.filter(t => t.id == openId).at(0) { case some(t) => t, case none => Thread(id="", name="", short="", initials="", phone="", email="", draft="", reply="", serial=0, count=0, recent=[], hasEarlier=false, earlier="") }
+  // The open conversation: the list's row, whose draft each key refreshes,
+  // else its transcript's, for one the list has not loaded
+  derive hasRecent = recent.contact == openId and openId != ""
+  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", draft="", reply="", latestAt=0, latestBody="") }
+  derive latestRows = hasRecent ? recent.rows : []
   // The messages the transcript shows: the window's once it has answered,
   // else the latest; and whether they reach the conversation's end
-  derive loaded = windowed and window.contact == openId and window.rows.length > 0 ? window.rows : conversation.recent
+  derive loaded = windowed and window.contact == openId and window.rows.length > 0 ? window.rows : latestRows
   derive atEnd = not windowed or window.contact != openId or not window.hasLater
   derive draft = editing == openId ? editedDraft : conversation.draft
   derive reply = editing == openId ? editedReply : conversation.reply
   derive now = wall.epochAtZero + elapsed
   derive needle = query.trim().toLowerCase()
-  // The conversations a search finds by name; its messages are `matches`
-  derive shown = inbox.filter(t => needle == "" or t.name.toLowerCase().includes(needle))
-  derive noResults = needle != "" and shown.length == 0 and matches.length == 0 and not pending(matches)
+  // The conversations a search finds by name, and the messages by their text
+  derive shown = matches.threads
+  derive noResults = needle != "" and shown.length == 0 and matches.found.length == 0 and not pending(matches)
   derive composerHeight = max(60, min(263.158, viewport.height * 0.45))
   // A one-line balloon's corners: half its height
   derive balloonRadius = (bodySize * 1.193359 + 20) / 2
@@ -178,10 +204,10 @@ component ExactChat
     if flightPhase == 0
       if not atEnd
         latest()
-      let newest = match (atEnd ? transcript : conversation.recent).at(-1) { case some(m) => m.id, case none => "" }
+      let newest = match (atEnd ? transcript : latestRows).at(-1) { case some(m) => m.id, case none => "" }
       if newest != ""
         scrollIntoView("transcript", newest, block="end")
-  // The conversation's latest messages, which the list answers with it
+  // The conversation's latest messages
   action latest
     windowStart = ""
     windowEnd = ""
@@ -193,8 +219,8 @@ component ExactChat
       if window.hasEarlier
         windowStart = window.earlier
         windowEnd = window.earlierEnd
-    else if conversation.hasEarlier
-      windowStart = conversation.earlier
+    else if hasRecent and recent.hasEarlier
+      windowStart = recent.earlier
       windowEnd = ""
   // The reader reached the last row shown, not the conversation's: the 50
   // after it
@@ -203,7 +229,8 @@ component ExactChat
       windowEnd = window.later
       windowStart = window.laterStart
   action send
-    if draft.trim() != "" and not pending(changed)
+    // The id the send saves it with counts on the transcript's answer
+    if draft.trim() != "" and not pending(changed) and hasRecent
       submitted = draft
       submittedReply = reply
       elapsed = performanceNow()
@@ -212,8 +239,8 @@ component ExactChat
       pull = 0
       dragging = false
       // The id the send saves it with: the data module's overlay shows its
-      // row from this commit, before the file has it
-      let id = `sent-${conversation.serial + 1}`
+      // row from this commit, before the store has it
+      let id = `sent-${recent.serial + 1}`
       flightId = id
       flightAt = performanceNow()
       flightRise = 0
@@ -478,6 +505,19 @@ component ExactChat
   // for one no `follow` opened (a link the app opened at), and idempotent
   task opened when top(nav).name == "thread" key=top(nav).params.id
     after(1, noteOpened)
+  // The list's end came within 1,000 points of its port, about a screen: the
+  // next page, while the last one it asked for came back full; that one again
+  // where it failed. A plain list
+  // has no `reachend`, and a marker's `intersect` in a native list's last
+  // row reports it in view as each page lands
+  action listScrolled(x: number, y: number, e: ScrollEvent)
+    if needle == "" and e.scrollHeight - e.scrollTop - e.clientHeight < 1000
+      moreConversations()
+  action moreConversations
+    if moreRows > 0 and failed(moreThreads)
+      refresh moreThreads
+    else if (moreRows == 0 and inbox.length == inboxPage()) or (moreRows > 0 and moreThreads.length == moreRows)
+      moreRows = moreRows + inboxPage()
   action noteOpened
     if top(nav).name == "thread"
       selected = top(nav).params.id
@@ -495,15 +535,16 @@ component ExactChat
   // iPad turned sideways and a large iPhone's landscape split there, and no
   // phone opens a conversation over its list but the one it was left in
   // (`leftOpen`). An upright iPad, which splits narrower, shows the
-  // platform's empty detail instead, or that conversation
-  task select when (viewport.width >= 900 or leftOpen) and top(nav).name == "inbox" and inbox.length > 0
+  // platform's empty detail instead, or that conversation. The conversation
+  // last opened opens without waiting for the store; only the newest waits
+  // for the list
+  task select when (viewport.width >= 900 or leftOpen) and top(nav).name == "inbox" and (selected != "" or inbox.length > 0)
     after(1, reopen)
   action reopen
     if top(nav).name == "inbox"
-      let last = match inbox.filter(t => t.id == selected).at(0) { case some(t) => t.id, case none => "" }
       let newest = match inbox.at(0) { case some(t) => t.id, case none => "" }
       // A phone with nothing to restore stays at the list
-      let id = last != "" ? last : (viewport.width >= 900 ? newest : "")
+      let id = selected != "" ? selected : (viewport.width >= 900 ? newest : "")
       if id != ""
         follow(path("thread", id))
 
@@ -590,7 +631,7 @@ component ExactChat
                         Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
                       else
                         MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId)
-            if failed(inbox)
+            if failed(recent)
               text "The saved conversation could not be read. Use Conversation options to reset it." testId="load-error" color="-exact-system-red" font="-exact-footnote" padding=16 padding-left=`${margin(platform, "left")}` padding-right=`${margin(platform, "right")}`
             // The bottom edge of the box the flight is placed in, which the
             // send measures it from
@@ -624,10 +665,10 @@ component ExactChat
               h1 "Chats"
               input type="search" value=query input=searchChats placeholder="Search" aria-label="Search conversations" testId="search"
             column flex=1 min-height=0 position="relative" display="flex" flex-direction="column" resize=listResized
-              list appearance="auto" listStyle="plain" flex=1 min-height=0
+              list appearance="auto" listStyle="plain" scroll=listScrolled flex=1 min-height=0
                 if needle == ""
                   section
-                    for person in inbox key=person.id
+                    for person in threads key=person.id
                       ConversationRow(person=person, now=now, utcOffset=wall.utcOffset, large=viewport.accessibilityTextSize, peek=peek, card=card)
                 // Searching: the conversations whose name matches, then the
                 // messages whose text does
@@ -637,11 +678,11 @@ component ExactChat
                       text "Conversations"
                     for person in shown key=person.id
                       ConversationRow(person=person, now=now, utcOffset=wall.utcOffset, large=viewport.accessibilityTextSize, peek=peek, card=card)
-                if needle != "" and matches.length > 0
+                if needle != "" and matches.found.length > 0
                   section
                     header
                       text "Messages"
-                    for f in matches key=f.key
+                    for f in matches.found key=f.key
                       // A message found, as the platform shows one: its
                       // conversation's avatar, name and date over its text
                       // in a balloon, trimmed around the match, which is in
@@ -679,9 +720,9 @@ component ExactChat
       // The peek: the conversation's latest balloons, which open it, and
       // what can be done to it
       column id="conversation-peek" popover="auto" role="menu"
-        for thread in inbox.filter(t => t.id == peeked) key=thread.id
+        for thread in known.filter(t => t.id == peeked) key=thread.id
           button contextPreview=true press=follow(path("thread", thread.id)) popovertarget="conversation-peek" popovertargetaction="hide" aria-label=`Open ${thread.name}` testId="peek-preview" display="flex" flex-direction="column" justify-content="flex-end" width="18.823529rem" padding-top=12 padding-bottom=12 box-sizing="border-box" class=Canvas
-            for m in thread.recent.slice(-5) key=m.id
+            for m in (peekRows.contact == peeked ? peekRows.rows : []).slice(-5) key=m.id
               row justify-content=(m.mine ? "flex-end" : "flex-start") padding-left=12 padding-right=12 padding-top=2 padding-bottom=(m.endsRun ? 8 : 2)
                 box max-width="80%"
                   Balloon(body=m.body, labelledBy="", mine=m.mine, tail=m.endsRun, bodySize=bodySize, identifier=`peek-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), reply=replyTo(m.body))
@@ -712,7 +753,7 @@ component ExactChat
       // their name 12 after it, over the actions their details allow, in the
       // platform's order. The card and Message open the conversation.
       column id="person-card" popover="auto" role="menu"
-        for person in inbox.filter(t => t.id == carded) key=person.id
+        for person in known.filter(t => t.id == carded) key=person.id
           button contextPreview=true press=follow(path("thread", person.id)) popovertarget="person-card" popovertargetaction="hide" aria-label=`Open ${person.name}` testId="person-card" display="flex" align-items="center" gap=12 padding="12px 16px 12px 12px" width=(platform == "web" or platform == "linux" or platform == "windows" ? "100%" : (listWidth > 0 ? `${listWidth - 32}px` : "288px")) box-sizing="border-box" class=Canvas
             column width=60 height=60 border-radius=30 align-items="center" justify-content="center" class=Avatar
               text person.initials font-size=26.6667 class=Initials
@@ -782,5 +823,5 @@ component ConversationRow
       // Yesterday, the weekday this week, else the date
       row align-items="baseline" gap=8
         text person.name font="-exact-headline" flex=1 min-width=0 line-clamp=1
-        text (match person.recent.at(-1) { case some(m) => formatDay(m.at, now, utcOffset, "list"), case none => "" }) testId=`sent-${person.id}` font="-exact-subheadline" class=Secondary flex-shrink=0
-      text (match person.recent.at(-1) { case some(m) => m.body, case none => "" }) font="-exact-subheadline" line-clamp=2 class=Secondary
+        text (person.latestAt > 0 ? formatDay(person.latestAt, now, utcOffset, "list") : "") testId=`sent-${person.id}` font="-exact-subheadline" class=Secondary flex-shrink=0
+      text person.latestBody font="-exact-subheadline" line-clamp=2 class=Secondary

@@ -1,50 +1,146 @@
 import { describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { answer, overlay } from './app.ts';
 import { earlierMessages, kept, loadMore, seedConversation, seedStore, snippet, viewing } from './model.ts';
 
 describe('conversation storage', () => {
-  const thread = async (memory, id) => (await answer('loadInbox', [], {}, memory.api)).find((item) => item.id === id);
+  const list = (memory, offset = 0, limit = 50) => answer('loadInbox', [offset, limit], {}, memory.api);
+  const thread = async (memory, id) => (await list(memory)).find((item) => item.id === id);
   const transcript = (memory, id, start = '', end = '') => answer('loadTranscript', [id, start, end], {}, memory.api);
 
   test('a send preserves line breaks and replies, and IDs survive deletion', async () => {
     const memory = storage();
     const first = await answer('command', ['send', 'alex', 'First line\nSecond line', 'A quoted message', 1000], {}, memory.api);
     expect(first).toEqual({ id: 'sent-1', error: '' });
-    const saved = await thread(memory, 'alex');
-    expect(saved.recent.at(-1)).toMatchObject({ body: 'First line\nSecond line', reply: 'A quoted message' });
+    const saved = await transcript(memory, 'alex');
+    expect(saved.rows.at(-1)).toMatchObject({ body: 'First line\nSecond line', reply: 'A quoted message', last: true });
     await answer('command', ['delete', 'alex', first.id, '', 1001], {}, memory.api);
     const next = await answer('command', ['receive', 'alex', 'A new reply', '', 1002], {}, memory.api);
     expect(next.id).toBe('received-2');
   });
 
-  test('the sources that answer together at launch read the saved files once', async () => {
-    const memory = storage(JSON.stringify(seedStore()));
-    const [threads, part] = await Promise.all([answer('loadInbox', [], {}, memory.api), transcript(memory, 'alex'), answer('searchMessages', ['coffee'], {}, memory.api)]);
-    expect(threads).toHaveLength(3);
+  test('the list reads only its conversations\' rows, and a transcript only its window', async () => {
+    const memory = storage();
+    const threads = await list(memory);
+    expect(threads.map((item) => item.id)).toEqual(['alex', 'priya', 'jordan']);
+    expect(threads[0]).toEqual({
+      id: 'alex', name: 'Alex Morgan', short: 'Alex', initials: 'AM', phone: '+1-415-555-0101', email: 'alex.morgan@mail.example',
+      draft: '', reply: '', latestAt: 1_792_694_460_000 + 11 * 25_000, latestBody: 'See you there 🙂',
+    });
+    expect(memory.read.some((sql) => /\bmessages\b/.test(sql))).toBe(false);
+    memory.read = [];
+    const part = await transcript(memory, 'alex');
     expect(part.rows.at(-1).id).toBe('seed-12');
-    // The conversations' file and the drafts' file
-    expect(memory.reads).toBe(2);
+    expect(part.thread).toEqual(threads[0]);
+    // Each read of messages is bounded, whatever the conversation's length
+    expect(memory.read.filter((sql) => /\bFROM messages\b/.test(sql)).every((sql) => /\bLIMIT\b|\bid = \?/.test(sql))).toBe(true);
   });
 
-  test('a failed atomic write leaves the previous conversation intact', async () => {
-    const initial = JSON.stringify(seedStore());
-    const memory = storage(initial);
+  test('a conversation\'s latest messages answer at once once read, and from the store again after a change to it', async () => {
+    const memory = storage();
+    await transcript(memory, 'priya');
+    expect(transcript(memory, 'priya')).not.toBeInstanceOf(Promise);
+    // A window the reader scrolled to is read each time
+    expect(transcript(memory, 'priya', '0|seed-1')).toBeInstanceOf(Promise);
+    await answer('command', ['send', 'priya', 'Hi', '', 1_792_700_000_000], {}, memory.api);
+    const read = transcript(memory, 'priya');
+    expect(read).toBeInstanceOf(Promise);
+    expect((await read).rows.at(-1).body).toBe('Hi');
+  });
+
+  test('a draft keeps its conversation\'s latest messages held, with the draft', async () => {
+    const memory = storage();
+    await transcript(memory, 'priya');
+    await answer('command', ['draft', 'priya', 'Half written', 'Morning! Did the package arrive?', 1000], {}, memory.api);
+    const held = transcript(memory, 'priya');
+    expect(held).not.toBeInstanceOf(Promise);
+    expect(held.thread).toMatchObject({ draft: 'Half written', reply: 'Morning! Did the package arrive?' });
+  });
+
+  test('the list\'s first page reads its conversations\' latest messages ahead', async () => {
+    const memory = storage();
+    await list(memory);
+    for (let turn = 0; turn < 100 && transcript(memory, 'jordan') instanceof Promise; turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(['alex', 'priya', 'jordan'].map((id) => transcript(memory, id) instanceof Promise)).toEqual([false, false, false]);
+  });
+
+  test('the list answers a page at a time, the most recent first', async () => {
+    const memory = storage();
+    expect((await list(memory, 0, 2)).map((item) => item.id)).toEqual(['alex', 'priya']);
+    expect((await list(memory, 2, 2)).map((item) => item.id)).toEqual(['jordan']);
+  });
+
+  test('thousands of conversations load a page at a time, each page by the index on the latest message', async () => {
+    const memory = storage();
+    await list(memory);
+    const insert = memory.db.query("INSERT INTO conversations (id, name, short, initials, phone, email, serial, draft, reply, latest_at, latest_body) VALUES (?, ?, ?, ?, '', '', 0, '', '', ?, ?)");
+    memory.db.transaction(() => {
+      for (let index = 0; index < 2000; index += 1) {
+        insert.run(`person-${index}`, `Person ${index}`, `P${index}`, 'P', 1_700_000_000_000 + index, `Message ${index}`);
+      }
+    })();
+    const pages = [];
+    for (let offset = 0; offset < 2003; offset += 50) {
+      pages.push(...(await list(memory, offset, 50)).map((item) => item.id));
+    }
+    expect(pages).toHaveLength(2003);
+    expect(new Set(pages).size).toBe(2003);
+    expect(pages.slice(0, 4)).toEqual(['alex', 'priya', 'jordan', 'person-1999']);
+    const plan = memory.db.query('EXPLAIN QUERY PLAN SELECT id FROM conversations ORDER BY latest_at DESC, id LIMIT 50 OFFSET 0').all();
+    expect(plan.map((step) => step.detail).join(' ')).toContain('conversations_by_latest');
+  });
+
+  test('a failed write leaves the previous conversation intact', async () => {
+    const memory = storage();
+    const before = await transcript(memory, 'alex');
     memory.failWrites = true;
     const reply = await answer('command', ['send', 'alex', 'Keep this draft', '', 1000], {}, memory.api);
     expect(reply.id).toBe('');
     expect(reply.error).toContain('Your draft is kept; try again.');
-    expect(memory.contents).toBe(initial);
+    memory.failWrites = false;
+    expect(await transcript(memory, 'alex')).toEqual(before);
+  });
+
+  test('a fill cut short is made again from the start at the next open', async () => {
+    const store = seedStore();
+    store.conversations.alex.messages.unshift(...earlierMessages(2000));
+    const memory = storage({ 'app:/data/conversation.json': JSON.stringify(store) });
+    // The schema's transaction and the first of Alex's messages' land, then the device fails
+    memory.transactionsLeft = 2;
+    await expect(list(memory)).rejects.toThrow('The storage device is full');
+    expect(memory.files.has('app:/data/conversation.json')).toBe(true);
+    memory.transactionsLeft = Infinity;
+    expect((await list(memory)).map((item) => item.id)).toEqual(['alex', 'priya', 'jordan']);
+    expect(memory.db.query("SELECT count(*) AS n FROM messages WHERE conversation = 'alex'").get().n).toBe(2012n);
+    expect((await transcript(memory, 'alex')).rows.at(-1).id).toBe('seed-12');
+  });
+
+  test('files of earlier versions are imported once, with their drafts, and then removed', async () => {
+    const store = seedStore();
+    store.conversations.priya.messages.push({ id: 'sent-1', body: 'Saved before', mine: true, at: 1_792_700_000_000, reply: '', receipt: '' });
+    store.conversations.priya.serial = 1;
+    const memory = storage({
+      'app:/data/conversation.json': JSON.stringify(store),
+      'app:/data/drafts.json': JSON.stringify({ version: 1, drafts: { jordan: { draft: 'Half written', reply: '' } } }),
+    });
+    expect(await thread(memory, 'priya')).toMatchObject({ latestBody: 'Saved before' });
+    expect(await thread(memory, 'jordan')).toMatchObject({ draft: 'Half written' });
+    expect([...memory.files.keys()]).toEqual([]);
+    expect(await answer('command', ['send', 'priya', 'Next', '', 1_792_700_010_000], {}, memory.api)).toEqual({ id: 'sent-2', error: '' });
   });
 
   test('unreadable saved data is preserved until an explicit reset', async () => {
-    const memory = storage('{invalid json');
-    await expect(answer('loadInbox', [], {}, memory.api)).rejects.toThrow();
+    const memory = storage({ 'app:/data/conversation.json': '{invalid json' });
+    await expect(list(memory)).rejects.toThrow();
     const refused = await answer('command', ['send', 'alex', 'Do not overwrite', '', 1000], {}, memory.api);
     expect(refused.error).not.toBe('');
-    expect(memory.contents).toBe('{invalid json');
+    expect(memory.files.get('app:/data/conversation.json')).toBe('{invalid json');
     const reset = await answer('command', ['reset', 'alex', '', '', 1000], {}, memory.api);
     expect(reset.error).toBe('');
-    expect((await thread(memory, 'alex')).count).toBe(12);
+    expect(memory.files.has('app:/data/conversation.json')).toBe(false);
+    expect((await transcript(memory, 'alex')).rows).toHaveLength(12);
   });
 
   test('prepending history is idempotent and preserves the newest messages', async () => {
@@ -52,14 +148,19 @@ describe('conversation storage', () => {
     await answer('command', ['send', 'alex', 'The newest message', '', 1000], {}, memory.api);
     await answer('command', ['history', 'alex', '', '', 1001], {}, memory.api);
     await answer('command', ['history', 'alex', '', '', 1002], {}, memory.api);
-    const saved = await thread(memory, 'alex');
-    expect(saved.count).toBe(253);
-    expect(saved.recent).toHaveLength(viewing);
-    expect(saved.recent.at(-1).body).toBe('The newest message');
+    const latest = await transcript(memory, 'alex');
+    expect(latest.rows).toHaveLength(viewing);
+    expect(latest.rows.at(-1).body).toBe('The newest message');
+    expect(latest.hasEarlier).toBe(true);
+    // The whole conversation: 240 earlier messages, 12 seeded and the one sent
+    const whole = await transcript(memory, 'alex', '0|history-0', '');
+    expect(whole.rows).toHaveLength(253);
+    expect(whole.rows[0]).toMatchObject({ id: 'history-0', stamped: true });
     // The last of the earlier messages and the first seeded one, decorated as their neighbours say
-    const seam = await transcript(memory, 'alex', saved.earlier);
-    expect(seam.rows[239 - (253 - viewing - loadMore)].endsRun).toBe(true);
-    expect(seam.rows[240 - (253 - viewing - loadMore)].stamped).toBe(true);
+    expect(whole.rows[239].endsRun).toBe(true);
+    expect(whole.rows[240].stamped).toBe(true);
+    const seam = await transcript(memory, 'alex', latest.earlier);
+    expect(seam.rows[0].id).toBe(whole.rows[253 - viewing - loadMore].id);
   });
 
   test('a transcript opens at its latest messages and loads more at each edge, holding at most its window', async () => {
@@ -68,9 +169,8 @@ describe('conversation storage', () => {
     const alex = store.conversations.alex;
     const older = earlierMessages(2 * kept);
     store.conversations.alex = { ...alex, messages: [...older, ...alex.messages] };
-    const memory = storage(JSON.stringify(store));
+    const memory = storage({ 'app:/data/conversation.json': JSON.stringify(store) });
     const latest = await transcript(memory, 'alex');
-    expect(latest.count).toBe(older.length + alex.messages.length);
     expect(latest.rows).toHaveLength(viewing);
     expect(latest.rows.at(-1).last).toBe(true);
     expect([latest.hasEarlier, latest.hasLater]).toEqual([true, false]);
@@ -109,29 +209,37 @@ describe('conversation storage', () => {
     expect(after.rows[0].at).toBeLessThanOrEqual(before.rows[0].at);
   });
 
-  test('each person has a conversation, the most recent first', async () => {
+  test('each person has a conversation, the most recent first, and its latest message follows a send and a delete', async () => {
     const memory = storage();
-    const people = await answer('loadInbox', [], {}, memory.api);
-    expect(people.map((item) => item.id)).toEqual(['alex', 'priya', 'jordan']);
     await answer('command', ['send', 'jordan', 'On my way', '', 1_792_700_000_000], {}, memory.api);
-    const after = await answer('loadInbox', [], {}, memory.api);
+    const after = await list(memory);
     expect(after.map((item) => item.id)).toEqual(['jordan', 'alex', 'priya']);
-    expect(after[0].recent.at(-1).body).toBe('On my way');
-    expect(after[1].count).toBe(12);
+    expect(after[0]).toMatchObject({ latestBody: 'On my way', latestAt: 1_792_700_000_000 });
+    await answer('command', ['delete', 'jordan', 'sent-1', '', 1_792_700_001_000], {}, memory.api);
+    expect((await list(memory)).map((item) => item.id)).toEqual(['alex', 'priya', 'jordan']);
+    expect(await thread(memory, 'jordan')).toMatchObject({ latestBody: 'Perfect, see you then!' });
   });
 
-  test('a draft is saved apart from the messages, with its conversation alone, and a reset leaves the others', async () => {
+  test('the list carries a long latest message\'s first 280 characters', async () => {
+    const memory = storage();
+    const long = '🙂'.repeat(300);
+    await answer('command', ['send', 'jordan', long, '', 1_792_700_000_000], {}, memory.api);
+    expect((await thread(memory, 'jordan')).latestBody).toBe('🙂'.repeat(280));
+    expect((await transcript(memory, 'jordan')).rows.at(-1).body).toBe(long);
+  });
+
+  test('a draft is saved with its conversation alone, and a reset leaves the others', async () => {
     const memory = storage();
     await answer('command', ['draft', 'priya', 'Half written', 'Morning! Did the package arrive?', 1000], {}, memory.api);
-    expect(memory.contents).toBeUndefined();
-    expect(JSON.parse(memory.files.get('app:/data/drafts.json')).drafts.priya.draft).toBe('Half written');
-    expect(await thread(fresh(memory), 'priya')).toMatchObject({ draft: 'Half written' });
+    expect(await thread(fresh(memory), 'priya')).toMatchObject({ draft: 'Half written', reply: 'Morning! Did the package arrive?' });
+    expect((await transcript(memory, 'priya')).thread).toMatchObject({ draft: 'Half written' });
     await answer('command', ['send', 'alex', 'Hello', '', 1001], {}, memory.api);
-    expect(await thread(memory, 'priya')).toMatchObject({ draft: 'Half written', reply: 'Morning! Did the package arrive?' });
+    expect(await thread(memory, 'priya')).toMatchObject({ draft: 'Half written' });
     expect(await thread(memory, 'alex')).toMatchObject({ draft: '', reply: '' });
     await answer('command', ['reset', 'priya', '', '', 1002], {}, memory.api);
     expect(await thread(memory, 'priya')).toMatchObject({ draft: '' });
-    expect((await thread(memory, 'alex')).recent.at(-1).body).toBe('Hello');
+    expect((await transcript(memory, 'priya')).rows).toHaveLength(seedConversation('priya').messages.length);
+    expect(await thread(memory, 'alex')).toMatchObject({ latestBody: 'Hello' });
   });
 
   test('writes that overlap are applied in turn', async () => {
@@ -140,53 +248,59 @@ describe('conversation storage', () => {
       answer('command', ['draft', 'alex', 'Typing', '', 1000], {}, memory.api),
       answer('command', ['send', 'alex', 'Sent', '', 1001], {}, memory.api),
     ]);
-    const alex = await thread(memory, 'alex');
-    expect(alex.draft).toBe('Typing');
-    expect(alex.recent.at(-1).body).toBe('Sent');
+    const alex = await transcript(memory, 'alex');
+    expect(alex.thread.draft).toBe('Typing');
+    expect(alex.rows.at(-1).body).toBe('Sent');
   });
 
   test('a file of the first version becomes the conversation with Alex', async () => {
     const first = seedConversation('alex');
     first.messages.push({ id: 'sent-1', body: 'Kept', mine: true, at: 1000, reply: '', stamp: '', receipt: '' });
     first.serial = 1;
-    const memory = storage(JSON.stringify(first));
-    expect((await thread(memory, 'alex')).recent.at(-1).body).toBe('Kept');
+    const memory = storage({ 'app:/data/conversation.json': JSON.stringify(first) });
+    expect((await transcript(memory, 'alex')).rows.at(-1).body).toBe('Kept');
     expect(await thread(memory, 'priya')).toBeDefined();
   });
 
   test('a send shows in its conversation before it is saved, under the id it is saved with', async () => {
     const memory = storage();
     const write = { id: 1, mutation: 'changed', source: 'command', args: ['send', 'priya', 'On my way', '', 1_792_700_000_000], answered: false, keep() {} };
-    const shown = overlay('loadInbox', [], await answer('loadInbox', [], {}, memory.api), [write]);
-    expect(shown[0].id).toBe('priya');
-    expect(shown[0].serial).toBe(1);
-    expect(shown[0].recent.at(-1)).toMatchObject({ id: 'sent-1', body: 'On my way', mine: true, last: true });
-    expect(shown[0].recent.at(-2).last).toBe(false);
-    expect(shown[0].count).toBe(5);
-    // In a transcript's window that reaches the end too, and not in one that does not
+    const shown = overlay('loadInbox', [0, 50], await list(memory), [write]);
+    expect(shown[0]).toMatchObject({ id: 'priya', latestBody: 'On my way', latestAt: 1_792_700_000_000 });
+    // A later page of the list leaves it where the store has it
+    expect(overlay('loadInbox', [50, 50], await list(memory), [write])).toBeUndefined();
+    // In the transcript's latest messages and a window that reaches the end, and not in one that does not
+    const latest = overlay('loadTranscript', ['priya', '', ''], await transcript(memory, 'priya'), [write]);
+    expect(latest.rows.at(-1)).toMatchObject({ id: 'sent-1', body: 'On my way', mine: true, last: true });
+    expect(latest.rows.at(-2).last).toBe(false);
     const part = await transcript(memory, 'priya', '0|seed-1');
     const windowed = overlay('loadTranscript', ['priya', '0|seed-1', ''], part, [write]);
     expect(windowed.rows.at(-1)).toMatchObject({ id: 'sent-1', last: true });
-    expect(overlay('loadTranscript', ['priya', '0|seed-1', ''], { ...part, hasLater: true }, [write])).toBeUndefined();
+    // A window short of the end shows no row for it, but counts its number, as a send after it will
+    const short = overlay('loadTranscript', ['priya', '0|seed-1', ''], { ...part, hasLater: true }, [write]);
+    expect([short.rows, short.serial]).toEqual([part.rows, 1]);
+    // A receive in flight takes a number too
+    const receive = { ...write, args: ['receive', 'priya', 'Hi', '', 1_792_700_000_000] };
+    expect(overlay('loadTranscript', ['priya', '', ''], await transcript(memory, 'priya'), [receive]).serial).toBe(1);
     expect(await answer('command', write.args, {}, memory.api)).toEqual({ id: 'sent-1', error: '' });
-    // A later send counts on the saved number in a window too, as the list does and the save will
+    // A later send counts on the saved number, as the save will
     const next = { ...write, id: 2, args: ['send', 'priya', 'Almost there', '', 1_792_700_060_000] };
-    const later = overlay('loadTranscript', ['priya', '0|seed-1', ''], await transcript(memory, 'priya', '0|seed-1'), [next]);
+    const later = overlay('loadTranscript', ['priya', '', ''], await transcript(memory, 'priya'), [next]);
     expect(later.rows.at(-1)).toMatchObject({ id: 'sent-2', body: 'Almost there' });
     expect(await answer('command', next.args, {}, memory.api)).toEqual({ id: 'sent-2', error: '' });
     // Once an answer asked after the reply has it, the answer shows alone
-    expect(overlay('loadInbox', [], await answer('loadInbox', [], {}, memory.api), [{ ...write, answered: true }])).toBeUndefined();
+    expect(overlay('loadInbox', [0, 50], await list(memory), [{ ...write, answered: true }])).toBeUndefined();
   });
 
   test('a conversation not in the list is refused without a write', async () => {
     const memory = storage();
     const reply = await answer('command', ['send', 'nobody', 'Hello', '', 1000], {}, memory.api);
     expect(reply.error).toContain('no longer in the list');
-    expect(memory.contents).toBeUndefined();
+    expect((await transcript(memory, 'nobody')).rows).toEqual([]);
   });
 });
 
-describe('message search', () => {
+describe('search', () => {
   test('a short message is whole, its match apart in its own case', () => {
     expect(snippet('Great, I’ll bring snacks.', 'SNACKS')).toEqual({ before: 'Great, I’ll bring ', match: 'snacks', after: '.' });
     expect(snippet('Great, I’ll bring snacks.', 'chips')).toBeNull();
@@ -206,45 +320,80 @@ describe('message search', () => {
     expect(Math.abs(part.after.length - 100)).toBeLessThan(10);
   });
 
-  test('a search finds messages in every conversation, the newest first, and an empty one finds none', async () => {
+  test('a search finds conversations by name and messages in every conversation, the newest first, and an empty one finds none', async () => {
     const memory = storage();
     const results = await answer('searchMessages', ['YOU'], {}, memory.api);
-    expect(results.length).toBeGreaterThan(1);
-    expect(results.every((result) => result.match.toLowerCase() === 'you')).toBe(true);
-    expect(results.map((result) => result.at)).toEqual(results.map((result) => result.at).toSorted((a, b) => b - a));
-    expect(new Set(results.map((result) => result.thread)).size).toBe(3);
-    expect(await answer('searchMessages', ['  '], {}, memory.api)).toEqual([]);
+    expect(results.threads).toEqual([]);
+    expect(results.found.length).toBeGreaterThan(1);
+    expect(results.found.every((result) => result.match.toLowerCase() === 'you')).toBe(true);
+    expect(results.found.map((result) => result.at)).toEqual(results.found.map((result) => result.at).toSorted((a, b) => b - a));
+    expect(new Set(results.found.map((result) => result.thread)).size).toBe(3);
+    expect((await answer('searchMessages', ['pri'], {}, memory.api)).threads.map((item) => item.id)).toEqual(['priya']);
+    await answer('command', ['send', 'jordan', 'ÉCLAIRS for later', '', 1_792_700_000_000], {}, memory.api);
+    expect((await answer('searchMessages', ['éclairs'], {}, memory.api)).found.map((result) => result.match)).toEqual(['ÉCLAIRS']);
+    expect(await answer('searchMessages', ['  '], {}, memory.api)).toEqual({ threads: [], found: [] });
   });
 });
 
-/** Files by path, the conversations' as `contents`. */
-function storage(initial) {
-  const conversations = 'app:/data/conversation.json';
-  const memory = { files: new Map(initial === undefined ? [] : [[conversations, initial]]), failWrites: false, reads: 0, api: undefined };
-  Object.defineProperty(memory, 'contents', { get: () => memory.files.get(conversations) });
+/**
+ * The data module's storage: a SQLite database in memory as `storage.sqlite` opens it, integers as `bigint`, with the
+ * text of each read (`read`), and files by path. `failWrites` fails every write, and `transactionsLeft` every
+ * transaction after that many.
+ */
+function storage(files = {}) {
+  const db = new Database(':memory:', { safeIntegers: true });
+  const memory = { files: new Map(Object.entries(files)), failWrites: false, transactionsLeft: Infinity, read: [], db, api: undefined };
+  const run = (sql, params = []) => {
+    if (memory.failWrites) {
+      throw new Error('The storage device is full');
+    }
+    const { changes, lastInsertRowid } = db.query(sql).run(...params);
+    return { changes, lastInsertRowid: BigInt(lastInsertRowid) };
+  };
+  const handle = {
+    async execute(sql, params) {
+      return run(sql, params);
+    },
+    async query(sql, params = []) {
+      memory.read.push(sql);
+      const statement = db.query(sql);
+      return { columns: statement.columnNames, rows: statement.values(...params) };
+    },
+    async transaction(commands) {
+      if (memory.transactionsLeft-- <= 0) {
+        throw new Error('The storage device is full');
+      }
+      return db.transaction(() => commands.map(({ sql, params }) => run(sql, params)))();
+    },
+    async close() {},
+  };
   memory.api = {
+    sqlite: {
+      async open(path) {
+        expect(path).toBe('app:/data/chat.db');
+        return handle;
+      },
+    },
     fs: {
       async readFile(path) {
-        memory.reads += 1;
         if (!memory.files.has(path)) {
           throw Object.assign(new Error('No such file has been saved'), { code: 'ENOENT' });
         }
         return new TextEncoder().encode(memory.files.get(path)).buffer;
       },
-      async atomicWriteFile(path, bytes) {
-        if (memory.failWrites) {
-          throw new Error('The storage device is full');
+      async rm(path) {
+        if (!memory.files.delete(path)) {
+          throw Object.assign(new Error('No such file has been saved'), { code: 'ENOENT' });
         }
-        memory.files.set(path, new TextDecoder().decode(bytes));
       },
     },
   };
   return memory;
 }
 
-/** The same files as `memory`, read again as a new launch reads them. */
+/** The same database as `memory`, opened again as a new launch opens it. */
 function fresh(memory) {
   const again = storage();
-  again.files = memory.files;
+  again.api.sqlite = memory.api.sqlite;
   return again;
 }

@@ -1,206 +1,442 @@
-import type { Answer, Overlay, Result, Sources, Storage } from './app.contract.d.ts';
+import type { Answer, Database, Overlay, Result, SQLCommand, SQLValue, Sources, Storage } from './app.contract.d.ts';
 import {
-  append, contacts, earlierMessages, found, inbox, latestFirst, message, seedConversation, seedStore, upgrade, viewing, window,
-  type Conversation, type SavedMessage, type Store, type Thread, type Window,
+  append, contacts, earlierMessages, foundMessage, kept, latestFirst, loadMore, message, parseCursor, searchLimit,
+  seedConversation, seedStore, upgrade, viewing, windowOf,
+  type Conversation, type SavedMessage, type Search, type Store, type Thread, type Window,
 } from './model';
 
 export const appId = 'com.example.chat';
 export const grants = [
+  'sqlite.open app:/data/chat.db',
+  // The files earlier versions saved the conversations in, which the store imports once and then removes
   'fs.read app:/data/conversation.json', 'fs.write app:/data/conversation.json',
   'fs.read app:/data/drafts.json', 'fs.write app:/data/drafts.json',
 ].join('\n');
-/** Every conversation's messages, rewritten by a change to them. */
-const file = 'app:/data/conversation.json';
-/** Every conversation's unsent draft, apart from the messages, so that a key typed rewrites only the drafts. */
-const draftsFile = 'app:/data/drafts.json';
+/**
+ * The conversations, a row each, and their messages, a row each, as the platform's chat keeps them: a change writes
+ * only what it changes, and the list, a transcript's window and a search read only their rows, so a launch reads no
+ * conversation's history.
+ */
+const database = 'app:/data/chat.db';
+const legacyFile = 'app:/data/conversation.json';
+const legacyDrafts = 'app:/data/drafts.json';
 
 const sources: Sources = {
-  loadInbox: async (_args, _store, storage): Promise<Result<'loadInbox'>> => inbox(await load(storage)),
-  loadTranscript: async ([contact, start, end], _store, storage): Promise<Result<'loadTranscript'>> =>
-    window(await load(storage), contact, start, end),
-  searchMessages: async ([query], _store, storage): Promise<Result<'searchMessages'>> => found(await load(storage), query),
-  command: ([operation, contact, body, reply, at], _store, storage): Promise<Result<'command'>> => serially(async (): Promise<Result<'command'>> => {
-    if (!contacts.some((known): boolean => known.id === contact)) {
-      return { id: '', error: 'This conversation is no longer in the list. Go back to the list and choose another.' };
-    }
-    try {
-      // Start a reset from the seeds when the saved file cannot be read, so it recovers from one
-      const saved = operation === 'reset' ? await load(storage).catch((): Store => seedStore()) : await load(storage);
-      const before = saved.conversations[contact]!;
-      let conversation: Conversation = before;
-      let id = '';
+  loadInbox: ([offset, limit], _store, storage): Promise<Result<'loadInbox'>> =>
+    withDatabase(storage, (db): Promise<Thread[]> => threads(db, offset, limit)).then((page): Thread[] => {
+      if (offset === 0) {
+        readAhead(storage, page.slice(0, readAheadMost).map((item): string => item.id));
+      }
+      return page;
+    }),
+  // A conversation's latest messages answer at once where they were read before, so that a conversation opened or
+  // peeked at from the list has its rows in its first frame; a window the reader scrolled to is read each time
+  loadTranscript: ([contact, start, end], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> =>
+    (start === '' && end === '' ? held(storage).get(contact) : undefined)
+      ?? withDatabase(storage, (db): Promise<Window> => start === '' && end === '' ? latest(db, storage, contact) : transcript(db, contact, start, end)),
+  searchMessages: async ([query], _store, storage): Promise<Result<'searchMessages'>> =>
+    query.trim() === '' ? { threads: [], found: [] } : withDatabase(storage, (db): Promise<Search> => search(db, query.trim())),
+  command: ([operation, contact, body, reply, at], _store, storage): Promise<Result<'command'>> =>
+    withDatabase(storage, async (db): Promise<Result<'command'>> => {
+      // Its latest messages are read again after any change to them; a draft changes only its row's draft, below
+      const windows = held(storage);
+      const heldBefore = windows.get(contact);
+      windows.delete(contact);
+      const found = await db.query('SELECT serial FROM conversations WHERE id = ?', [contact]);
+      if (found.rows.length === 0) {
+        return { id: '', error: 'This conversation is no longer in the list. Go back to the list and choose another.' };
+      }
+      const serial = Number(found.rows[0]![0]);
       switch (operation) {
         case 'send':
         case 'receive': {
           if (body.trim() === '') {
             return { id: '', error: 'Write a message before sending.' };
           }
-          const serial = before.serial + 1;
-          id = `${operation === 'send' ? 'sent' : 'received'}-${serial}`;
-          conversation = { ...before, serial, messages: [...before.messages, message(id, body, operation === 'send', at, reply)] };
-          break;
-        }
-        case 'history': {
-          if (!before.messages.some((item): boolean => item.id.startsWith('history-'))) {
-            conversation = { ...before, messages: [...earlierMessages(), ...before.messages] };
-          }
-          break;
-        }
-        case 'draft': {
-          const store = { ...saved, conversations: { ...saved.conversations, [contact]: { ...before, draft: body, reply } } };
-          await storage.fs.atomicWriteFile(draftsFile, new TextEncoder().encode(JSON.stringify(drafts(store))));
-          cache.set(storage, Promise.resolve(store));
+          const id = `${operation === 'send' ? 'sent' : 'received'}-${serial + 1}`;
+          await db.transaction([
+            { sql: 'UPDATE conversations SET serial = ? WHERE id = ?', params: [serial + 1, contact] },
+            ...inserts(contact, [message(id, body, operation === 'send', at, reply)], await edge(db, contact, 'max') + 1),
+          ]);
           return { id, error: '' };
         }
+        case 'history': {
+          const loaded = await db.query("SELECT 1 FROM messages WHERE conversation = ? AND id LIKE 'history-%' LIMIT 1", [contact]);
+          if (loaded.rows.length === 0) {
+            const earlier = earlierMessages();
+            await save(db, contact, earlier, await edge(db, contact, 'min') - earlier.length);
+          }
+          return { id: '', error: '' };
+        }
+        case 'draft': {
+          await db.execute('UPDATE conversations SET draft = ?, reply = ? WHERE id = ?', [body, reply, contact]);
+          if (heldBefore !== undefined) {
+            windows.set(contact, { ...heldBefore, thread: { ...heldBefore.thread, draft: body, reply } });
+          }
+          return { id: '', error: '' };
+        }
         case 'delete': {
-          // The chosen messages' ids, one a line
-          const chosen = new Set(body.split('\n'));
-          conversation = { ...before, messages: before.messages.filter((item): boolean => !chosen.has(item.id)) };
-          break;
+          // The chosen messages' ids, one a line, a statement for each few hundred
+          const chosen = body.split('\n');
+          const deletes: SQLCommand[] = [];
+          for (let from = 0; from < chosen.length; from += 500) {
+            const some = chosen.slice(from, from + 500);
+            deletes.push({ sql: `DELETE FROM messages WHERE conversation = ? AND id IN (${some.map((): string => '?').join(', ')})`, params: [contact, ...some] });
+          }
+          await db.transaction(deletes);
+          return { id: '', error: '' };
         }
         case 'reset': {
-          conversation = seedConversation(contact);
-          break;
+          const seeded = seedConversation(contact);
+          await db.transaction([
+            { sql: 'DELETE FROM messages WHERE conversation = ?', params: [contact] },
+            { sql: "UPDATE conversations SET serial = ?, draft = '', reply = '' WHERE id = ?", params: [seeded.serial, contact] },
+            ...inserts(contact, seeded.messages, 1),
+          ]);
+          return { id: '', error: '' };
         }
         default:
           return { id: '', error: 'This conversation action is unavailable. Choose another action.' };
       }
-      const store = { ...saved, conversations: { ...saved.conversations, [contact]: conversation } };
-      await storage.fs.atomicWriteFile(file, new TextEncoder().encode(JSON.stringify(store)));
-      if (operation === 'reset') {
-        await storage.fs.atomicWriteFile(draftsFile, new TextEncoder().encode(JSON.stringify(drafts(store))));
-      }
-      cache.set(storage, Promise.resolve(store));
-      return { id, error: '' };
-    } catch (e) {
+    }, operation === 'reset').catch((e: unknown): Result<'command'> => {
       const detail = e instanceof Error ? e.message : String(e);
       return { id: '', error: `The conversation could not be saved: ${detail}. Your draft is kept; try again.` };
-    }
-  }),
+    }),
 };
 
 export const answer: Answer = (source, args, store, storage, native): ReturnType<Answer> =>
   sources[source](args, store, storage, native);
 
 /**
- * A sent message shows in its conversation from the send, before the file has it, under the id the send saves it
- * with, so the transcript makes room for it at once and its balloon flies to its row: in the list's latest messages,
- * and in a transcript's window that reaches the conversation's end. A send that failed is in no answer, so it goes
- * when the answer asked after its reply comes.
+ * A sent message shows in its conversation from the send, before the store has it, under the id the send saves it
+ * with, so the transcript makes room for it at once and its balloon flies to its row: in a transcript's window that
+ * reaches the conversation's end, and as its conversation's latest message at the top of the list. A send that failed
+ * is in no answer, so it goes when the answer asked after its reply comes.
  */
 export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overlay> => {
-  if (source !== 'loadInbox' && source !== 'loadTranscript') {
+  // The list's first page shows a send's conversation first; a later page leaves it where the store has it till then
+  if (source !== 'loadTranscript' && (source !== 'loadInbox' || args[0] !== 0)) {
     return undefined;
   }
+  const part = source === 'loadTranscript' ? answer as Window : undefined;
   const pending = new Map<string, { serial: number; sent: SavedMessage[] }>();
-  const threads = source === 'loadInbox' ? answer as Thread[] : [];
-  // The number each conversation's newest message was saved under, which the send counted on for its id
-  const saved = (contact: string): number => source === 'loadTranscript'
-    ? ((answer as Window).contact === contact ? (answer as Window).serial : 0)
-    : threads.find((item): boolean => item.id === contact)?.serial ?? 0;
   for (const write of writes) {
     if (write.answered || write.source !== 'command') {
       continue;
     }
     const [operation, contact, body, reply, at] = write.args;
-    const thread = threads.find((item): boolean => item.id === contact);
-    if ((operation !== 'send' && operation !== 'receive') || body.trim() === '' || (source === 'loadInbox' && thread === undefined)) {
+    if ((operation !== 'send' && operation !== 'receive') || body.trim() === '') {
       continue;
     }
-    // A receive takes the next number too, though it shows only once saved
-    const shown = pending.get(contact) ?? { serial: saved(contact), sent: [] };
+    // A receive takes the next number too, though it shows only once saved; the number the conversation's newest
+    // message was saved under is the transcript's, which the send counted on for its id
+    const shown = pending.get(contact) ?? { serial: part?.contact === contact ? part.serial : 0, sent: [] };
     shown.serial += 1;
     if (operation === 'send') {
       shown.sent.push(message(`sent-${shown.serial}`, body, true, at, reply));
     }
     pending.set(contact, shown);
   }
-  if (pending.size === 0) {
-    return undefined;
-  }
-  if (source === 'loadTranscript') {
-    const part = answer as Window;
-    const shown = pending.get(String(args[0]));
-    if (shown === undefined || shown.sent.length === 0 || part.hasLater) {
+  if (part !== undefined) {
+    // The number a send in flight was given counts for the next, and its row shows where the window reaches the end
+    const shown = pending.get(part.contact);
+    if (shown === undefined) {
       return undefined;
     }
-    return { ...part, count: part.count + shown.sent.length, rows: shown.sent.reduce(append, part.rows) } as never;
+    return { ...part, serial: shown.serial, rows: part.hasLater ? part.rows : shown.sent.reduce(append, part.rows) } as never;
+  }
+  const threads = answer as Thread[];
+  if (!threads.some((thread): boolean => (pending.get(thread.id)?.sent.length ?? 0) > 0)) {
+    return undefined;
   }
   return latestFirst(threads.map((thread): Thread => {
-    const shown = pending.get(thread.id);
-    if (shown === undefined) {
-      return thread;
-    }
-    const recent = shown.sent.reduce(append, thread.recent);
-    return { ...thread, serial: shown.serial, count: thread.count + shown.sent.length, recent: recent.slice(-viewing) };
+    const latest = pending.get(thread.id)?.sent.at(-1);
+    return latest === undefined ? thread : { ...thread, latestAt: latest.at, latestBody: latest.body };
   })) as never;
 };
 
-/** The commands' writes, one after another: each rewrites a whole file, so two at once would lose one's change. */
-let last: Promise<unknown> = Promise.resolve();
+/**
+ * Each conversation's latest messages as last read, by the storage that holds them: the list's first page's
+ * conversations, read ahead, and those opened or peeked at, the most recently read kept.
+ */
+const latestRead = new WeakMap<Storage, Map<string, Window>>();
+const heldMost = 100;
 
-function serially<T>(work: () => Promise<T>): Promise<T> {
-  const run = last.then(work, work);
-  last = run.catch((): void => {});
+function held(storage: Storage): Map<string, Window> {
+  let windows = latestRead.get(storage);
+  if (windows === undefined) {
+    windows = new Map();
+    latestRead.set(storage, windows);
+  }
+  return windows;
+}
+
+/** `contact`'s latest messages, read and held. */
+async function latest(db: Database, storage: Storage, contact: string): Promise<Window> {
+  const part = await transcript(db, contact, '', '');
+  const windows = held(storage);
+  windows.delete(contact);
+  windows.set(contact, part);
+  for (const oldest of windows.keys()) {
+    if (windows.size <= heldMost) {
+      break;
+    }
+    windows.delete(oldest);
+  }
+  return part;
+}
+
+/** How many of the list's first conversations are read ahead: those a press can reach before the list scrolls */
+const readAheadMost = 15;
+/** The conversations whose latest messages are being read ahead, by storage */
+const ahead = new WeakMap<Storage, string[]>();
+
+/**
+ * Reads the latest messages of `ids` ahead, one conversation at a time, each queued behind the store's other work,
+ * so that a source asked meanwhile waits for one conversation's read at most. A later list replaces what is left.
+ */
+function readAhead(storage: Storage, ids: string[]): void {
+  const reading = ahead.has(storage);
+  ahead.set(storage, ids.filter((id): boolean => !held(storage).has(id)));
+  if (!reading) {
+    void (async (): Promise<void> => {
+      for (let id = ahead.get(storage)!.shift(); id !== undefined; id = ahead.get(storage)!.shift()) {
+        if (!held(storage).has(id)) {
+          await withDatabase(storage, (db): Promise<Window> => latest(db, storage, id)).catch((): void => {});
+        }
+      }
+      ahead.delete(storage);
+    })();
+  }
+}
+
+/** The store's work, one open at a time: an open database locks its file, so two at once would refuse each other as busy. */
+let queue: Promise<unknown> = Promise.resolve();
+/** The storages whose tables this process has made and filled, which later opens skip */
+const prepared = new WeakSet<Storage>();
+
+function withDatabase<T>(storage: Storage, work: (db: Database) => Promise<T>, resetting = false): Promise<T> {
+  const run = queue.then(async (): Promise<T> => {
+    const db = await storage.sqlite.open(database);
+    try {
+      if (!prepared.has(storage)) {
+        await prepare(db, storage, resetting);
+        prepared.add(storage);
+      }
+      return await work(db);
+    } finally {
+      await db.close();
+    }
+  });
+  queue = run.catch((): void => {});
   return run;
 }
 
+const schema = [
+  `CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL, short TEXT NOT NULL,
+    initials TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL, serial INTEGER NOT NULL, draft TEXT NOT NULL,
+    reply TEXT NOT NULL, latest_at REAL NOT NULL DEFAULT 0, latest_body TEXT NOT NULL DEFAULT '')`,
+  'CREATE INDEX IF NOT EXISTS conversations_by_latest ON conversations (latest_at DESC, id)',
+  // `folded` is the text lowercased, which a search matches
+  `CREATE TABLE IF NOT EXISTS messages (conversation TEXT NOT NULL, position INTEGER NOT NULL, id TEXT NOT NULL,
+    body TEXT NOT NULL, folded TEXT NOT NULL, mine INTEGER NOT NULL, at REAL NOT NULL, reply TEXT NOT NULL,
+    receipt TEXT NOT NULL, read_at REAL NOT NULL, PRIMARY KEY (conversation, position)) WITHOUT ROWID`,
+  'CREATE UNIQUE INDEX IF NOT EXISTS messages_by_id ON messages (conversation, id)',
+  'CREATE INDEX IF NOT EXISTS messages_by_time ON messages (at DESC)',
+  // Each conversation's latest message is copied to its row, its first 280 characters (more than the row's two lines
+  // show), so that the list reads one row a conversation and its answer stays small enough to keep
+  `CREATE TRIGGER IF NOT EXISTS latest_on_insert AFTER INSERT ON messages
+    WHEN NOT EXISTS (SELECT 1 FROM messages WHERE conversation = NEW.conversation AND position > NEW.position)
+    BEGIN UPDATE conversations SET latest_at = NEW.at, latest_body = substr(NEW.body, 1, 280) WHERE id = NEW.conversation; END`,
+  `CREATE TRIGGER IF NOT EXISTS latest_on_delete AFTER DELETE ON messages
+    WHEN NOT EXISTS (SELECT 1 FROM messages WHERE conversation = OLD.conversation AND position > OLD.position)
+    BEGIN UPDATE conversations SET
+      latest_at = coalesce((SELECT at FROM messages WHERE conversation = OLD.conversation ORDER BY position DESC LIMIT 1), 0),
+      latest_body = coalesce((SELECT substr(body, 1, 280) FROM messages WHERE conversation = OLD.conversation ORDER BY position DESC LIMIT 1), '')
+    WHERE id = OLD.conversation; END`,
+];
+
 /**
- * The saved conversations as last read or written, by the storage that holds them: the sources that answer at launch
- * together wait on one read of the files, and each write that lands replaces what was read, so later answers read no
- * file. A write that fails leaves them as they were.
+ * Makes the tables, and fills them the first time: from the files earlier versions saved, which are then removed,
+ * else with the seeded conversations. Files that cannot be read are kept, and every answer fails, until a reset
+ * (`resetting`) starts from the seeds. The messages go first, a few hundred at a time, and the conversations' rows,
+ * which say the store is filled, last: a fill cut short is made again from the start at the next open.
  */
-const cache = new WeakMap<Storage, Promise<Store>>();
-
-function load(storage: Storage): Promise<Store> {
-  const held = cache.get(storage);
-  if (held !== undefined) {
-    return held;
+async function prepare(db: Database, storage: Storage, resetting: boolean): Promise<void> {
+  await db.transaction(schema.map((sql): SQLCommand => ({ sql })));
+  const filled = await db.query('SELECT 1 FROM conversations LIMIT 1');
+  if (filled.rows.length > 0) {
+    return;
   }
-  const read = readStore(storage);
-  cache.set(storage, read);
-  // Let a failed read go, so that the next answer reads the files again
-  read.catch((): void => {
-    cache.delete(storage);
+  const legacy = await readLegacy(storage).catch((e: unknown): null => {
+    if (resetting) {
+      return null;
+    }
+    throw e;
   });
-  return read;
+  const saved = legacy ?? seedStore();
+  await db.execute('DELETE FROM messages');
+  for (const contact of contacts) {
+    await save(db, contact.id, saved.conversations[contact.id]!.messages, 1);
+  }
+  await db.transaction(contacts.map((contact): SQLCommand => {
+    const { serial, draft, reply, messages: items } = saved.conversations[contact.id]!;
+    const latest = items.at(-1);
+    return {
+      sql: 'INSERT INTO conversations (id, name, short, initials, phone, email, serial, draft, reply, latest_at, latest_body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, substr(?, 1, 280))',
+      params: [contact.id, contact.name, contact.short, contact.initials, contact.phone, contact.email, serial, draft ?? '', reply ?? '', latest?.at ?? 0, latest?.body ?? ''],
+    };
+  }));
+  for (const path of [legacyFile, legacyDrafts]) {
+    await storage.fs.rm(path).catch((e: unknown): void => {
+      if ((e as { code?: string }).code !== 'ENOENT') {
+        throw e;
+      }
+    });
+  }
 }
 
-/** The saved conversations and their drafts, both files read at once, or the seeds where none are saved. */
-async function readStore(storage: Storage): Promise<Store> {
-  const [bytes, saved] = await Promise.all([readSaved(storage, file), readDrafts(storage)]);
-  if (bytes === null) {
-    return withDrafts(seedStore(), saved);
+/**
+ * Saves `items` in `contact`'s conversation at positions from `first`, a transaction for each 900: the data module's
+ * heap holds a few hundred messages' statements, where a long conversation's all at once overflow it.
+ */
+async function save(db: Database, contact: string, items: SavedMessage[], first: number): Promise<void> {
+  for (let from = 0; from < items.length; from += 900) {
+    await db.transaction(inserts(contact, items.slice(from, from + 900), first + from));
   }
-  const store = upgrade(JSON.parse(new TextDecoder().decode(bytes)));
-  if (store === null) {
-    throw new Error('The saved conversations have an unsupported format');
-  }
-  return withDrafts(store, saved);
 }
 
-/** Each conversation's draft and the message it replies to, as the drafts file holds them. */
-type Drafts = Record<string, { draft: string; reply: string }>;
+/** The statements that save `items` in `contact`'s conversation at positions from `first`, a statement for each 90. */
+function inserts(contact: string, items: SavedMessage[], first: number): SQLCommand[] {
+  const commands: SQLCommand[] = [];
+  for (let from = 0; from < items.length; from += 90) {
+    const some = items.slice(from, from + 90);
+    commands.push({
+      sql: `INSERT INTO messages (conversation, position, id, body, folded, mine, at, reply, receipt, read_at) VALUES ${some.map((): string => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+      params: some.flatMap((item, index): SQLValue[] =>
+        [contact, first + from + index, item.id, item.body, item.body.toLowerCase(), item.mine ? 1 : 0, item.at, item.reply, item.receipt, item.readAt ?? 0]),
+    });
+  }
+  return commands;
+}
 
-function drafts(store: Store): { version: 1; drafts: Drafts } {
+/** The conversation's first or last position, 0 with no messages. */
+async function edge(db: Database, contact: string, which: 'min' | 'max'): Promise<number> {
+  const { rows } = await db.query(`SELECT ${which}(position) FROM messages WHERE conversation = ?`, [contact]);
+  return Number(rows[0]?.[0] ?? 0);
+}
+
+const threadColumns = 'id, name, short, initials, phone, email, draft, reply, latest_at, latest_body';
+
+/** `limit` conversations from the `offset`th, the one with the most recent message first. */
+async function threads(db: Database, offset: number, limit: number): Promise<Thread[]> {
+  const { rows } = await db.query(`SELECT ${threadColumns} FROM conversations ORDER BY latest_at DESC, id LIMIT ? OFFSET ?`, [limit, offset]);
+  return rows.map(thread);
+}
+
+function thread([id, name, short, initials, phone, email, draft, reply, latestAt, latestBody]: SQLValue[]): Thread {
   return {
-    version: 1,
-    drafts: Object.fromEntries(Object.entries(store.conversations).map(([id, item]): [string, { draft: string; reply: string }] =>
-      [id, { draft: item.draft ?? '', reply: item.reply ?? '' }])),
+    id: String(id), name: String(name), short: String(short), initials: String(initials), phone: String(phone),
+    email: String(email), draft: String(draft), reply: String(reply), latestAt: Number(latestAt), latestBody: String(latestBody),
   };
 }
 
-/** The drafts file's drafts, none where there is no file yet: the conversations' own, saved before it, stand. */
-async function readDrafts(storage: Storage): Promise<Drafts | null> {
-  const bytes = await readSaved(storage, draftsFile);
-  if (bytes === null) {
-    return null;
+type Placed = SavedMessage & { position: number };
+
+const messageColumns = 'position, id, body, mine, at, reply, receipt, read_at';
+
+/**
+ * The window of `contact`'s conversation from cursor `start` to cursor `end`: the latest `viewing` messages where
+ * both are empty, from `start` to the end where only `end` is, and never more than `kept`, the edge named last kept.
+ * It reads only its rows and `loadMore` and one on each side, so its cost grows with neither the conversation's length
+ * nor how far back the window is.
+ */
+async function transcript(db: Database, contact: string, start: string, end: string): Promise<Window> {
+  const found = await db.query(`SELECT ${threadColumns}, serial FROM conversations WHERE id = ?`, [contact]);
+  if (found.rows.length === 0) {
+    return windowOf(thread([contact, '', '', '', '', '', '', '', 0, '']), 0, [], [], []);
   }
-  const saved = JSON.parse(new TextDecoder().decode(bytes)) as { version?: number; drafts?: Drafts };
-  return saved.version === 1 && typeof saved.drafts === 'object' && saved.drafts !== null ? saved.drafts : null;
+  const last = end === '' ? null : await place(db, contact, end);
+  const first = start === '' ? null : await place(db, contact, start);
+  const upTo = last === null ? '' : ' AND position <= ?';
+  const rows = first === null
+    ? (await messages(db, contact, upTo, last === null ? [] : [last], 'DESC', viewing)).reverse()
+    : last === null
+      ? (await messages(db, contact, ' AND position >= ?', [first], 'DESC', kept)).reverse()
+      : await messages(db, contact, ' AND position BETWEEN ? AND ?', [first, last], 'ASC', kept);
+  const lo = rows[0]?.position ?? first ?? (last === null ? Number.MAX_SAFE_INTEGER : last + 1);
+  const hi = rows.at(-1)?.position ?? lo - 1;
+  const before = await messages(db, contact, ' AND position < ?', [lo], 'DESC', loadMore + 1);
+  const after = await messages(db, contact, ' AND position > ?', [hi], 'ASC', loadMore + 1);
+  return windowOf(thread(found.rows[0]!), Number(found.rows[0]![10]), before, rows, after);
 }
 
-/** A file's bytes, null where it has not been saved yet. */
+async function messages(db: Database, contact: string, where: string, params: SQLValue[], order: 'ASC' | 'DESC', limit: number): Promise<Placed[]> {
+  const { rows } = await db.query(`SELECT ${messageColumns} FROM messages WHERE conversation = ?${where} ORDER BY position ${order} LIMIT ?`, [contact, ...params, limit]);
+  return rows.map(([position, id, body, mine, at, reply, receipt, readAt]): Placed => ({
+    position: Number(position), id: String(id), body: String(body), mine: Number(mine) === 1, at: Number(at),
+    reply: String(reply), receipt: String(receipt), readAt: Number(readAt),
+  }));
+}
+
+/**
+ * The position of the message a cursor names; for one deleted since, of the last message sent no later than it was,
+ * the first where none was (LLP 1027.004 D2).
+ */
+async function place(db: Database, contact: string, named: string): Promise<number> {
+  const { at, id } = parseCursor(named);
+  const byId = await db.query('SELECT position FROM messages WHERE conversation = ? AND id = ?', [contact, id]);
+  const byTime = byId.rows.length > 0 || !Number.isFinite(at)
+    ? byId
+    : await db.query('SELECT position FROM messages WHERE conversation = ? AND at <= ? ORDER BY position DESC LIMIT 1', [contact, at]);
+  return byTime.rows.length > 0 ? Number(byTime.rows[0]![0]) : edge(db, contact, 'min');
+}
+
+/**
+ * The conversations whose person's name holds `query`, and the messages whose text does, case-insensitively, the most
+ * recent first, at most `searchLimit` of each.
+ */
+async function search(db: Database, query: string): Promise<Search> {
+  const needle = query.toLowerCase();
+  const people = (await db.query(`SELECT ${threadColumns} FROM conversations ORDER BY latest_at DESC, id`)).rows.map(thread);
+  const byId = new Map(people.map((person): [string, Thread] => [person.id, person]));
+  const { rows } = await db.query(
+    'SELECT conversation, id, body, mine, at FROM messages WHERE instr(folded, ?) > 0 ORDER BY at DESC LIMIT ?', [needle, searchLimit]);
+  return {
+    threads: people.filter((person): boolean => person.name.toLowerCase().includes(needle)).slice(0, searchLimit),
+    found: rows.flatMap(([conversation, id, body, mine, at]) => {
+      const person = byId.get(String(conversation));
+      const item = person && foundMessage(person, message(String(id), String(body), Number(mine) === 1, Number(at)), query);
+      return item ? [item] : [];
+    }),
+  };
+}
+
+/** The conversations and drafts earlier versions saved, null where they saved none. */
+async function readLegacy(storage: Storage): Promise<Store | null> {
+  const [bytes, saved] = await Promise.all([readSaved(storage, legacyFile), readSaved(storage, legacyDrafts)]);
+  if (bytes === null && saved === null) {
+    return null;
+  }
+  const store = bytes === null ? seedStore() : upgrade(JSON.parse(new TextDecoder().decode(bytes)));
+  if (store === null) {
+    throw new Error('The saved conversations have an unsupported format');
+  }
+  const drafts = saved === null ? null : JSON.parse(new TextDecoder().decode(saved)) as { version?: number; drafts?: Record<string, { draft?: string; reply?: string }> };
+  if (drafts?.version !== 1 || typeof drafts.drafts !== 'object' || drafts.drafts === null) {
+    return store;
+  }
+  const byConversation = drafts.drafts;
+  return {
+    ...store,
+    conversations: Object.fromEntries(Object.entries(store.conversations).map(([id, item]): [string, Conversation] => {
+      const draft = byConversation[id];
+      return [id, draft === undefined ? item : { ...item, draft: String(draft.draft ?? ''), reply: String(draft.reply ?? '') }];
+    })),
+  };
+}
+
+/** A file's bytes, null where it has not been saved. */
 async function readSaved(storage: Storage, path: string): Promise<ArrayBuffer | null> {
   try {
     return await storage.fs.readFile(path);
@@ -210,17 +446,4 @@ async function readSaved(storage: Storage, path: string): Promise<ArrayBuffer | 
     }
     throw e;
   }
-}
-
-function withDrafts(store: Store, saved: Drafts | null): Store {
-  if (saved === null) {
-    return store;
-  }
-  return {
-    ...store,
-    conversations: Object.fromEntries(Object.entries(store.conversations).map(([id, item]): [string, Conversation] => {
-      const draft = saved[id];
-      return [id, draft === undefined ? item : { ...item, draft: String(draft.draft ?? ''), reply: String(draft.reply ?? '') }];
-    })),
-  };
 }

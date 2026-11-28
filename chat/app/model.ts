@@ -38,22 +38,16 @@ export interface Contact {
   email: string;
 }
 
-/** A person in the list of conversations with their conversation, as the view reads it. */
+/** A conversation as the list shows it: its person, its unsent draft, and its latest message's time and text. */
 export interface Thread extends Contact {
   draft: string;
   reply: string;
-  /** How many messages were sent and received in it, deleted ones too: the next is numbered one more (`sent-<n>`) */
-  serial: number;
-  /** How many messages it holds */
-  count: number;
-  /** Its latest messages, as many as a transcript first shows (`viewing`), the oldest first */
-  recent: Message[];
-  /** Whether messages before `recent` remain, and the cursor of the window that loads `loadMore` of them (`window`) */
-  hasEarlier: boolean;
-  earlier: string;
+  /** When its latest message was sent, 0 with none */
+  latestAt: number;
+  latestBody: string;
 }
 
-/** How many of a conversation's latest messages the list answers with it, which its transcript shows when it opens. */
+/** How many of a conversation's latest messages its transcript loads first. */
 export const viewing = 50;
 /** How many more messages a transcript loads at an edge it reaches. */
 export const loadMore = 50;
@@ -67,15 +61,16 @@ export const loadMore = 50;
 export const kept = 300;
 
 /**
- * Part of a conversation, as a transcript scrolled away from its latest messages shows it (LLP 1027.004): its rows,
- * and the cursors that load more before or after them. `earlier` and `later` are the new window's first and last
+ * Part of a conversation, as its transcript shows it (LLP 1027.004): its latest messages as it opens, else a window
+ * the reader scrolled to, and the cursors that load more before or after them. `earlier` and `later` are the new window's first and last
  * rows (`later` empty: the conversation's end, which then follows new messages), `earlierEnd` and `laterStart` its
  * other edge, so that it holds no more than `kept` rows.
  */
 export interface Window {
   contact: string;
+  /** The conversation as the list shows it, for a conversation the list has not loaded */
+  thread: Thread;
   rows: Message[];
-  count: number;
   /** The number its newest message was saved under, which a send counts on. */
   serial: number;
   hasEarlier: boolean;
@@ -86,7 +81,7 @@ export interface Window {
   laterStart: string;
 }
 
-/** Every conversation, by its contact's `id`, as it is saved. */
+/** Every conversation, by its contact's `id`, as the files of earlier versions saved it, which the store imports once. */
 export interface Store {
   version: 2;
   conversations: Record<string, Conversation>;
@@ -161,84 +156,48 @@ export function seedStore(): Store {
   return { version: 2, conversations: Object.fromEntries(contacts.map((contact): [string, Conversation] => [contact.id, seedConversation(contact.id)])) };
 }
 
-/** The saved conversations as the list reads them: each contact's, with its latest messages, the most recent first. */
-export function inbox(store: Store): Thread[] {
-  return latestFirst(contacts.map((contact): Thread => {
-    const conversation = store.conversations[contact.id];
-    const messages = conversation?.messages ?? [];
-    const lo = Math.max(0, messages.length - viewing);
-    return {
-      ...contact,
-      draft: conversation?.draft ?? '',
-      reply: conversation?.reply ?? '',
-      serial: conversation?.serial ?? 0,
-      count: messages.length,
-      recent: present(messages, lo),
-      hasEarlier: lo > 0,
-      earlier: lo > 0 ? cursor(messages[Math.max(0, lo - loadMore)]!) : '',
-    };
-  }));
-}
-
 /** The threads, the one with the most recent message first. */
 export function latestFirst(threads: Thread[]): Thread[] {
-  const latest = (thread: Thread): number => thread.recent.at(-1)?.at ?? 0;
-  return threads.sort((a, b): number => latest(b) - latest(a));
+  return threads.sort((a, b): number => b.latestAt - a.latestAt);
 }
 
 /**
- * The window of `contact`'s conversation from cursor `start` to cursor `end`: the latest `viewing` messages where
- * both are empty, from `start` to the end where only `end` is, and never more than `kept`. It finds its cursors from
- * the conversation's end and reads only the rows it answers and their neighbours, so its cost grows with how far back
- * the window is, not with the conversation's length.
+ * Part of a conversation, as its transcript shows it (LLP 1027.004), from what the store read around it: its `rows`,
+ * the oldest first, and up to `loadMore` + 1 messages `before` and `after` them, the nearest first, one past `loadMore`
+ * saying that more remain beyond what a step there loads. `earlier` and `later` name the first and last rows of the
+ * window a step toward the start or the end, `earlierEnd` and `laterStart` its other edge, so that it holds no more
+ * than `kept`; `later` is empty for a window that reaches the end, which then follows new messages.
  */
-export function window(store: Store, contact: string, start: string, end: string): Window {
-  const messages = store.conversations[contact]?.messages ?? [];
-  const count = messages.length;
-  let hi = end === '' ? count : Math.min(count, place(messages, end) + 1);
-  let lo = start === '' ? Math.max(0, hi - viewing) : Math.min(place(messages, start), hi);
-  if (hi - lo > kept) {
-    // Cursors that name more than a window holds keep the edge that was named last
-    if (end === '') {
-      lo = hi - kept;
-    } else {
-      hi = lo + kept;
-    }
-  }
-  const earlierLo = Math.max(0, lo - loadMore), earlierHi = Math.min(hi, earlierLo + kept);
-  const laterHi = Math.min(count, hi + loadMore), laterLo = Math.max(lo, laterHi - kept);
-  const at = (index: number): string => (index < count ? cursor(messages[index]!) : '');
+export function windowOf(thread: Thread, serial: number, before: SavedMessage[], rows: SavedMessage[], after: SavedMessage[]): Window {
+  const earlier = before.slice(0, loadMore).reverse();
+  const back = [...earlier, ...rows].slice(0, kept);
+  const ahead = [...rows, ...after.slice(0, loadMore)].slice(-kept);
+  // Each row stamped and ending its run as its neighbours say, those outside the rows included
+  const neighbours = [...before.slice(0, 1), ...rows, ...after.slice(0, 1)];
+  const from = before.length > 0 ? 1 : 0;
   return {
-    contact,
-    rows: present(messages, lo, hi),
-    count,
-    serial: store.conversations[contact]?.serial ?? 0,
-    hasEarlier: lo > 0,
-    earlier: at(earlierLo),
-    earlierEnd: earlierHi === count ? '' : at(earlierHi - 1),
-    hasLater: hi < count,
-    later: laterHi === count ? '' : at(laterHi - 1),
-    laterStart: at(laterLo),
+    contact: thread.id,
+    thread,
+    rows: present(neighbours, from, from + rows.length),
+    serial,
+    hasEarlier: before.length > 0,
+    earlier: back.length > 0 ? cursor(back[0]!) : '',
+    earlierEnd: back.length === 0 || (back.length === earlier.length + rows.length && after.length === 0) ? '' : cursor(back.at(-1)!),
+    hasLater: after.length > 0,
+    later: after.length <= loadMore ? '' : cursor(ahead.at(-1)!),
+    laterStart: ahead.length > 0 ? cursor(ahead[0]!) : '',
   };
 }
 
 /** A message's place in its conversation, as a window names it: when it was sent, and its id. */
-function cursor(item: SavedMessage): string {
+export function cursor(item: SavedMessage): string {
   return `${item.at}|${item.id}`;
 }
 
-/**
- * The index of the message a cursor names; for one deleted since, of the latest message sent no later than it was,
- * the first where none was (LLP 1027.004 D2).
- */
-function place(messages: SavedMessage[], named: string): number {
+/** The time and id a cursor names. */
+export function parseCursor(named: string): { at: number; id: string } {
   const bar = named.indexOf('|');
-  const at = Number(named.slice(0, bar)), id = named.slice(bar + 1);
-  const index = messages.findLastIndex((item): boolean => item.id === id);
-  if (index >= 0 || !Number.isFinite(at)) {
-    return Math.max(0, index);
-  }
-  return Math.max(0, messages.findLastIndex((item): boolean => item.at <= at));
+  return { at: Number(named.slice(0, bar)), id: named.slice(bar + 1) };
 }
 
 /** A message a search found: its conversation, and its text trimmed around the match, with the match split out to be highlighted. */
@@ -255,33 +214,25 @@ export interface Found {
   after: string;
 }
 
-/** The most messages a search answers, the newest: the list shows them all at once. */
+/** What a search found: the conversations whose person's name holds it, then the messages whose text does. */
+export interface Search {
+  threads: Thread[];
+  found: Found[];
+}
+
+/** The most conversations, and the most messages, a search answers, the most recent: the list shows them all at once. */
 export const searchLimit = 100;
 
-/** The messages whose text holds `query`, case-insensitively, the newest first, at most `searchLimit` of them. */
-export function found(store: Store, query: string): Found[] {
-  const needle = query.trim();
-  if (needle === '') {
-    return [];
-  }
-  const results: Found[] = [];
-  for (const contact of contacts) {
-    const messages = store.conversations[contact.id]?.messages ?? [];
-    // From each conversation's newest, as many as the answer can hold
-    let kept = 0;
-    for (let index = messages.length - 1; index >= 0 && kept < searchLimit; index -= 1) {
-      const item = messages[index]!;
-      const part = snippet(item.body, needle);
-      if (part !== null) {
-        kept += 1;
-        results.push({
-          key: `${contact.id}/${item.id}`, thread: contact.id, name: contact.name, initials: contact.initials,
-          message: item.id, at: item.at, mine: item.mine, ...part,
-        });
-      }
-    }
-  }
-  return results.sort((a, b): number => b.at - a.at).slice(0, searchLimit);
+/**
+ * A message the store found holding `needle`, as the search shows it, or null where its text does not hold it
+ * case-insensitively: the store matches each message's lowercased text, which a few letters fold apart from.
+ */
+export function foundMessage(contact: Contact, item: SavedMessage, needle: string): Found | null {
+  const part = snippet(item.body, needle);
+  return part === null ? null : {
+    key: `${contact.id}/${item.id}`, thread: contact.id, name: contact.name, initials: contact.initials,
+    message: item.id, at: item.at, mine: item.mine, ...part,
+  };
 }
 
 /**

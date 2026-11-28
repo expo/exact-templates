@@ -4,9 +4,9 @@ Each entry is a whole Exact app to start from. Its folder's `TEMPLATE.md` says w
 
 ## chat
 
-A chat app: a list of conversations, a transcript that follows its newest message, and a composer on the keyboard. Saved on the device.
+A chat app: a list of conversations, a transcript that follows its newest message, and a composer on the keyboard. Saved on the device in SQLite, the list loaded a page at a time.
 
-Keywords: chat, messaging, messenger, conversation, inbox, transcript, bubbles, composer, keyboard, typing indicator, read receipt, reply, context menu, peek, popover, Liquid Glass, split view, sidebar, drafts, local persistence.
+Keywords: chat, messaging, messenger, conversation, inbox, transcript, bubbles, composer, keyboard, typing indicator, read receipt, reply, context menu, peek, popover, Liquid Glass, split view, sidebar, drafts, local persistence, SQLite, paged list, launch speed.
 
 Hosts verified: web; iOS 27 on iPhone and the closed iPhone Duo. Built on Exact's main at `1fe690b458` (`chat/exact.json`).
 

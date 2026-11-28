@@ -13,7 +13,9 @@ shape Message
   // When it was read, for a receipt that says "Read"
   readAt: number
 
-// A person in the list of conversations with their conversation
+// A conversation as the list shows it: its person, its unsent draft and the
+// message it replies to, and when its latest message was sent (0 with none)
+// and its text
 shape Thread
   id: string
   name: string
@@ -22,27 +24,19 @@ shape Thread
   // Fictional, as `model.ts` says
   phone: string
   email: string
-  // The unsent draft and the message it replies to
   draft: string
   reply: string
-  // How many messages were sent and received in it, deleted ones too: the
-  // next is numbered one more (`sent-<n>`)
-  serial: number
-  // How many messages it holds, and its latest, as many as its transcript
-  // first shows; whether more came before them, and the cursor that loads
-  // them (`model.ts`, `inbox`)
-  count: number
-  recent: Message[]
-  hasEarlier: bool
-  earlier: string
+  latestAt: number
+  latestBody: string
 
-// Part of a conversation a transcript scrolled away from its latest
-// messages shows, and the cursors that load more at each edge (`model.ts`,
-// `window`)
+// Part of a conversation as its transcript shows it: its latest messages as
+// it opens, else a window the reader scrolled to, and the cursors that load
+// more at each edge (`model.ts`, `windowOf`). It carries the conversation's
+// row, for one the list has not loaded
 shape Window
   contact: string
+  thread: Thread
   rows: Message[]
-  count: number
   // The number its newest message was saved under, which a send counts on
   serial: number
   hasEarlier: bool
@@ -59,7 +53,7 @@ shape ChosenMessage
   body: string
 
 // A message a search found: its conversation, and its text trimmed around
-// the match, with the match split out to be highlighted (`model.ts`, `found`)
+// the match, with the match split out to be highlighted (`model.ts`, `foundMessage`)
 shape Found
   key: string
   thread: string
@@ -71,6 +65,12 @@ shape Found
   before: string
   match: string
   after: string
+
+// What a search found: the conversations whose person's name holds it, then
+// the messages whose text does (`model.ts`, `Search`)
+shape Search
+  threads: Thread[]
+  found: Found[]
 
 shape Change
   id: string
