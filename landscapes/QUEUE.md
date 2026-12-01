@@ -6,6 +6,10 @@ What to do next for this template, most pressing first. Add a line when you find
 
 The user's reports, newest first, until each is fixed or answered.
 
+From build 77 (2026-12-01):
+
+- **Unfolded, the search results sometimes moved a little when the app came back from the background.** Back from the background, UIKit shows the search field it floats above the keyboard as wide as the sidebar and reaching past the keyboard's top, as it laid it out for the system's snapshots, then widens it above the keyboard on an animation of its own. The results kept the inset they measured first, 46 points short of the field. Exact now measures the field again each time it changes size (expo/exact#2601). Confirm on build 79.
+
 From build 56 (2026-11-28):
 
 - **Folding shows a black gap for a moment, the first time** (dark mode; still there on build 57). Each fold blurred the hero's mirror on the main thread, once for each size and decode it passed through; Exact now keeps an image's blurs with the image and makes new ones off the main thread (build 57). The rest is one UIKit call per fold: it tells the controllers of the new size, sets the window's frame, changes the size classes, then lays the window out. Exact laid the app out at the frame, for the open phone's size class, so the split, which UIKit had already collapsed, expanded and collapsed once more, and the layout ran again after the size classes changed; and the orientation report, queued as the scene turned, could run before the folded frame and lay navigation out again. Exact `0fe18df8dc` lays the app out once, in UIKit's layout after the size classes change, and tells the turn as the transition ends: on the simulator, the main thread's time in UIKit's fold call went from 167 to 106 ms, and the folded frame came 35 ms sooner. Confirm on build 58.

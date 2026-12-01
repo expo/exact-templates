@@ -80,8 +80,12 @@ fn itemCount(n: number): string = n == 0 ? "Empty" : n == 1 ? "1 item" : `${n} i
 // A collection as text: its name, then its landmarks, one to a line.
 fn collectionText(c: Collection, ls: Landmark[]): string = ls.length == 0 ? c.name : `${c.name}\n${ls.map((l) => l.name).join("\n")}`
 // The landmarks' photos, and the name each is offered under.
-fn photos(ls: Landmark[]): string[] = ls.map((l) => `assets/apple/${l.id}.jpg`)
-fn photoNames(ls: Landmark[]): string[] = ls.map((l) => l.name)
+fn photo(l: Landmark): string = `assets/apple/${l.id}.jpg`
+fn photos(ls: Landmark[]): string[] = ls.map((l) => photo(l))
+// What a drag gives Notes, Mail or a document (LLP 1094.000 D19): a landmark's name over its photo; a collection's
+// name in bold and its description, then each of its landmarks so.
+fn landmarkHtml(l: Landmark): string = `<p>${escapeHtml(l.name)}</p><p><img src="${escapeHtml(photo(l))}" alt="${escapeHtml(l.name)}"></p>`
+fn collectionHtml(c: Collection, ls: Landmark[]): string = `<p><b>${escapeHtml(c.name)}</b></p>${c.description == "" ? "" : `<p>${escapeHtml(c.description)}</p>`}${ls.map((l) => landmarkHtml(l)).join("")}`
 
 fn activities(): string[] = ["takePhoto", "readDescription", "findNature", "drawSketch"]
 
@@ -425,8 +429,10 @@ component Strip
 
 // A landmark in a strip. Its long press aims the route's `CardMenu` at the landmark and opens it, as every
 // landmark's link does (`LandmarkGrid`, `SearchResults`), so each lifts with the same menu. It and a collection's
-// tile drag the landmark's name and photo into another app, as the sample's `Transferable` landmark does; a result
-// row does not, as a grouped list takes no drag.
+// tile drag the landmark into another app as one item: its name as text, and as formatted text its name over its
+// photo, as a collection gives each of its landmarks, which Notes shows so. The photo is in the formatted text, not a file of its own, since Notes takes
+// an item with a photo file as the photo alone, so Photos and Files take no photo from it (LLP 1094.000 D19). A result
+// row does not drag, as a grouped list takes no drag.
 component Card
   props
     l: Landmark
@@ -434,7 +440,7 @@ component Card
     aim: action
     open: action
   view
-    link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, files=[`assets/apple/${l.id}.jpg`], names=[l.name]) height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" border-radius=15 overflow="hidden"
+    link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)]) height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" border-radius=15 overflow="hidden"
       display="flex" flex-direction="column" justify-content="flex-end" align-items="center" testId=`card-${l.id}`
       image `assets/apple/${l.id}-thumb.jpg` id=`thumb-${l.id}` position="absolute" inset=0 width="100%" height="100%" object-fit="cover" aria-hidden=true
       view position="absolute" inset=0 background-image="linear-gradient(to top, rgba(0, 0, 0, 0.8) 0%, rgba(0, 0, 0, 0) 50%)"
@@ -479,7 +485,7 @@ component LandmarkGrid
     view display="grid" grid-template-columns=`repeat(auto-fill, minmax(${min}px, 1fr))` gap=14 justify-items="center"
       for l in ls key=l.id
         if links
-          link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, files=[`assets/apple/${l.id}.jpg`], names=[l.name]) width="100%" max-width=320 aspect-ratio=1 position="relative" border-radius=15 overflow="hidden"
+          link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)]) width="100%" max-width=320 aspect-ratio=1 position="relative" border-radius=15 overflow="hidden"
             display="flex" flex-direction="column" justify-content="flex-end" align-items="center" testId=`tile-${l.id}`
             Tile(l=l)
         else
@@ -498,16 +504,22 @@ component Tile
 // A collection in the grid: its first landmark, four of them in a square once
 // it has four, else a book on a grey square; its name and count under it.
 // Held, it lifts as its landmarks, one photo each named for its landmark, so
-// the system counts them, and as text its name over its landmarks; an empty
-// one has nothing to lift.
+// the system counts them, as text its name over its landmarks, and as
+// formatted text its name, its description and each landmark over its photo.
+// One of a single landmark lifts as one item with the photo in its formatted
+// text, as a card does: an item with a photo of its own lands in Notes as the
+// photo alone. An empty one has nothing to lift. The platter it lifts on
+// reaches 12 points past the tile, its corners concentric with the photos'
+// (8 + 12 points, or 15 + 12), and leaves the layout as it is.
 component CollectionTile
   props
     c: Collection
     ls: Landmark[]
     open: action
   view
-    link href=path("collection", c.id) press=open(path("collection", c.id)) aria-label=c.name draggable=(ls.length > 0) dataTransfer=DataTransfer(text=collectionText(c, ls), files=photos(ls), names=photoNames(ls))
+    link href=path("collection", c.id) press=open(path("collection", c.id)) aria-label=c.name draggable=(ls.length > 0) dataTransfer=DataTransfer(text=collectionText(c, ls), html=collectionHtml(c, ls), pictures=photos(ls))
       max-width="18.125rem" display="flex" flex-direction="column" align-items="center" gap=4 testId=`collection-${c.id}`
+      -exact-lift-shape=(ls.length >= 4 ? "inset(-12px round 20px)" : "inset(-12px round 27px)")
       if ls.length >= 4
         row flex-wrap="wrap" width="100%" aspect-ratio=1 border-radius=8 overflow="hidden"
           for l in ls.slice(0, 4) key=l.id
@@ -620,11 +632,12 @@ component SearchResults
           text `No Results for “${q}”` role="heading" aria-level=2 font="-exact-title2" font-weight=700 text-align="center" overflow-wrap="anywhere"
           text "Check the spelling or try a new search." color="-exact-secondary-label" text-align="center"
       else
-        // A drag that reaches the keyboard takes it down with the finger, and back up if the finger returns
-        list id="search-list" appearance="auto" listStyle="inset-grouped" keyboardDismissMode="interactive" flex=1 min-height=0 testId="search-list"
+        // Any drag on the results puts the keys away
+        list id="search-list" appearance="auto" listStyle="inset-grouped" keyboardDismissMode="on-drag" flex=1 min-height=0 testId="search-list"
           if ls.length > 0
             section
-              header
+              // Pinned at the results' top while their rows scroll under it
+              header position="sticky" top=0
                 text "Landmarks"
               // Each result pushes its page, so it ends in the disclosure chevron, which each host shows by its rule
               for l in ls key=l.id
@@ -642,7 +655,8 @@ component SearchResults
                   image "symbol:forward-chevron"
           if cs.length > 0
             section
-              header
+              // Pinned at the results' top while their rows scroll under it
+              header position="sticky" top=0
                 text "Collections"
               for c in cs key=c.id
                 link href=path("collection", c.id) press=open(path("collection", c.id)) display="flex" align-items="center" testId=`result-collection-${c.id}`

@@ -78,7 +78,7 @@ test "Search finds landmarks within Home and Back from a result keeps the query"
   clock settle
   type "search" "a"
   clock settle
-  expect layout "search-list" height <= 844
+  // The results show; on the web their list scrolls the page, so its box is as tall as its rows (LLP 1048.003 D4)
   expect layout "search-list" height >= 1
   type "search" "mount"
   clock settle
@@ -177,22 +177,24 @@ test "A search result opens the card's menu, whose Favorite adds it to Favorites
   clock data
   expect state cols.0 .landmarkIds.4 == "1016"
 
-test "A card carries its landmark's name and photo for a drag"
+test "A card carries its landmark's name, and as formatted text its name over its photo, for a drag"
   at "/landmarks"
   clock settle
-  expect drag "card-1016" has "image/jpeg" name "Mount Fuji.jpg"
   expect drag "card-1016" has "text/plain" == "Mount Fuji"
+  expect drag "card-1016" has "text/html" == "<p>Mount Fuji</p><p><img src=\"assets/apple/1016.jpg\" alt=\"Mount Fuji\"></p>"
+  expect drag "card-1016" missing "image/jpeg"
 
-test "A collection's tile carries its landmark's name and photo for a drag"
+test "A collection's tile carries its landmark's name, and as formatted text its name over its photo, for a drag"
   at "/collection/1002"
   clock settle
-  expect drag "tile-1018" has "image/jpeg" name "Mount Everest.jpg"
   expect drag "tile-1018" has "text/plain" == "Mount Everest"
+  expect drag "tile-1018" has "text/html" == "<p>Mount Everest</p><p><img src=\"assets/apple/1018.jpg\" alt=\"Mount Everest\"></p>"
+  expect drag "tile-1018" missing "image/jpeg"
 
-test "A collection in the grid carries a photo of each of its landmarks, and its name over theirs, for a drag"
+test "A collection in the grid carries its name over its landmarks', and as formatted text each landmark's name over its photo, for a drag"
   at "/collections"
   clock settle
-  expect drag "collection-1002" has "image/jpeg" name "Mount Fuji.jpg"
-  expect drag "collection-1002" has "image/jpeg" name "Kirkjufell Mountain.jpg"
+  expect drag "collection-1002" missing "image/jpeg"
   expect drag "collection-1002" has "text/plain" == "Towering Peaks\nMount Fuji\nMount Everest\nRocky Mountains\nKirkjufell Mountain"
+  expect drag "collection-1002" has "text/html" == "<p><b>Towering Peaks</b></p><p>Gorgeous mountain peaks!</p><p>Mount Fuji</p><p><img src=\"assets/apple/1016.jpg\" alt=\"Mount Fuji\"></p><p>Mount Everest</p><p><img src=\"assets/apple/1018.jpg\" alt=\"Mount Everest\"></p><p>Rocky Mountains</p><p><img src=\"assets/apple/1007.jpg\" alt=\"Rocky Mountains\"></p><p>Kirkjufell Mountain</p><p><img src=\"assets/apple/1022.jpg\" alt=\"Kirkjufell Mountain\"></p>"
   expect drag "collection-1003" none

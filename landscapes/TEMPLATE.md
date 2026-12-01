@@ -21,14 +21,14 @@ It needs only what macOS ships (`curl`, `tar` and `sips`), downloads about 168 M
 | Behaviour | Where |
 | --- | --- |
 | The sidebar's three pages and its search field; a page chosen there replaces the detail; the app opens on Landmarks with the list behind Back; each route's last child, `head title`, names its row in Back's history menu | `app.contract`, the `home` route (`list id="pages"`), `action follow`; `app.json`'s `start_url` |
-| Search finds landmarks by name or continent and collections by name. Home owns the results that the field names with `aria-controls`. iOS shows them through UIKit's search controller, in the detail column while the split's columns are side by side (`searchResultsPlacement="detail"`), and they take UIKit's interactive keyboard dismissal. Web and macOS show them below the ordinary sidebar rows. A result opens a direct child of Home, and Back returns to the query. The search close button keeps the text. | `app.contract`, the `home` route, `SearchResults`, `action openResult`, `action keepQuery` |
+| Search finds landmarks by name or continent and collections by name. Home owns the results that the field names with `aria-controls`. iOS shows them through UIKit's search controller, in the detail column while the split's columns are side by side (`searchResultsPlacement="detail"`). Their section headers stay pinned while the rows scroll under them (`position="sticky"`). Any drag on them puts the keyboard away (`keyboardDismissMode="on-drag"`). Web and macOS show them below the ordinary sidebar rows. A result opens a direct child of Home, and Back returns to the query. The search close button keeps the text. | `app.contract`, the `home` route, `SearchResults`, `action openResult`, `action keepQuery` |
 | The featured landmark, half the window high, its name and Learn More over the photo; the photo continuing, mirrored and blurred, under the sidebar and the Duo's side strip; the photo growing when the page is pulled down | `Featured`, `-exact-safe-area-extend="top start end"`, `pullFeatured` |
 | Each continent's landmarks as cards in a row that scrolls sideways | `Strip`, `Card` |
 | A card's long-press menu: Share, Favorite, and the collections it is in | `CardMenu`, the card's `contextmenu=aim` and `contextPopover` |
 | The map of every landmark: MapKit on iOS, a web module on the web | the `map` route, `landmark-map`; `modules/apple/LandmarkMap.swift`, `modules/web/index.js` |
 | A landmark's page: its photo with the mirror, growing when pulled; Share, Favorite, its collections and Info in the bar | the `landmark` route, `pullHero`, `id="collections-menu"` |
 | The Info inspector: beside the page on an open Duo, a sheet when closed; Map or Activities, kept across a close and another landmark; the metadata; the activities and the badge they earn | the `info` route (`navigationInspector=true`), `segment`, `Value`, `activities`, `BadgeMark` |
-| Collections: Favorites as a row of cards, My Collections as a grid; + adds one and opens it; a tile with landmarks drags a photo of each, named for its landmark, and as text its name over theirs | the `collections` route, `CollectionTile`, `addCollection`, `openAdded`, `collectionText`, `photos` |
+| Collections: Favorites as a row of cards, My Collections as a grid; + adds one and opens it; a tile with landmarks drags as text its name over theirs, and as formatted text its name, its description and each landmark's name over its photo; held, it lifts on a platter 12 points past it (`-exact-lift-shape`) | the `collections` route, `CollectionTile`, `addCollection`, `openAdded`, `collectionText`, `collectionHtml`, `photos` |
 | A collection: Edit to rename it, describe it and choose its landmarks in a sheet; Delete behind the platform's alert. Editing is the page's own state, made with it and gone with it, so the sheet over it leaves it editing | the `collection` route, `CollectionPage` (its `editing`), `CollectionEditor`, the `select` route, the `delete-collection-…` dialog, its id the page's entry |
 | The earned badges, behind a glass button in the corner | `Badges`, `toggleBadges` |
 
@@ -48,7 +48,7 @@ With the Exact commit in `exact.json`, from `app/`: `bun exact.mjs test web` pas
 
 ## Needs
 
-`exact.json` pins Exact's `landscapes/map-resize` branch of github.com/expo/exact, which is not on Exact's main. The template relies on what that branch adds: automatic safe-area insets for a route's content, the inspector (`navigationInspector`), the split on iPhone Duo, and a header search whose results Home owns through `aria-controls` (LLP 1127.000). It uses `app.json`'s `before_build` to fetch the photos.
+`exact.json` pins a commit on github.com/expo/exact's main. The template relies on what Exact has there: automatic safe-area insets for a route's content, the inspector (`navigationInspector`), the split on iPhone Duo, and a header search whose results Home owns through `aria-controls` (LLP 1127.000). It uses `app.json`'s `before_build` to fetch the photos.
 
 ## Limits
 
