@@ -1,4 +1,4 @@
-# Landscapes: queue
+# Landmarks: queue
 
 What to do next for this template, most pressing first. Add a line when you find something worth doing; delete it when it lands.
 
@@ -10,7 +10,7 @@ What to do next for this template, most pressing first. Add a line when you find
 - **Focusing the search moves the page less than the sample.** The sample's page scrolls up as the bar goes and its badge button rides above the keys; here the page stays and the button stays behind them.
 - **Focusing a new collection's title scrolls the page further than needed.** Compare with a hand-built UIKit screen with a field at the same place, then Exact's keyboard reveal.
 - **The badges' button changes its symbol at once, where the sample's cross-fades** (in Exact). Exact refuses `-exact-symbol-effect: replace` on a native button's `image`; UIKit's form is `UIButton.Configuration.symbolContentTransition`.
-- **The hero's press is lighter and lifts sooner than the sample's.** At one hero pixel, about 70 in red at rest: pressed, the sample shows 117 and Landscapes 134; released, the sample brightens to about 160 for about 40 ms before it pushes the page, and Landscapes pushes at once.
+- **The hero's press is lighter and lifts sooner than the sample's.** At one hero pixel, about 70 in red at rest: pressed, the sample shows 117 and this template 134; released, the sample brightens to about 160 for about 40 ms before it pushes the page, and this template pushes at once.
 - **A strip seems to judder when let go from a bounce.** On the simulator the bounce back is UIKit's alone, with no write from Exact, at an even 60 Hz; it needs Instruments on the phone.
 - **Check that the No Results screen holds still as the keys come up**, folded and open.
 - **Reported from the phone and not reproduced on the simulator.** A development build's Save Trace, taken when one shows, would say what happened:
@@ -18,5 +18,5 @@ What to do next for this template, most pressing first. Add a line when you find
   - Landmarks' rows starting under the bar on a cold launch.
   - Info opened folded, then the Duo unfolded: Info stays a large sheet, and once it is dismissed the page's bar buttons stop working. The inspector's column takes the route in `NavigationHost.sync` (`toColumn`, `placeInspector`), which waits while the split expands or a sheet moves and tries again when either ends.
   - The sidebar's bar showing Collections' + and title on the Map page after unfolding.
-- **Questions about reports:** whether the inspector should open or close with a drag (UIKit, the sample and Landscapes all resize it from its leading edge, and none opens or closes it with one); whether the search's X still empties the field on the phone (on the simulator it keeps the text); what "the main content should follow the sidebar's curve" means on screen.
+- **Questions about reports:** whether the inspector should open or close with a drag (UIKit, the sample and this template all resize it from its leading edge, and none opens or closes it with one); whether the search's X still empties the field on the phone (on the simulator it keeps the text); what "the main content should follow the sidebar's curve" means on screen.
 - **A test's tap on Info can be refused on a heavily loaded Mac** ("`_UIButtonBarButton`, in node #1, covers its middle"), seemingly a race with UIKit moving the bar's items. If it shows again, record the hit's chain in `drawnCovered` (Exact's `AgentAimIOS.swift`).

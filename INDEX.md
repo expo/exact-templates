@@ -10,13 +10,13 @@ Keywords: chat, messaging, messenger, conversation, inbox, transcript, bubbles, 
 
 Hosts verified: web; iOS 27 on iPhone and the closed iPhone Duo. Built on Exact's main at `1fe690b458` (`chat/exact.json`).
 
-## landscapes
+## landmarks
 
 A gallery of the world's landmarks, ported from Apple's sample "Landmarks: Building an app with Liquid Glass": a sidebar of Landmarks, Map and Collections, a landmark's page with an Info inspector, and collections to make and edit. Its photos come from Apple: `scripts/fetch-images.sh` fetches them, and every build runs it first (`before_build`).
 
 Keywords: landmarks, places, travel, gallery, photos, featured hero, background extension, map, MapKit, collections, favorites, sidebar, split view, inspector, segmented control, cards in a row that scrolls sideways, grid, long-press menu, share, badges, edit mode, Liquid Glass, foldable, iPhone Duo, port of an Apple sample.
 
-Hosts verified: web, and iOS 27.1 on the iPhone Duo, open and closed; on macOS all but four tests pass (see `TEMPLATE.md`). Built on Exact `023b9130ab` (`landscapes/exact.json`).
+Hosts verified: web, and iOS 27.1 on the iPhone Duo, open and closed; on macOS all but four tests pass (see `TEMPLATE.md`). Built on Exact `023b9130ab` (`landmarks/exact.json`).
 
 ## softwear
 

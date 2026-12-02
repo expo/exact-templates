@@ -4,12 +4,12 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 
 const exact = process.env.EXACT2;
-if (!exact) throw new Error('Set EXACT2 to the checkout used to build Landscapes.');
+if (!exact) throw new Error('Set EXACT2 to the checkout used to build Landmarks.');
 const { resolveApp, webDist } = await import(resolve(exact, 'scripts/app.mjs'));
 const { suiteBrowser } = await import(resolve(exact, 'scripts/agent-launch.mjs'));
 const { serveBuildTree } = await import(resolve(exact, 'host/web/serve.mjs'));
 
-test('Landscapes launch and search preserve browser navigation', async () => {
+test('Landmarks launch and search preserve browser navigation', async () => {
   const dist = webDist(resolveApp(import.meta.dir));
   const server = createServer((request, response) => serveBuildTree(dist, request, response));
   await new Promise((ready, refuse) => {

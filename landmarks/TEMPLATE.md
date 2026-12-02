@@ -1,4 +1,4 @@
-# Landscapes
+# Landmarks
 
 A gallery of the world's landmarks: a sidebar of three pages (Landmarks, Map and Collections), a landmark's page with its photo and an Info inspector, and collections to make and edit. It ports Apple's SwiftUI sample "Landmarks: Building an app with Liquid Glass" to Exact: its screens follow the sample's views, and its text and data are the sample's. On an open iPhone Duo it is a split view with the sidebar; closed, a stack.
 
@@ -53,7 +53,7 @@ With the Exact commit in `exact.json`, in an app made from this template with `n
 
 ## Limits
 
-`QUEUE.md` has what is left to do. Where Landscapes falls short of the sample:
+`QUEUE.md` has what is left to do. Where this template falls short of the sample:
 
 - A search result row does not drag, so its menu has no Ask Siri; the cards and tiles do both.
 - The collection's Delete asks in a centred alert, where the sample's action sheet comes from the trash button.
