@@ -510,7 +510,9 @@ component Tile
 // text, as a card does: an item with a photo of its own lands in Notes as the
 // photo alone. An empty one has nothing to lift. The platter it lifts on
 // reaches 12 points past the tile, its corners concentric with the photos'
-// (8 + 12 points, or 15 + 12), and leaves the layout as it is.
+// (8 + 12 points, or 15 + 12), and leaves the layout as it is. Its ground is
+// white in light mode, as UIKit's own lift, and in dark mode the grey of a raised
+// surface, which stands out from the black page (`secondarySystemGroupedBackground`).
 component CollectionTile
   props
     c: Collection
@@ -519,7 +521,7 @@ component CollectionTile
   view
     link href=path("collection", c.id) press=open(path("collection", c.id)) aria-label=c.name draggable=(ls.length > 0) dataTransfer=DataTransfer(text=collectionText(c, ls), html=collectionHtml(c, ls), pictures=photos(ls))
       max-width="18.125rem" display="flex" flex-direction="column" align-items="center" gap=4 testId=`collection-${c.id}`
-      -exact-lift-shape=(ls.length >= 4 ? "inset(-12px round 20px)" : "inset(-12px round 27px)")
+      -exact-lift-shape=(ls.length >= 4 ? "inset(-12px round 20px)" : "inset(-12px round 27px)") -exact-lift-background="-exact-secondary-grouped-background"
       if ls.length >= 4
         row flex-wrap="wrap" width="100%" aspect-ratio=1 border-radius=8 overflow="hidden"
           for l in ls.slice(0, 4) key=l.id
