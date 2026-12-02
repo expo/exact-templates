@@ -1,12 +1,12 @@
 {
-  "name": "Landscapes",
-  "short_name": "Landscapes",
-  "id": "com.example.landscapes",
+  "name": "Landmarks",
+  "short_name": "Landmarks",
+  "id": "com.example.landmarks",
   "start_url": "/landmarks",
   "display": "standalone",
   "app": {
-    "id": "com.example.landscapes",
-    "name": "Landscapes"
+    "id": "com.example.landmarks",
+    "name": "Landmarks"
   },
   "host": {
     "ios": {

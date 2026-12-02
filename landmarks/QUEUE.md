@@ -1,0 +1,22 @@
+# Landmarks: queue
+
+What to do next for this template, most pressing first. Add a line when you find something worth doing; delete it when it lands.
+
+- **A search result row neither drags nor shows Ask Siri in its menu** (in Exact). A strip's card and a collection's tile drag the landmark's name as text and its photo named for it, as the sample's `Transferable` landmark does, and so their context menus show Ask Siri, which UIKit adds to a menu whose view also has a `UIDragInteraction`. A grouped list's rows take no drag in Exact yet.
+- **On macOS, the bar's Favorite and the collection's Edit and Delete fail their tests** (in Exact). Pressing Favorite adds nothing, and the tests find no `select-landmarks` or `delete-collection` to press: the header's grouped buttons do not reach the Mac's toolbar as items the driver can press. Exact's `landscapes/mac-toolbar` branch makes each `role="group"` an `NSToolbarItemGroup` and passes them, but hiding one button of an installed group throws in AppKit's constraint update.
+- **The Delete confirmation is a centred alert, where the sample's is an action sheet at the trash button** (in Exact). The bar's Delete opens its dialog from a `press` (`askDelete`, `showModal`), and a header button with `commandfor` and `command="show-modal"` and no `press`, which could anchor it, is left out of the bar.
+- **Search results after a fold** (in Exact). A result chosen while folded, after a completed and a cancelled swipe back, stands alone in the detail once the Duo unfolds, with no Back to the results; and the field loses its text selection when the split expands again after a fold.
+- **While the search edits, a pushed page's bar buttons go, Back included.** The page keeps its six bar items, so it is UIKit that hides them from the Duo's side strip; the sample keeps Back, Share and Favorite, and puts the rest in a ⋯ menu above the keys. Next: a hand-built UIKit split with the same items and a sidebar search, then the sample's item placements.
+- **Focusing the search moves the page less than the sample.** The sample's page scrolls up as the bar goes and its badge button rides above the keys; here the page stays and the button stays behind them.
+- **Focusing a new collection's title scrolls the page further than needed.** Compare with a hand-built UIKit screen with a field at the same place, then Exact's keyboard reveal.
+- **The badges' button changes its symbol at once, where the sample's cross-fades** (in Exact). Exact refuses `-exact-symbol-effect: replace` on a native button's `image`; UIKit's form is `UIButton.Configuration.symbolContentTransition`.
+- **The hero's press is lighter and lifts sooner than the sample's.** At one hero pixel, about 70 in red at rest: pressed, the sample shows 117 and this template 134; released, the sample brightens to about 160 for about 40 ms before it pushes the page, and this template pushes at once.
+- **A strip seems to judder when let go from a bounce.** On the simulator the bounce back is UIKit's alone, with no write from Exact, at an even 60 Hz; it needs Instruments on the phone.
+- **Check that the No Results screen holds still as the keys come up**, folded and open.
+- **Reported from the phone and not reproduced on the simulator.** A development build's Save Trace, taken when one shows, would say what happened:
+  - "Search Results" missing from the detail's bar until the app went to the background and back.
+  - Landmarks' rows starting under the bar on a cold launch.
+  - Info opened folded, then the Duo unfolded: Info stays a large sheet, and once it is dismissed the page's bar buttons stop working. The inspector's column takes the route in `NavigationHost.sync` (`toColumn`, `placeInspector`), which waits while the split expands or a sheet moves and tries again when either ends.
+  - The sidebar's bar showing Collections' + and title on the Map page after unfolding.
+- **Questions about reports:** whether the inspector should open or close with a drag (UIKit, the sample and this template all resize it from its leading edge, and none opens or closes it with one); whether the search's X still empties the field on the phone (on the simulator it keeps the text); what "the main content should follow the sidebar's curve" means on screen.
+- **A test's tap on Info can be refused on a heavily loaded Mac** ("`_UIButtonBarButton`, in node #1, covers its middle"), seemingly a race with UIKit moving the bar's items. If it shows again, record the hit's chain in `drawnCovered` (Exact's `AgentAimIOS.swift`).

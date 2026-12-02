@@ -1,0 +1,754 @@
+// Landmarks, ported from Apple's SwiftUI sample "Landmarks: Building an app
+// with Liquid Glass" to compare the two builds (LLP 1127 §5). The sample's
+// sidebar is a list whose rows open its three pages, so this is a stack whose
+// root route lists them; each page's cards push a landmark's detail.
+// data/landmarks.json holds the sample's landmarks and collections, and
+// scripts/fetch-images.sh fetches its photos and icon into assets/apple/
+// (Apple's notice, LICENSE-APPLE.txt, does not cover the photos). app.json's
+// `start_url` opens the Landmarks page with the list behind Back, as the
+// sample's `preferredCompactColumn: .detail` does at a compact width.
+
+routes nav
+  home "/"
+    landmarks "/landmarks"
+    map "/map"
+    collections "/collections"
+    landmark "/landmark/:id"
+    collection "/collection/:id"
+    info "/info/:id"
+    select "/select/:id"
+
+// What comes or goes in the sample's `withAnimation` fades (SwiftUI's default transition).
+keyframes appear
+  from opacity=0
+keyframes vanish
+  to opacity=0
+
+shape Landmark
+  id: string
+  name: string
+  continent: string
+  description: string
+  latitude: number
+  longitude: number
+  span: number
+  coordinates: string
+  area: string
+  elevation: string
+  location: string
+  placeID: string
+  badge: string
+  badgeColor: string
+  badgeSize: number
+  earnedSize: number
+  done: string[]
+
+shape Collection
+  id: string
+  name: string
+  description: string
+  landmarkIds: string[]
+
+shape Data
+  landmarks: Landmark[]
+
+shape Ack
+  ok: bool
+  id: string
+
+// What the badges read of the page: whether it is shown, and whether its window is in front.
+shape Page
+  visibilityState: string
+  hasFocus: bool
+
+// The sample's order (ModelData.orderedContinents).
+fn continents(): string[] = ["Asia", "Africa", "Antarctica", "Australia/Oceania", "Europe", "North America", "South America"]
+
+// MapKit's places for `landmark-map`.
+fn places(ls: Landmark[]): string = ls.map((l) => `${l.placeID}|${l.latitude}|${l.longitude}|${l.name}`).join(";")
+
+// A collection's landmarks in its own order.
+fn members(c: Collection, ls: Landmark[]): Landmark[] = sortBy(ls.filter((l) => c.landmarkIds.includes(l.id)), (l) => c.landmarkIds.indexOf(l.id))
+
+// The favorites are the first collection (ModelData.favoritesCollection).
+fn isFavorite(cs: Collection[], id: string): bool = cs.filter((c) => c.id == "1001" and c.landmarkIds.includes(id)).length > 0
+// A landmark's name, by its id.
+fn nameOf(ls: Landmark[], id: string): string = ls.filter((l) => l.id == id).map((l) => l.name).join("")
+
+// The sample's "%lld items", whose zero is "Empty".
+fn itemCount(n: number): string = n == 0 ? "Empty" : n == 1 ? "1 item" : `${n} items`
+// A collection as text: its name, then its landmarks, one to a line.
+fn collectionText(c: Collection, ls: Landmark[]): string = ls.length == 0 ? c.name : `${c.name}\n${ls.map((l) => l.name).join("\n")}`
+// The landmarks' photos, and the name each is offered under.
+fn photo(l: Landmark): string = `assets/apple/${l.id}.jpg`
+fn photos(ls: Landmark[]): string[] = ls.map((l) => photo(l))
+// What a drag gives Notes, Mail or a document (LLP 1094.000 D19): a landmark's name over its photo; a collection's
+// name in bold and its description, then each of its landmarks so.
+fn landmarkHtml(l: Landmark): string = `<p>${escapeHtml(l.name)}</p><p><img src="${escapeHtml(photo(l))}" alt="${escapeHtml(l.name)}"></p>`
+fn collectionHtml(c: Collection, ls: Landmark[]): string = `<p><b>${escapeHtml(c.name)}</b></p>${c.description == "" ? "" : `<p>${escapeHtml(c.description)}</p>`}${ls.map((l) => landmarkHtml(l)).join("")}`
+
+fn activities(): string[] = ["takePhoto", "readDescription", "findNature", "drawSketch"]
+
+fn activityText(a: string): string = a == "takePhoto" ? "Take a photo" : a == "readDescription" ? "Read the landmark description" : a == "findNature" ? "Find a cool piece of nature" : "Draw a sketch of this landmark"
+
+fn isDone(l: Landmark, a: string, checked: string[]): bool = l.done.includes(a) != checked.includes(`${l.id}:${a}`)
+
+fn earned(l: Landmark, checked: string[]): bool = l.badge != "" and not activities().map((a) => isDone(l, a, checked)).includes(false)
+
+// A landmark search finds: its name or its continent holds `q`, typed in any case.
+fn findsLandmark(l: Landmark, q: string): bool = l.name.toLowerCase().includes(q) or l.continent.toLowerCase().includes(q)
+
+// A result's text around the first place it holds `q`, typed in any case: the text before the
+// match, the match as the text spells it, and the text after; all of it before when it holds none.
+fn matchAt(s: string, q: string): number = q == "" ? -1 : s.toLowerCase().indexOf(q.toLowerCase())
+fn beforeMatch(s: string, q: string): string = matchAt(s, q) < 0 ? s : s.slice(0, matchAt(s, q))
+fn matched(s: string, q: string): string = matchAt(s, q) < 0 ? "" : s.slice(matchAt(s, q), matchAt(s, q) + q.length)
+fn afterMatch(s: string, q: string): string = matchAt(s, q) < 0 ? "" : s.slice(matchAt(s, q) + q.length)
+
+// Badge.swift's colours, as the platform's.
+fn badgeColor(name: string): string = name == "orange" ? "-exact-system-orange" : name == "cyan" ? "-exact-system-cyan" : name == "green" ? "-exact-system-green" : name == "mint" ? "-exact-system-mint" : "-exact-system-blue"
+
+component Landmarks
+  resource data = loadData() as shape Data
+  resource cols = loadCollections() as shape Collection[]
+  resource window = exactPage() as shape Page
+  mutation changed as shape Ack queue refreshes cols
+  mutation added as shape Ack refreshes cols then openAdded
+  // Activities changed this session, as `landmark:activity`.
+  state checked: string[] = []
+  state query = ""
+  // The inspector's Map or Activities, kept while the app runs: the sample's inspector keeps
+  // its choice across a close, another landmark, another page and a fold.
+  state segment = "map"
+  // The card whose context menu is open.
+  state aimed = ""
+  state showingBadges = false
+  // The route the badges were opened on: they close as it is left, as the sample's BadgesView
+  // collapses when it disappears.
+  state badgesRoute = ""
+  // How far each page's scroller is pulled past its top: its header image
+  // grows by as much, its top staying at the screen's (the sample's FlexibleHeader).
+  state featuredPull = 0
+  state heroPull = 0
+  derive addedId = match added { case some(r) => r.id, case none => "" }
+  derive visitDepth = depth(nav)
+  // What the search field holds, as search compares it, and what it finds, ordered by name.
+  derive searched = query.trim().toLowerCase()
+  derive foundLandmarks = sortBy(data.landmarks.filter((l) => findsLandmark(l, searched)), (l) => l.name)
+  derive foundCollections = sortBy(cols.filter((c) => c.name.toLowerCase().includes(searched)), (c) => c.name)
+
+  // A sidebar page selects a direct child of Home; anything else, a card or a search result, opens over the page
+  // shown, which stays the selection under it, as the sample's detail pushes a landmark onto its own stack.
+  action follow(url: string)
+    let page = ["/landmarks", "/map", "/collections"].includes(url)
+    nav = page ? open(nav, url) : go(top(nav).name == "info" ? back(nav) : nav, url)
+  action back
+    nav = back(nav)
+  action learn(id: string)
+    nav = push(nav, path("landmark", id))
+  action toggle(c: string, id: string)
+    send changed = toggleMember(c, id)
+  action check(id: string, a: string)
+    let k = `${id}:${a}`
+    checked = checked.includes(k) ? checked.filter((x) => x != k) : checked.concat([k])
+  // Info shows the inspector, or closes it, as the sample's toggle does.
+  action showInfo(id: string)
+    nav = top(nav).name == "info" ? back(nav) : push(nav, path("info", id))
+  action search(v: string)
+    query = v
+  // The close button leaves what was typed in the field.
+  action keepQuery
+    preventDefault()
+  action choose(s: string)
+    segment = s
+  action shareLandmark(name: string, picture: string)
+    share(title=name, files=[picture])
+  action aim(id: string)
+    aimed = id
+  action addCollection
+    send added = addCollection()
+  action openAdded
+    if addedId != ""
+      nav = push(nav, path("collection", addedId))
+  action saveName(id: string, v: string)
+    send changed = rename(id, v)
+  action saveDescription(id: string, v: string)
+    send changed = describe(id, v)
+  action deleteCollection(id: string)
+    send changed = removeCollection(id)
+    nav = back(nav)
+  action openSelect(id: string)
+    nav = push(nav, path("select", id))
+  action pullFeatured(left: number, top: number)
+    featuredPull = max(0, 0 - top)
+  action pullHero(left: number, top: number)
+    heroPull = max(0, 0 - top)
+  action toggleBadges
+    showingBadges = not showingBadges
+    badgesRoute = `${top(nav).id}`
+  action hideBadges
+    showingBadges = false
+  // The badges close when their page is left, and when the app is put away or another app is in
+  // front, as the sample's BadgesView collapses when its scene is no longer active.
+  task foldBadges when showingBadges and (`${top(nav).id}` != badgesRoute or window.visibilityState != "visible" or not window.hasFocus)
+    after(1, hideBadges)
+
+  view
+    // `cover`, so `env()` is the window's safe area, which the sample sizes its header images by
+    main testId="app" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" accent-color="-exact-system-indigo" viewport-fit="cover"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          // The keys cover the sidebar's foot, as they cover a UIKit sidebar's list, which keeps its frame and takes
+          // them as its inset: its block does not end at them
+          column navigationKey=`${e.id}` navigationSplit="split" navigationScroll="pages" testId="route-home" position="absolute" inset=0 display="flex" flex-direction="column" -exact-safe-area-ignore="keyboard"
+            // The sample's sidebar has no title; its search is the split's. Its rows are SwiftUI's 52 points high in
+            // the sidebar as in the list, where a UIKit sidebar's are 44; each pushes its page, so it ends in the
+            // disclosure chevron, which a sidebar's row does not show.
+            header
+              text "" role="heading" aria-level=2
+              // The sample's results fill the detail column while the columns are side by side
+              input type="search" value=query input=search cancel=keepQuery aria-controls=`found-${e.id}` searchResultsPlacement="detail" placeholder="Search" aria-label="Search" testId="search"
+            // A drag down the sidebar while the search edits takes the keys down with the finger once it reaches them,
+            // just under the search field UIKit floats on them, and back up if the finger returns
+            list id="pages" appearance="auto" listStyle="inset-grouped" keyboardDismissMode="interactive" flex=1 min-height=0 testId="pages"
+              section
+                link href="/landmarks" testId="page-landmarks" display="flex" align-items="center" gap=12 min-height=52
+                  image "symbol:sf/building.columns"
+                  text "Landmarks"
+                  image "symbol:forward-chevron"
+                link href="/map" testId="page-map" display="flex" align-items="center" gap=12 min-height=52
+                  image "symbol:sf/map"
+                  text "Map"
+                  image "symbol:forward-chevron"
+                link href="/collections" testId="page-collections" display="flex" align-items="center" gap=12 min-height=52
+                  image "symbol:sf/book.closed"
+                  text "Collections"
+                  image "symbol:forward-chevron"
+
+            column id=`found-${e.id}` display=(searched == "" ? "none" : "flex") flex-direction="column" flex=2 min-height=0 background-color="-exact-grouped-background"
+              SearchResults(q=query.trim(), ls=foundLandmarks, cs=foundCollections, menu=`card-menu-${e.id}`, aim=aim, open=follow)
+              CardMenu(id=`card-menu-${e.id}`, l=aimed, name=nameOf(data.landmarks, aimed), cols=cols, toggle=toggle, share=shareLandmark)
+            // Names the route's row in Back's history menu; last, as a `head` before the header would take its bar
+            head title="Sections"
+
+        if e.name == "landmarks"
+          // Under the side strip as under the bar: the pictures reach there, as the
+          // sample's background extension draws them; the rest is padded clear.
+          column navigationKey=`${e.id}` navigationScroll="landmarks-scroll" navigationBar="transparent" testId="route-landmarks" position="absolute" inset=0 display="flex" flex-direction="column"
+            scroll id="landmarks-scroll" flex=1 min-height=0 scrollbar-width="none" scroll=pullFeatured testId="landmarks-scroll"
+              column gap=14
+                for f in data.landmarks.filter((l) => l.id == "1016") key=f.id
+                  Featured(l=f, learn=learn, open=follow, pull=featuredPull)
+                for c in continents() key=c
+                  column
+                    text c role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=8 padding-bottom=10
+                    Strip(ls=data.landmarks.filter((l) => l.continent == c), tid=`strip-${c}`, menu=`card-menu-${e.id}`, aim=aim, open=follow)
+            CardMenu(id=`card-menu-${e.id}`, l=aimed, name=nameOf(data.landmarks, aimed), cols=cols, toggle=toggle, share=shareLandmark)
+            Badges(ls=data.landmarks, checked=checked, open=showingBadges, toggle=toggleBadges)
+            head title="Landmarks"
+
+        if e.name == "map"
+          // The map reaches every edge, under the bar, the sidebar, the side strip and the home indicator, and keeps
+          // its own controls in the safe area, as a map view does in UIKit
+          column navigationKey=`${e.id}` navigationBar="transparent" testId="route-map" position="absolute" inset=0 display="flex" flex-direction="column" -exact-safe-area="none"
+            // The map shows the landmarks only: unlike Apple's sample, the app never asks where the person is.
+            landmark-map flex=1 min-height=0 width="100%" items=places(data.landmarks) aria-label="A map of every landmark" testId="map"
+            // The badges stand in the route's safe area, which takes no touches but theirs
+            column position="absolute" top="var(--exact-safe-area-inset-top)" right="var(--exact-safe-area-inset-right)"
+              bottom="var(--exact-safe-area-inset-bottom)" left="var(--exact-safe-area-inset-left)" pointer-events="none"
+              Badges(ls=data.landmarks, checked=checked, open=showingBadges, toggle=toggleBadges)
+            head title="Map"
+
+        if e.name == "collections"
+          column navigationKey=`${e.id}` navigationScroll="collections-scroll" testId="route-collections" position="absolute" inset=0 display="flex" flex-direction="column"
+            header
+              text "Collections" role="heading" aria-level=1
+              button press=addCollection aria-label="Add" testId="add-collection"
+                image "symbol:add"
+            scroll id="collections-scroll" flex=1 min-height=0
+              column gap=14 padding-bottom=14
+                for fav in cols.filter((c) => c.id == "1001") key=fav.id
+                  text "Favorites" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=8
+                  Strip(ls=members(fav, data.landmarks), tid="strip-favorites", menu=`card-menu-${e.id}`, aim=aim, open=follow)
+                // The sample's stack puts this title 6 points nearer the carousel above it than its continent titles
+                text "My Collections" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=2
+                view display="grid" grid-template-columns="repeat(auto-fill, minmax(160px, 1fr))" gap=14 padding-left=26 padding-right=14 testId="collections-grid"
+                  for c in cols.filter((x) => x.id != "1001") key=c.id
+                    CollectionTile(c=c, ls=members(c, data.landmarks), open=follow)
+            CardMenu(id=`card-menu-${e.id}`, l=aimed, name=nameOf(data.landmarks, aimed), cols=cols, toggle=toggle, share=shareLandmark)
+            Badges(ls=data.landmarks, checked=checked, open=showingBadges, toggle=toggleBadges)
+
+        if e.name == "landmark"
+          for l in data.landmarks.filter((x) => x.id == e.params.id) key=l.id
+            column navigationKey=`${e.id}` navigationScroll="detail-scroll" navigationBar="transparent" testId="route-landmark" position="absolute" inset=0 display="flex" flex-direction="column"
+              header
+                text "" role="heading" aria-level=2
+                row role="group"
+                  button press=shareLandmark(l.name, "#hero") aria-label="Share…" testId="share"
+                    image "symbol:share"
+                row role="group"
+                  button press=toggle("1001", l.id) aria-label=(isFavorite(cols, l.id) ? "Unfavorite" : "Favorite") testId="favorite"
+                    image (isFavorite(cols, l.id) ? "symbol:heart-fill" : "symbol:heart")
+                  button popovertarget="collections-menu" aria-label="Collections" testId="collections-menu-button"
+                    image "symbol:sf/book.closed"
+                row role="group"
+                  button press=showInfo(l.id) aria-label="Info" testId="info"
+                    image "symbol:sf/info"
+              // `Menu`'s title is its button's, not shown above its items.
+              column id="collections-menu" popover="auto" role="menu"
+                for c in cols.filter((x) => x.id != "1001") key=c.id
+                  button role="menuitemcheckbox" aria-checked=c.landmarkIds.includes(l.id) press=toggle(c.id, l.id) popovertarget="collections-menu" popovertargetaction="hide" testId=`menu-${c.id}`
+                    text c.name
+              scroll id="detail-scroll" flex=1 min-height=0 scroll=pullHero testId="detail-scroll"
+                column gap=14
+                  // Half the route's content height, as the sample's header is half the window's safe height:
+                  // the keyboard, while it covers the route, shortens both.
+                  image `assets/apple/${l.id}.jpg` id="hero" width="100%"
+                    margin-top=(0 - heroPull) height=`calc(50cqh + ${heroPull}px)`
+                    object-fit="cover" -exact-safe-area-extend="top start end" aria-hidden=true
+                  // The sample's `VStack` has SwiftUI's default spacing, 2 points between these two texts
+                  column gap=2 padding-left=26 padding-right=52
+                    text l.name role="heading" aria-level=1 font="-exact-title1" font-weight=700 testId="detail-name"
+                    // SwiftUI's `Text` takes the body style's 22-point leading; a UIKit label, the font's 20.3
+                    text l.description white-space="pre-line" user-select="text" line-height=1.294 testId="detail-description"
+              head title=l.name
+
+        if e.name == "collection"
+          for c in cols.filter((x) => x.id == e.params.id) key=c.id
+            CollectionPage(entry=e.id, c=c, ls=members(c, data.landmarks), back=back, open=follow, select=openSelect,
+              saveName=saveName, saveDescription=saveDescription, remove=deleteCollection, menu=`card-menu-${e.id}`, aim=aim)
+              CardMenu(id=`card-menu-${e.id}`, l=aimed, name=nameOf(data.landmarks, aimed), cols=cols, toggle=toggle, share=shareLandmark)
+
+        if e.name == "select"
+          for c in cols.filter((x) => x.id == e.params.id) key=c.id
+            column navigationKey=`${e.id}` navigationPresentation="modal" navigationScroll="select-list" testId="route-select" position="absolute" inset=0 display="flex" flex-direction="column"
+              header
+                text "Select landmarks" role="heading" aria-level=2
+                button id="back" press=back aria-label="Done" testId="select-done"
+                  image "symbol:checkmark"
+              list id="select-list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+                for continent in continents() key=continent
+                  section
+                    header
+                      text continent
+                    // By name, as the sample's picker (ModelData.landmarks(in:)); the page's strips keep its order
+                    for l in sortBy(data.landmarks.filter((x) => x.continent == continent), (x) => x.name) key=l.id
+                      button press=toggle(c.id, l.id) display="flex" align-items="center" testId=`select-${l.id}`
+                        image `assets/apple/${l.id}-thumb.jpg` width=48 height=48 object-fit="cover" border-radius=8 margin-right=14 aria-hidden=true
+                        text l.name font="-exact-title3" flex=1
+                        image (c.landmarkIds.includes(l.id) ? "symbol:select-fill" : "symbol:circle") font="-exact-title1" margin-right=14
+                          color=(c.landmarkIds.includes(l.id) ? "AccentColor" : "-exact-system-gray")
+
+        if e.name == "info"
+          for l in data.landmarks.filter((x) => x.id == e.params.id) key=l.id
+            // The sample's inspector: beside the detail in an expanded split, a sheet at a
+            // compact width; its content has no bar.
+            column navigationKey=`${e.id}` navigationPresentation="modal" navigationInspector=true navigationScroll="info-list" testId="route-info" position="absolute" inset=0 display="flex" flex-direction="column"
+              // No ground of its own: beside the detail, the inspector column's glass under the picker and the
+              // form, as in the sample; folded, a sheet on the form's grey, as a route that scrolls a grouped list is.
+              // The sample's picker above the form: its padding, then the 5 more points of its stack's spacing.
+              view padding="16px 16px 21px 16px"
+                row role="tablist" aria-label="View Mode" testId="segments"
+                  button role="tab" aria-selected=(segment == "map") press=choose("map") flex=1 testId="segment-map"
+                    text "Map"
+                  button role="tab" aria-selected=(segment == "activities") press=choose("activities") flex=1 testId="segment-activities"
+                    text "Activities"
+              if segment == "map"
+                list id="info-list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="info-map"
+                  section
+                    header
+                      text "Map"
+                    // SwiftUI's list row insets: 15 above and below, 20 beside
+                    column padding="15px 20px"
+                      landmark-map width="100%" aspect-ratio=1.2 border-radius=15 overflow="hidden" items=places([l])
+                        region=`${l.latitude}|${l.longitude}|${l.span}` interactive="false" aria-label=`A map of ${l.name}` testId="info-mapview"
+                  section
+                    header
+                      text "Metadata"
+                    Value(label="Coordinates", value=l.coordinates)
+                    Value(label="Total Area", value=l.area)
+                    Value(label="Elevation", value=l.elevation)
+                    Value(label="Location", value=l.location)
+              else if l.badge == ""
+                // The sample's sentence alone, centred on the route's ground: no form.
+                column flex=1 justify-content="center" align-items="center" testId="info-activities"
+                  padding=16
+                  text "There isn’t a badge for this landmark." text-align="center" testId="no-badge"
+              else
+                list id="info-list" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="info-activities"
+                  section
+                    column gap=14 padding=16
+                      for a in activities() key=a
+                        button press=check(l.id, a) display="flex" align-items="center" text-align="start" testId=`activity-${a}`
+                          text activityText(a) flex=1
+                          // Done, the sample's palette: a white checkmark on an indigo circle
+                          image (isDone(l, a, checked) ? "symbol:select-fill" : "symbol:circle") font="-exact-title1" color="-exact-system-gray"
+                            -exact-symbol-rendering=(isDone(l, a, checked) ? "palette" : "monochrome") -exact-symbol-palette="#ffffff -exact-system-indigo"
+                  if earned(l, checked)
+                    section
+                      column align-items="center" gap=8 padding=16
+                        view padding=12
+                          BadgeMark(l=l, size=60, hexagon=56, symbol=l.earnedSize)
+                        text `You earned the ${l.name} badge!` text-align="center"
+              head title=l.name
+
+// The featured landmark: half the window high, its name over the picture, a link to it.
+component Featured
+  props
+    l: Landmark
+    learn: action
+    open: action
+    pull: number
+  view
+    view margin-top=(0 - pull) height=`calc(50cqh + ${pull}px)` box-sizing="border-box" position="relative"
+      display="flex" flex-direction="column" justify-content="flex-end" align-items="center" padding-bottom=40
+      // The link holds the picture, under the words, which presses pass through. Held, it dims the picture and
+      // its mirrored edges together, across the whole width, with the platform's own press, as the sample's
+      // plain-styled link dims its label, and leaves the words as they are.
+      link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=`Featured Landmark, ${l.name}` position="absolute" inset=0
+        testId="featured"
+        // Inside the safe area, its edges mirrored and blurred beyond it (the sample's backgroundExtensionEffect).
+        image `assets/apple/${l.id}.jpg` position="absolute" inset=0 height="100%"
+          width="100%" object-fit="cover" -exact-safe-area-extend="top start end" aria-hidden=true testId="featured-image"
+      text "Featured Landmark" font="-exact-subheadline" font-weight=700 color="#ffffff" opacity=0.8 position="relative" pointer-events="none" aria-hidden=true
+      text l.name font="-exact-large-title" font-weight=700 color="#ffffff" position="relative" pointer-events="none" aria-hidden=true
+      button press=learn(l.id) buttonStyle="prominent-glass" margin-bottom=6 margin-top=21 position="relative" testId="learn-more"
+        text "Learn More"
+
+// A row of cards that scrolls sideways: a fifth of the page's height, at least 140.
+component Strip
+  props
+    ls: Landmark[]
+    tid: string
+    menu: string
+    aim: action
+    open: action
+  view
+    list display="flex" width="100%" height="max(140px, 20cqh)" overflow-x="scroll" overflow-y="hidden" gap=14 padding-left=28
+      padding-right=14 box-sizing="border-box" scrollbar-width="none" testId=tid
+      for l in ls key=l.id
+        Card(l=l, menu=menu, aim=aim, open=open)
+
+// A landmark in a strip. Its long press aims the route's `CardMenu` at the landmark and opens it, as every
+// landmark's link does (`LandmarkGrid`, `SearchResults`), so each lifts with the same menu. It and a collection's
+// tile drag the landmark into another app as one item: its name as text, and as formatted text its name over its
+// photo, as a collection gives each of its landmarks, which Notes shows so. The photo is in the formatted text, not a file of its own, since Notes takes
+// an item with a photo file as the photo alone, so Photos and Files take no photo from it (LLP 1094.000 D19). A result
+// row does not drag, as a grouped list takes no drag.
+component Card
+  props
+    l: Landmark
+    menu: string
+    aim: action
+    open: action
+  view
+    link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)]) height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" border-radius=15 overflow="hidden"
+      display="flex" flex-direction="column" justify-content="flex-end" align-items="center" testId=`card-${l.id}`
+      image `assets/apple/${l.id}-thumb.jpg` id=`thumb-${l.id}` position="absolute" inset=0 width="100%" height="100%" object-fit="cover" aria-hidden=true
+      view position="absolute" inset=0 background-image="linear-gradient(to top, rgba(0, 0, 0, 0.8) 0%, rgba(0, 0, 0, 0) 50%)"
+      text l.name font="-exact-title3" font-weight=600 color="#ffffff" text-align="center" padding-bottom=16 position="relative"
+
+// A card's long-press menu (LandmarkListItemView's `contextMenu`).
+component CardMenu
+  props
+    id: string
+    l: string
+    name: string
+    cols: Collection[]
+    toggle: action
+    share: action
+  view
+    column id=id popover="auto" role="menu"
+      button press=share(name, `#thumb-${l}`) popovertarget=id popovertargetaction="hide"
+        image "symbol:share"
+        text "Share…"
+      button press=toggle("1001", l) popovertarget=id popovertargetaction="hide"
+        image (isFavorite(cols, l) ? "symbol:heart-fill" : "symbol:heart")
+        text (isFavorite(cols, l) ? "Unfavorite" : "Favorite")
+      button popovertarget=`${id}-collections`
+        image "symbol:sf/book.closed"
+        text "Collections"
+      column id=`${id}-collections` popover="auto" role="menu" aria-label="Collections"
+        for c in cols.filter((x) => x.id != "1001") key=c.id
+          button role="menuitemcheckbox" aria-checked=c.landmarkIds.includes(l) press=toggle(c.id, l) popovertarget=`${id}-collections` popovertargetaction="hide"
+            text c.name
+
+// Landmarks in a grid of squares, `min` to 320 wide, each centred in its column (LandmarksGrid).
+component LandmarkGrid
+  props
+    ls: Landmark[]
+    min: number
+    links: bool
+    // The route's card menu, which a link's long press opens (`Card`); a grid without links has none
+    menu: string
+    aim: action
+    open: action
+  view
+    view display="grid" grid-template-columns=`repeat(auto-fill, minmax(${min}px, 1fr))` gap=14 justify-items="center"
+      for l in ls key=l.id
+        if links
+          link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)]) width="100%" max-width=320 aspect-ratio=1 position="relative" border-radius=15 overflow="hidden"
+            display="flex" flex-direction="column" justify-content="flex-end" align-items="center" testId=`tile-${l.id}`
+            Tile(l=l)
+        else
+          column width="100%" max-width=320 aspect-ratio=1 position="relative" border-radius=15 overflow="hidden"
+            justify-content="flex-end" align-items="center"
+            Tile(l=l)
+
+component Tile
+  props
+    l: Landmark
+  view
+    image `assets/apple/${l.id}-thumb.jpg` id=`thumb-${l.id}` position="absolute" inset=0 width="100%" height="100%" object-fit="cover" aria-hidden=true
+    view position="absolute" inset=0 background-image="linear-gradient(to top, rgba(0, 0, 0, 0.8) 0%, rgba(0, 0, 0, 0) 50%)"
+    text l.name font="-exact-title3" color="#ffffff" text-align="center" padding-bottom=16 padding-left=8 padding-right=8 position="relative"
+
+// A collection in the grid: its first landmark, four of them in a square once
+// it has four, else a book on a grey square; its name and count under it.
+// Held, it lifts as its landmarks, one photo each named for its landmark, so
+// the system counts them, as text its name over its landmarks, and as
+// formatted text its name, its description and each landmark over its photo.
+// One of a single landmark lifts as one item with the photo in its formatted
+// text, as a card does: an item with a photo of its own lands in Notes as the
+// photo alone. An empty one has nothing to lift. The platter it lifts on
+// reaches 12 points past the tile, its corners concentric with the photos'
+// (8 + 12 points, or 15 + 12), and leaves the layout as it is. Its ground is
+// white in light mode, as UIKit's own lift, and in dark mode the grey of a raised
+// surface, which stands out from the black page (`secondarySystemGroupedBackground`).
+component CollectionTile
+  props
+    c: Collection
+    ls: Landmark[]
+    open: action
+  view
+    link href=path("collection", c.id) press=open(path("collection", c.id)) aria-label=c.name draggable=(ls.length > 0) dataTransfer=DataTransfer(text=collectionText(c, ls), html=collectionHtml(c, ls), pictures=photos(ls))
+      max-width="18.125rem" display="flex" flex-direction="column" align-items="center" gap=4 testId=`collection-${c.id}`
+      -exact-lift-shape=(ls.length >= 4 ? "inset(-12px round 20px)" : "inset(-12px round 27px)") -exact-lift-background="-exact-secondary-grouped-background"
+      if ls.length >= 4
+        row flex-wrap="wrap" width="100%" aspect-ratio=1 border-radius=8 overflow="hidden"
+          for l in ls.slice(0, 4) key=l.id
+            image `assets/apple/${l.id}-thumb.jpg` width="50%" height="50%" object-fit="cover" aria-hidden=true
+      else
+        if ls.length >= 1
+          for l in ls.slice(0, 1) key=l.id
+            image `assets/apple/${l.id}-thumb.jpg` width="100%" aspect-ratio=1 object-fit="cover" border-radius=15 aria-hidden=true
+        else
+          column width="100%" aspect-ratio=1 border-radius=8 background-color="-exact-secondary-fill" align-items="center" justify-content="center"
+            image "symbol:sf/book.closed" width="50%" height="50%" color="-exact-tertiary-label"
+      text c.name
+      text itemCount(ls.length) font="-exact-callout" color="-exact-secondary-label"
+
+// A collection's page (CollectionDetailView), shown or being edited. Its editing is its own,
+// made when the page is pushed and gone when it is popped, as the sample's `@State` is: the
+// landmarks picker over it leaves it editing, and another collection opens shown.
+component CollectionPage
+  props
+    entry: number
+    c: Collection
+    ls: Landmark[]
+    back: action
+    open: action
+    select: action
+    saveName: action
+    saveDescription: action
+    remove: action
+    menu: string
+    aim: action
+  // The route's card menu
+  slot
+  state editing = false
+  // Edit or Done was pressed on this page: its content fades between the two.
+  state toggled = false
+  state draftName = ""
+  state draftDescription = ""
+  action startEditing
+    draftName = c.name
+    draftDescription = c.description
+    editing = true
+    toggled = true
+  action stopEditing
+    editing = false
+    toggled = true
+  action editName(v: string)
+    draftName = v
+    saveName(c.id, v)
+  action editDescription(v: string)
+    draftDescription = v
+    saveDescription(c.id, v)
+  action askDelete
+    showModal(`delete-collection-${entry}`)
+  view
+    column navigationKey=`${entry}` navigationScroll="collection-scroll" testId="route-collection" position="absolute" inset=0 display="flex" flex-direction="column"
+      background-color=(editing ? "light-dark(#e5e5ea, #000000)" : "-exact-background") transition="background-color 350ms ease"
+      header
+        // Disabled while editing: no Back leaves the editor, as the sample hides it.
+        button id="back" press=back disabled=editing aria-label="Collections" testId="collection-back"
+          image "symbol:back"
+        if editing and c.id != "1001"
+          button press=askDelete destructive=true aria-label="Delete" color="-exact-system-red" testId="delete-collection"
+            image "symbol:delete"
+        text "" role="heading" aria-level=2
+        if editing
+          button press=stopEditing aria-label="Done" testId="done-editing"
+            image "symbol:checkmark"
+        else
+          button press=startEditing testId="edit-collection"
+            text "Edit"
+      scroll id="collection-scroll" flex=1 min-height=0 testId="collection-scroll"
+        // Edit and Done fade one content into the other; a push shows it at once.
+        if editing
+          column animation=(toggled ? "appear 350ms ease both" : "none") -exact-exit-animation="vanish 350ms ease both"
+            CollectionEditor(c=c, ls=ls, name=draftName, description=draftDescription,
+              editName=editName, editDescription=editDescription, select=select)
+        else
+          column padding-left=26 padding-right=26 padding-bottom=26 gap=8 animation=(toggled ? "appear 350ms ease both" : "none") -exact-exit-animation="vanish 350ms ease both"
+            text c.name role="heading" aria-level=1 font="-exact-large-title" font-weight=500 padding-top=16 testId="collection-name"
+            // SwiftUI's spacing under the large title is 13 more than the stack's 8 (measured).
+            text c.description font="-exact-title2" padding-top=29 padding-bottom=16
+            LandmarkGrid(ls=ls, min=160, links=true, menu=menu, aim=aim, open=open)
+      // Its id is the entry's: ids resolve across the whole app, the pages beneath included
+      dialog id=`delete-collection-${entry}` role="alertdialog" aria-label=`Delete “${c.name}”?`
+        text "This can’t be undone."
+        button press=remove(c.id) destructive=true commandfor=`delete-collection-${entry}` command="close" testId="delete-confirm"
+          text "Delete"
+        button commandfor=`delete-collection-${entry}` command="close" testId="delete-keep"
+          text "Keep"
+      children
+
+// What search finds: landmarks whose name or continent holds the query and collections whose name
+// does, each a row that opens its page, in UIKit's grouped list; with none, UIKit's empty search
+// (`UIContentUnavailableConfiguration.search()`). The part of a name or continent the query matched
+// is bold. The list scrolls within the results viewport.
+component SearchResults
+  props
+    q: string
+    ls: Landmark[]
+    cs: Collection[]
+    menu: string
+    aim: action
+    open: action
+  view
+    column flex=1 min-height=0 display="flex" flex-direction="column" testId="search-results"
+      if ls.length == 0 and cs.length == 0
+        column align-items="center" gap=6 padding="48px 32px 16px" testId="search-empty"
+          image "symbol:search" font="-exact-large-title" color="-exact-secondary-label" aria-hidden=true
+          // A typed word too long for the width breaks where it must, as UIKit's label breaks one
+          text `No Results for “${q}”` role="heading" aria-level=2 font="-exact-title2" font-weight=700 text-align="center" overflow-wrap="anywhere"
+          text "Check the spelling or try a new search." color="-exact-secondary-label" text-align="center"
+      else
+        // Any drag on the results puts the keys away
+        list id="search-list" appearance="auto" listStyle="inset-grouped" keyboardDismissMode="on-drag" flex=1 min-height=0 testId="search-list"
+          if ls.length > 0
+            section
+              // Pinned at the results' top while their rows scroll under it
+              header position="sticky" top=0
+                text "Landmarks"
+              // Each result pushes its page, so it ends in the disclosure chevron, which each host shows by its rule
+              for l in ls key=l.id
+                link href=path("landmark", l.id) press=open(path("landmark", l.id)) contextmenu=aim(l.id) contextPopover=menu display="flex" align-items="center" testId=`result-${l.id}`
+                  image `assets/apple/${l.id}-thumb.jpg` id=`thumb-${l.id}` width=48 height=48 object-fit="cover" border-radius=8 margin-right=14 aria-hidden=true
+                  column flex=1
+                    text
+                      text beforeMatch(l.name, q)
+                      text matched(l.name, q) font-weight=600
+                      text afterMatch(l.name, q)
+                    text font="-exact-subheadline" color="-exact-secondary-label"
+                      text beforeMatch(l.continent, q)
+                      text matched(l.continent, q) font-weight=600
+                      text afterMatch(l.continent, q)
+                  image "symbol:forward-chevron"
+          if cs.length > 0
+            section
+              // Pinned at the results' top while their rows scroll under it
+              header position="sticky" top=0
+                text "Collections"
+              for c in cs key=c.id
+                link href=path("collection", c.id) press=open(path("collection", c.id)) display="flex" align-items="center" testId=`result-collection-${c.id}`
+                  image "symbol:sf/book.closed" width=48 margin-right=14 color="AccentColor" aria-hidden=true
+                  column flex=1
+                    text
+                      text beforeMatch(c.name, q)
+                      text matched(c.name, q) font-weight=600
+                      text afterMatch(c.name, q)
+                    text itemCount(c.landmarkIds.length) font="-exact-subheadline" color="-exact-secondary-label"
+                  image "symbol:forward-chevron"
+
+// A collection being edited (CollectionDetailEditingView): its title, its
+// description and its landmarks, each under a heading, on cards.
+component CollectionEditor
+  props
+    c: Collection
+    ls: Landmark[]
+    name: string
+    description: string
+    editName: action
+    editDescription: action
+    select: action
+  view
+    // The cards are the sample's ultra-thick material (UIKit's chrome) on the editing ground.
+    column padding-left=26 padding-right=26 padding-bottom=26 gap=8
+      text "Title" font="-exact-title2" font-weight=600 color="-exact-secondary-label" padding-top=16
+      if c.id == "1001"
+        text c.name font="-exact-large-title" padding=16 backgroundMaterial="chrome" border-radius=15
+      else
+        input value=name input=editName aria-label="Name" placeholder="Name" border="none" padding=16 backgroundMaterial="chrome" border-radius=15 testId="edit-name"
+      text "Description" font="-exact-title2" font-weight=600 color="-exact-secondary-label" padding-top=16
+      if c.id != "1001"
+        // The sample's editor is 88 high with UIKit's text insets inside it (8 above and below, 5 beside).
+        textarea value=description input=editDescription aria-label="Description" border="none" height=72 padding="24px 21px" backgroundMaterial="chrome" border-radius=15 testId="edit-description"
+      text "Landmarks" font="-exact-title2" font-weight=600 color="-exact-secondary-label" padding-top=16
+      // With no landmarks the card holds the button alone, centred in it: no grid, and no gap after the button
+      column backgroundMaterial="chrome" border-radius=15 padding=(ls.length > 0 ? "20px 16px 16px" : "18px 16px") gap=10 testId="edit-landmarks"
+        row justify-content="flex-end"
+          // A text button with no insets of its own, as SwiftUI's `Button` lays out
+          button press=select(c.id) padding=0 testId="select-landmarks"
+            text "Select"
+        if ls.length > 0
+          LandmarkGrid(ls=ls, min=140, links=false, menu="", aim=select, open=select)
+
+// The badges a person earned (BadgesView): a glass button that opens them
+// above it, each on glass, at the bottom trailing corner of the page.
+component Badges
+  props
+    ls: Landmark[]
+    checked: string[]
+    open: bool
+    toggle: action
+  view
+    column position="absolute" right=16 bottom=16 width=74 align-items="center" glassGroup=16 pointer-events="auto" testId="badges"
+      if open
+        // Above the button, out of flow: a node leaves layout as its exit starts, and this column would shrink under it.
+        // A glass with opacity on its path is isolated from the group, so it fades whole.
+        column position="absolute" left=0 right=0 bottom="calc(100% + 20px)" align-items="center" gap=14 -exact-exit-animation="vanish 350ms ease both"
+          for l in ls.filter((x) => earned(x, checked)) key=l.id
+            column backgroundMaterial="glass" border-radius=24 padding=12 aria-label=l.name
+              BadgeMark(l=l, size=52, hexagon=48, symbol=l.badgeSize)
+      // The sample's label is 24 by 32 points, which the glass button's insets make 48 by 46.
+      button press=toggle buttonStyle="glass" width=48 height=46 aria-label=(open ? "Hide Badges" : "Show Badges") testId="toggle-badges"
+        image (open ? "symbol:close" : "symbol:sf/hexagon.fill") font-size=17 font-weight=500
+
+// A badge: its symbol, white, on a hexagon of its colour.
+component BadgeMark
+  props
+    l: Landmark
+    size: number
+    hexagon: number
+    symbol: number
+  view
+    view width=size height=size position="relative" display="flex" align-items="center" justify-content="center"
+      image "symbol:sf/hexagon.fill" position="absolute" font-size=hexagon color=badgeColor(l.badgeColor) aria-hidden=true
+      image `symbol:sf/${l.badge}` position="relative" font-size=symbol font-weight=500 color="#ffffff" aria-hidden=true
+
+// A labelled value (LabeledContent), its value trailing, on as many lines as it has;
+// a value too long to stand beside its label goes under it.
+component Value
+  props
+    label: string
+    value: string
+  view
+    // SwiftUI's `LabeledContent` row is UIKit's value cell: 16 points above and below (52 for one
+    // line, 72 for two side by side), and 3 between the label and a value wrapped under it
+    row align-items="center" flex-wrap="wrap" column-gap=16 row-gap=3 padding-top=16 padding-bottom=16
+      text label
+      column flex-grow=1 align-items="flex-end"
+        text value text-align="end" white-space="pre-line" color="-exact-secondary-label"

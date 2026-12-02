@@ -3,7 +3,7 @@ import type { Answer, Result, Sources } from './app.contract.d.ts';
 import data from './data/landmarks.json';
 
 // app.json’s app.id: change the two together.
-export const appId = 'com.example.landscapes';
+export const appId = 'com.example.landmarks';
 export const grants = 'device.geolocation locationPurpose';
 
 type Collection = Result<'loadCollections'>[number];

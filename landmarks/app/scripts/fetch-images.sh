@@ -9,7 +9,7 @@
 # Run it from any directory, as often as you like: when assets/apple/ is complete it downloads nothing.
 # It needs only what macOS ships: curl, tar and sips.
 #
-# Why: Landscapes is a port of Apple's sample "Landmarks: Building an app with Liquid Glass".
+# Why: this template is a port of Apple's sample "Landmarks: Building an app with Liquid Glass".
 # Apple's license (the sample's LICENSE.txt) lets anyone redistribute the sample's code and text,
 # but it "does not include any accompanying photographs". So this template holds none: each copy
 # of the app fetches them from Apple, and the icon the same way. assets/apple/.gitignore keeps all
