@@ -208,7 +208,9 @@ component Landmarks
               text "" role="heading" aria-level=2
               // The sample's results fill the detail column while the columns are side by side
               input type="search" value=query input=search cancel=keepQuery aria-controls=`found-${e.id}` searchResultsPlacement="detail" placeholder="Search" aria-label="Search" testId="search"
-            list id="pages" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="pages"
+            // A drag down the sidebar while the search edits takes the keys down with the finger once it reaches them,
+            // just under the search field UIKit floats on them, and back up if the finger returns
+            list id="pages" appearance="auto" listStyle="inset-grouped" keyboardDismissMode="interactive" flex=1 min-height=0 testId="pages"
               section
                 link href="/landmarks" testId="page-landmarks" display="flex" align-items="center" gap=12 min-height=52
                   image "symbol:sf/building.columns"
