@@ -70,6 +70,19 @@ test "Delete asks first, then removes the collection and leaves its page"
   expect state cols.2 .id == "1004"
   expect tree missing "route-collection"
 
+test "A launch makes no search results, and the keyboard resting after search focus makes them"
+  size 390x844
+  at "/"
+  clock settle
+  expect tree missing "result-1016"
+  tap "search"
+  clock settle
+  keyboard height 300
+  clock settle
+  expect tree has "result-1016"
+  expect state query == ""
+  keyboard height clear
+
 test "Search finds landmarks within Home and Back from a result keeps the query"
   size 390x844
   at "/"
