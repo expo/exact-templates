@@ -77,15 +77,11 @@ fn nameOf(ls: Landmark[], id: string): string = ls.filter((l) => l.id == id).map
 
 // The sample's "%lld items", whose zero is "Empty".
 fn itemCount(n: number): string = n == 0 ? "Empty" : n == 1 ? "1 item" : `${n} items`
-// A collection as text: its name, then its landmarks, one to a line.
-fn collectionText(c: Collection, ls: Landmark[]): string = ls.length == 0 ? c.name : `${c.name}\n${ls.map((l) => l.name).join("\n")}`
 // The landmarks' photos, and the name each is offered under.
 fn photo(l: Landmark): string = `assets/apple/${l.id}.jpg`
 fn photos(ls: Landmark[]): string[] = ls.map((l) => photo(l))
-// What a drag gives Notes, Mail or a document (LLP 1094.000 D19): a landmark's name over its photo; a collection's
-// name in bold and its description, then each of its landmarks so.
+// What a drag gives Notes, Mail or a document (LLP 1094.000 D19): a landmark's name over its photo.
 fn landmarkHtml(l: Landmark): string = `<p>${escapeHtml(l.name)}</p><p><img src="${escapeHtml(photo(l))}" alt="${escapeHtml(l.name)}"></p>`
-fn collectionHtml(c: Collection, ls: Landmark[]): string = `<p><b>${escapeHtml(c.name)}</b></p>${c.description == "" ? "" : `<p>${escapeHtml(c.description)}</p>`}${ls.map((l) => landmarkHtml(l)).join("")}`
 
 fn activities(): string[] = ["takePhoto", "readDescription", "findNature", "drawSketch"]
 
@@ -117,6 +113,8 @@ component Landmarks
   // Activities changed this session, as `landmark:activity`.
   state checked: string[] = []
   state query = ""
+  // The collection a dragged landmark is over, which shows it
+  state hoveredCollection = ""
   // The search's results are made once the search field has the focus and the keyboard comes to rest,
   // or when the person types: a launch makes none of them, and hidden thumbnails do not decode early.
   state searching = false
@@ -153,6 +151,15 @@ component Landmarks
     nav = push(nav, path("landmark", id))
   action toggle(c: string, id: string)
     send changed = toggleMember(c, id)
+  // A landmark dragged onto a collection joins it (LLP 1094.002 D9). The collection that takes the drop hears no
+  // `dragleave`, so its highlight ends here too
+  action addLandmarks(c: string, e: DragEvent)
+    hoveredCollection = ""
+    send changed = addMembers(c, e.items.map((it) => it.data))
+  action hoverCollection(c: string)
+    hoveredCollection = c
+  action unhoverCollection
+    hoveredCollection = ""
   action check(id: string, a: string)
     let k = `${id}:${a}`
     checked = checked.includes(k) ? checked.filter((x) => x != k) : checked.concat([k])
@@ -237,7 +244,7 @@ component Landmarks
                   image "symbol:sf/map"
                   text "Map"
                   image "symbol:forward-chevron"
-                link href="/collections" testId="page-collections" display="flex" align-items="center" gap=12 min-height=52
+                link href="/collections" testId="page-collections" springload=(top(nav).name != "collections") display="flex" align-items="center" gap=12 min-height=52
                   image "symbol:sf/book.closed"
                   text "Collections"
                   image "symbol:forward-chevron"
@@ -286,12 +293,15 @@ component Landmarks
               column gap=14 padding-bottom=14
                 for fav in cols.filter((c) => c.id == "1001") key=fav.id
                   text "Favorites" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=8
-                  Strip(ls=members(fav, data.landmarks), tid="strip-favorites", menu=`card-menu-${e.id}`, aim=aim, open=follow)
+                  // A landmark dropped on the strip joins Favorites, unless it is one already
+                  view drop=addLandmarks(fav.id) dropAccept="x-exact/landmark" dropReject=fav.landmarkIds dragenter=hoverCollection(fav.id) dragleave=unhoverCollection testId="drop-favorites"
+                    background-color=(hoveredCollection == fav.id ? "-exact-secondary-fill" : "transparent")
+                    Strip(ls=members(fav, data.landmarks), tid="strip-favorites", menu=`card-menu-${e.id}`, aim=aim, open=follow)
                 // The sample's stack puts this title 6 points nearer the carousel above it than its continent titles
                 text "My Collections" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=2
                 view display="grid" grid-template-columns="repeat(auto-fill, minmax(160px, 1fr))" gap=14 padding-left=26 padding-right=14 testId="collections-grid"
                   for c in cols.filter((x) => x.id != "1001") key=c.id
-                    CollectionTile(c=c, ls=members(c, data.landmarks), open=follow)
+                    CollectionTile(c=c, ls=members(c, data.landmarks), open=follow, add=addLandmarks, hover=hoverCollection, unhover=unhoverCollection, hovered=hoveredCollection == c.id)
             CardMenu(id=`card-menu-${e.id}`, l=aimed, name=nameOf(data.landmarks, aimed), cols=cols, toggle=toggle, share=shareLandmark)
             Badges(ls=data.landmarks, checked=checked, open=showingBadges, toggle=toggleBadges)
 
@@ -333,7 +343,7 @@ component Landmarks
         if e.name == "collection"
           for c in cols.filter((x) => x.id == e.params.id) key=c.id
             CollectionPage(entry=e.id, c=c, ls=members(c, data.landmarks), back=back, open=follow, select=openSelect,
-              saveName=saveName, saveDescription=saveDescription, remove=deleteCollection, menu=`card-menu-${e.id}`, aim=aim)
+              saveName=saveName, saveDescription=saveDescription, remove=deleteCollection, menu=`card-menu-${e.id}`, aim=aim, add=addLandmarks)
               CardMenu(id=`card-menu-${e.id}`, l=aimed, name=nameOf(data.landmarks, aimed), cols=cols, toggle=toggle, share=shareLandmark)
 
         if e.name == "select"
@@ -459,7 +469,7 @@ component Card
     aim: action
     open: action
   view
-    link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)]) height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" border-radius=15 overflow="hidden"
+    link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)], type="x-exact/landmark", data=l.id) height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" border-radius=15 overflow="hidden"
       display="flex" flex-direction="column" justify-content="flex-end" align-items="center" testId=`card-${l.id}`
       image `assets/apple/${l.id}-thumb.jpg` id=`thumb-${l.id}` position="absolute" inset=0 width="100%" height="100%" object-fit="cover" aria-hidden=true
       view position="absolute" inset=0 background-image="linear-gradient(to top, rgba(0, 0, 0, 0.8) 0%, rgba(0, 0, 0, 0) 50%)"
@@ -504,7 +514,7 @@ component LandmarkGrid
     view display="grid" grid-template-columns=`repeat(auto-fill, minmax(${min}px, 1fr))` gap=14 justify-items="center"
       for l in ls key=l.id
         if links
-          link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)]) width="100%" max-width=320 aspect-ratio=1 position="relative" border-radius=15 overflow="hidden"
+          link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)], type="x-exact/landmark", data=l.id) width="100%" max-width=320 aspect-ratio=1 position="relative" border-radius=15 overflow="hidden"
             display="flex" flex-direction="column" justify-content="flex-end" align-items="center" testId=`tile-${l.id}`
             Tile(l=l)
         else
@@ -523,11 +533,11 @@ component Tile
 // A collection in the grid: its first landmark, four of them in a square once
 // it has four, else a book on a grey square; its name and count under it.
 // Held, it lifts as its landmarks, one photo each named for its landmark, so
-// the system counts them, as text its name over its landmarks, and as
-// formatted text its name, its description and each landmark over its photo.
-// One of a single landmark lifts as one item with the photo in its formatted
-// text, as a card does: an item with a photo of its own lands in Notes as the
-// photo alone. An empty one has nothing to lift. The platter it lifts on
+// the system counts them; Notes takes them as photos, without the names. It
+// carries no landmark id, so the platform shows forbidden over another
+// collection. An empty one has nothing to lift. A landmark dropped on it
+// joins it unless it holds that landmark, and a drag resting on it opens it
+// (LLP 1094.002 D9). The platter it lifts on
 // reaches 12 points past the tile, its corners concentric with the photos'
 // (8 + 12 points, or 15 + 12), and leaves the layout as it is. Its ground is
 // white in light mode, as UIKit's own lift, and in dark mode the grey of a raised
@@ -537,8 +547,14 @@ component CollectionTile
     c: Collection
     ls: Landmark[]
     open: action
+    add: action
+    hover: action
+    unhover: action
+    hovered: bool
   view
-    link href=path("collection", c.id) press=open(path("collection", c.id)) aria-label=c.name draggable=(ls.length > 0) dataTransfer=DataTransfer(text=collectionText(c, ls), html=collectionHtml(c, ls), pictures=photos(ls))
+    link href=path("collection", c.id) press=open(path("collection", c.id)) aria-label=c.name draggable=(ls.length > 0) dataTransfer=DataTransfer(files=photos(ls), names=ls.map((l) => l.name))
+      drop=add(c.id) dropAccept="x-exact/landmark" dropReject=c.landmarkIds dragenter=hover(c.id) dragleave=unhover springload=true
+      background-color=(hovered ? "-exact-secondary-fill" : "transparent") border-radius=(ls.length >= 4 ? 8 : 15)
       max-width="18.125rem" display="flex" flex-direction="column" align-items="center" gap=4 testId=`collection-${c.id}`
       -exact-lift-shape=(ls.length >= 4 ? "inset(-12px round 20px)" : "inset(-12px round 27px)") -exact-lift-background="-exact-secondary-grouped-background"
       if ls.length >= 4
@@ -571,6 +587,7 @@ component CollectionPage
     remove: action
     menu: string
     aim: action
+    add: action
   // The route's card menu
   slot
   state editing = false
@@ -596,6 +613,7 @@ component CollectionPage
     showModal(`delete-collection-${entry}`)
   view
     column navigationKey=`${entry}` navigationScroll="collection-scroll" testId="route-collection" position="absolute" inset=0 display="flex" flex-direction="column"
+      drop=add(c.id) dropAccept="x-exact/landmark" dropReject=c.landmarkIds
       background-color=(editing ? "light-dark(#e5e5ea, #000000)" : "-exact-background") transition="background-color 350ms ease"
       header
         // Disabled while editing: no Back leaves the editor, as the sample hides it.

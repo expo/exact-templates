@@ -33,6 +33,12 @@ const sources: Sources = {
     ...c,
     landmarkIds: c.landmarkIds.includes(landmark) ? c.landmarkIds.filter((l) => l !== landmark) : [...c.landmarkIds, landmark],
   })),
+  // What a drop adds (LLP 1094.002 D9): the landmarks the collection lacks, in the order dropped, and no other id.
+  // Unlike `toggleMember` it never takes one out, so dropping a landmark twice changes nothing
+  addMembers: ([id, landmarks]) => edit(id, (c) => ({
+    ...c,
+    landmarkIds: [...c.landmarkIds, ...landmarks.filter((l, i) => data.landmarks.some((known) => known.id === l) && !c.landmarkIds.includes(l) && landmarks.indexOf(l) === i)],
+  })),
   removeCollection: ([id]) => {
     collections = collections.filter((c) => c.id !== id);
     return ok(id);
