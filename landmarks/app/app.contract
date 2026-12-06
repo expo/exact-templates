@@ -123,8 +123,9 @@ component Landmarks
   state query = ""
   // The collection tile a dragged landmark is over, which shows it
   state hoveredCollection = ""
-  // The landmarks this window's cards and tiles are dragging, from each one's `dragstart` to its `dragend`: Favorites
-  // takes their cards out of the row while it shows the gap, so that the gap is where they land
+  // The landmarks this window's cards and tiles are dragging, from each one's `dragstart` to its `dragend` or to a
+  // drop in the app, whichever comes first: a source that spring loading took off the screen hears no `dragend`.
+  // Favorites takes their cards out of the row while it shows the gap, so that the gap is where they land
   state lifted: string[] = []
   // Whether a landmark over Favorites shows a gap, and the favorite the gap is before ("" after the last)
   state favoriteGap = false
@@ -171,6 +172,7 @@ component Landmarks
   // `dragleave`, so its highlight ends here too
   action addLandmarks(c: string, e: DragEvent)
     hoveredCollection = ""
+    lifted = []
     send changed = addMembers(c, e.items.map((it) => it.data))
   action hoverCollection(c: string)
     hoveredCollection = c
@@ -194,6 +196,7 @@ component Landmarks
     let after = favorites.filter((l) => not lifted.includes(l.id) and frame(`favorite-${l.id}`).x + frame(`favorite-${l.id}`).width / 2 > e.clientX)
     let before = favoriteGap ? favoriteBefore : match after.at(0) { case some(l) => l.id, case none => "" }
     favoriteGap = false
+    lifted = []
     send changed = placeMembers(c, e.items.map((it) => it.data), before)
   action check(id: string, a: string)
     let k = `${id}:${a}`

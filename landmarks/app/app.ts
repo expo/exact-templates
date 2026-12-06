@@ -50,9 +50,8 @@ const sources: Sources = {
     ...c,
     landmarkIds: c.landmarkIds.includes(landmark) ? c.landmarkIds.filter((l) => l !== landmark) : [...c.landmarkIds, landmark],
   })),
-  // What a drop on Favorites places (LLP 1094.002 D9), by `place`
+  // What a drop places (LLP 1094.002 D9)
   placeMembers: ([id, landmarks, before]) => edit(id, (c) => place(c, landmarks, before)),
-  // What a drop on a collection adds, by `join`
   addMembers: ([id, landmarks]) => edit(id, (c) => join(c, landmarks)),
   removeCollection: ([id]) => {
     collections = collections.filter((c) => c.id !== id);
