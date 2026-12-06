@@ -123,9 +123,9 @@ component Landmarks
   state query = ""
   // The collection tile a dragged landmark is over, which shows it
   state hoveredCollection = ""
-  // The landmarks this window's cards and tiles are dragging, each as `<landmark>@<route entry>`, the page it was
-  // lifted on, from its `dragstart` to its `dragend` or a drop in the app. Favorites takes out of its row only cards
-  // lifted on its own page, so that its gap is where they land, as a card whose page has gone hears no `dragend`
+  // The landmarks this window's cards and tiles are dragging, each as `<landmark>@<route entry>`, from its `dragstart`
+  // to its `dragend` or a drop in the app. Favorites takes out of its row only cards lifted on its own page, so that its
+  // gap is where they land: a card whose page has gone hears no `dragend`
   state lifted: string[] = []
   // The Collections entry whose Favorites shows a gap (-1 for none), and the favorite the gap is before ("" after the
   // last). A Favorites that went with its page while it showed one hears no `dragleave`, and another visit shows none
@@ -189,22 +189,19 @@ component Landmarks
   // there, so the same drag reorders Favorites. The strip opens the gap, as it hears only a drag it takes; each card
   // moves it too, as the row scrolls under a drag held still
   action aimFavorites(visit: number, opens: bool, e: DragEvent)
-    let shown = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`))
-    let after = shown.filter((l) => frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
-    let before = match after.at(0) { case some(l) => l.id, case none => "" }
-    // Where the gap opens: at the left of the card it goes before, or the strip's spacing (14) past the last card. It is
-    // as wide as a card, 1.4 times the strip's height
-    let left = match after.at(0) { case some(l) => frame(`favorite-${visit}-${l.id}`).x, case none => match shown.at(-1) { case some(l) => frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width + 14, case none => 0 } }
-    let row = frame(`favorites-${visit}`)
+    let after = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`) and frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
     if opens or favoriteGap == visit
-      // Show a gap that opens or moves wholly past the row's edge, farther than the platforms scroll a row under a drag.
-      // What is revealed is the gap's line at the drag's height, which is on the screen already, so that only the row
-      // scrolls
-      if (favoriteGap != visit or favoriteBefore != before) and (left >= row.x + row.width or left + row.height * 1.4 <= row.x)
-        scrollIntoView(`favorites-gap-${visit}`, block="nearest", inline="nearest")
       favoriteGap = visit
-      favoriteBefore = before
+      favoriteBefore = match after.at(0) { case some(l) => l.id, case none => "" }
       favoriteY = e.offsetY
+  // Shows the gap once it has opened or moved wholly past an edge of the row, farther than the platforms scroll a row
+  // under a drag, measured after the commit that placed it. What is revealed is the gap's line at the drag's height,
+  // which is on the screen already, so that only the row scrolls
+  action revealFavoriteGap
+    let gap = frame(`favorites-gap-${favoriteGap}`)
+    let row = frame(`favorites-${favoriteGap}`)
+    if gap.x >= row.x + row.width or gap.x + gap.width <= row.x
+      scrollIntoView(`favorites-gap-${favoriteGap}`, block="nearest", inline="nearest")
   action leaveFavorites
     favoriteGap = -1
   // A drop that came with no `dragover` before it is placed by its own point
@@ -270,6 +267,9 @@ component Landmarks
   // front, as the sample's BadgesView collapses when its scene is no longer active.
   task foldBadges when showingBadges and (`${top(nav).id}` != badgesRoute or window.visibilityState != "visible" or not window.hasFocus)
     after(1, hideBadges)
+  // A gap Favorites opened or moved is measured once the host has laid it out
+  task revealGap when favoriteGap >= 0 key=`${favoriteGap}:${favoriteBefore}`
+    change(revealFavoriteGap)
 
   view
     // `cover`, so `env()` is the window's safe area, which the sample sizes its header images by
