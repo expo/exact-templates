@@ -13,6 +13,7 @@ What to do next for this template, most pressing first. Add a line when you find
 - **The hero's press is lighter and lifts sooner than the sample's.** At one hero pixel, about 70 in red at rest: pressed, the sample shows 117 and this template 134; released, the sample brightens to about 160 for about 40 ms before it pushes the page, and this template pushes at once.
 - **A strip seems to judder when let go from a bounce.** On the simulator the bounce back is UIKit's alone, with no write from Exact, at an even 60 Hz; it needs Instruments on the phone.
 - **Check that the No Results screen holds still as the keys come up**, folded and open.
+- **Check on a phone that a drop on Favorites puts the card in its gap without the gap closing first.** `dropFavorites` closes the gap in the commit that sends `placeMembers`, and the card comes with the refreshed `cols` in a later one; under the agent's clock both land before a frame is drawn, so only a real drag can show whether the cards move back and forth between them. If they do, keep `favoriteGap` until the refreshed Favorites hold the dropped landmarks.
 - **Reported from the phone and not reproduced on the simulator.** A development build's Save Trace, taken when one shows, would say what happened:
   - "Search Results" missing from the detail's bar until the app went to the background and back.
   - Landmarks' rows starting under the bar on a cold launch.
