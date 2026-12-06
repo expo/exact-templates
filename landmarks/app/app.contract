@@ -194,11 +194,12 @@ component Landmarks
   // there, so the same drag reorders Favorites. The strip opens the gap, as it hears only a drag it takes; each card
   // moves it too, as the row scrolls under a drag held still
   action aimFavorites(visit: number, opens: bool, e: DragEvent)
-    if opens or favoriteGap == visit
+    let wasOpen = favoriteGap == visit
+    if opens or wasOpen
       favoriteGap = visit
       favoriteX = e.clientX
       favoriteY = e.offsetY
-      placeFavoriteGap(visit, favoriteGap == visit, e.clientX)
+      placeFavoriteGap(visit, wasOpen, e.clientX)
   // Puts the gap before the first card whose middle is right of `x`. While the gap shows (`open`), the cards' places
   // come from the gap's, which never slides, and not from where a sliding card is drawn, as the web's `frame()` reads it
   action placeFavoriteGap(visit: number, open: bool, x: number)
@@ -208,9 +209,13 @@ component Landmarks
     let gap = frame(`favorites-gap-${visit}`)
     let after = open ? shown.filter((l) => restingMiddle(gap.x, gap.width, slots.indexOf(l.id), slots.indexOf("")) > x) : shown.filter((l) => frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > x)
     favoriteBefore = match after.at(0) { case some(l) => l.id, case none => "" }
-  // A card gathered into the drag leaves the row and moves the cards, with no hover to tell where the pointer now is
+  // A card gathered into the drag leaves the row and moves the cards, and a scroll moves them all, with no hover to
+  // tell where the pointer now is when it rests between two cards
   action reaimFavorites
     placeFavoriteGap(favoriteGap, true, favoriteX)
+  action scrollFavorites(visit: number, scrollLeft: number, scrollTop: number)
+    if favoriteGap == visit
+      placeFavoriteGap(visit, true, favoriteX)
   // Shows the gap when it lies mostly past an edge of the row: less than that scrolls nothing, as the row's pictures
   // reach under the Duo's side strip, past its frame. The line revealed is at the drag's height, so that the page stays
   // put, and the row scrolls at once, so that no scroll under way can carry a newer gap away
@@ -284,11 +289,12 @@ component Landmarks
   // front, as the sample's BadgesView collapses when its scene is no longer active.
   task foldBadges when showingBadges and (`${top(nav).id}` != badgesRoute or window.visibilityState != "visible" or not window.hasFocus)
     after(1, hideBadges)
-  // A gap Favorites opened or moved, or shifted as a drag gathered a card, is measured once the host has laid it out
-  task revealGap when favoriteGap >= 0 key=`${favoriteGap}:${favoriteBefore}:${lifted.length}`
-    change(revealFavoriteGap)
+  // A gap Favorites opened or moved, or shifted as a drag gathered a card, is measured once the host has laid it out.
+  // The gap is aimed again first, as tasks due together run in order: a reveal would scroll the row first otherwise
   task reaimGap when favoriteGap >= 0 key=`${lifted.length}`
     change(reaimFavorites)
+  task revealGap when favoriteGap >= 0 key=`${favoriteGap}:${favoriteBefore}:${lifted.length}`
+    change(revealFavoriteGap)
 
   view
     // `cover`, so `env()` is the window's safe area, which the sample sizes its header images by
@@ -373,7 +379,8 @@ component Landmarks
                   // mass
                   view id=`favorites-${e.id}` drop=dropFavorites(fav.id, e.id) dropAccept="x-exact/landmark" dragover=aimFavorites(e.id, true) dragleave=leaveFavorites
                     testId="drop-favorites"
-                    Strip(tid="strip-favorites")
+                    // A `Strip`'s row, written out so that its scroll can aim the gap again
+                    list class=StripRow gap=spacing() scroll=scrollFavorites(e.id) testId="strip-favorites"
                       for s in gapped(favorites, favoriteGap == e.id, favoriteBefore) key=s
                         if s == ""
                           // Outlined as a card's place, so that it shows where nothing moves to make it (an empty row, room at its end).
@@ -533,14 +540,24 @@ component Featured
       button press=learn(l.id) buttonStyle="prominent-glass" margin-bottom=6 margin-top=21 position="relative" testId="learn-more"
         text "Learn More"
 
-// A row of cards that scrolls sideways: a fifth of the page's height, at least 140.
+// A row of cards that scrolls sideways: a fifth of the page's height, at least 140, its cards `spacing()` apart.
+style StripRow
+  display = "flex"
+  width = "100%"
+  height = "max(140px, 20cqh)"
+  overflow-x = "scroll"
+  overflow-y = "hidden"
+  padding-left = 28
+  padding-right = 14
+  box-sizing = "border-box"
+  scrollbar-width = "none"
+
 component Strip
   props
     tid: string
   slot
   view
-    list display="flex" width="100%" height="max(140px, 20cqh)" overflow-x="scroll" overflow-y="hidden" gap=spacing() padding-left=28
-      padding-right=14 box-sizing="border-box" scrollbar-width="none" testId=tid
+    list class=StripRow gap=spacing() testId=tid
       children
 
 // A landmark in a strip. Its long press aims the route's `CardMenu` at the landmark and opens it, as every
