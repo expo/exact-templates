@@ -198,12 +198,13 @@ component Landmarks
   // edge, where the platforms scroll a row under a drag. Less than that scrolls nothing, as the row's pictures reach
   // under the Duo's side strip, past the row's frame. It is measured after the commit that placed it, which also moves
   // the lifted card and the old gap. What is revealed is the gap's line at the drag's height, which is on the screen
-  // already, so that only the row scrolls
+  // already, so that only the row scrolls, and at once, so that no scroll still under way can carry a gap opened after
+  // it out of view
   action revealFavoriteGap
     let gap = frame(`favorites-gap-${favoriteGap}`)
     let row = frame(`favorites-${favoriteGap}`)
     if min(gap.x + gap.width, row.x + row.width) - max(gap.x, row.x) < gap.width / 2
-      scrollIntoView(`favorites-gap-${favoriteGap}`, block="nearest", inline="nearest")
+      scrollIntoView(`favorites-gap-${favoriteGap}`, block="nearest", inline="nearest", behavior="instant")
   action leaveFavorites
     favoriteGap = -1
   // A drop that came with no `dragover` before it is placed by its own point
