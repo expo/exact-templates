@@ -236,11 +236,10 @@ test "A landmark over Favorites opens a gap where it would land, and dropped the
   clock settle
   tap "drop-favorites" dragenter item "x-exact/landmark" "1018"
   clock settle
-  expect state favoriteGap == true
   expect state favoriteBefore == "1021"
   expect tree has "strip-favorites-gap"
   tap "drop-favorites" drop item "x-exact/landmark" "1018"
-  expect state favoriteGap == false
+  expect state favoriteGap == -1
   expect tree missing "strip-favorites-gap"
   expect state cols.0 .landmarkIds.1 == "1018"
   clock data
@@ -257,7 +256,7 @@ test "A landmark that leaves Favorites closes its gap" on ios, macos, web
   expect tree has "strip-favorites-gap"
   tap "collection-1003" dragenter item "x-exact/landmark" "1018"
   clock settle
-  expect state favoriteGap == false
+  expect state favoriteGap == -1
   expect tree missing "strip-favorites-gap"
 
 test "A favorite dropped on Favorites moves to where it is dropped" on ios, macos, web
