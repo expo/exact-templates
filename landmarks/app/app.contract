@@ -189,9 +189,14 @@ component Landmarks
   // moves it too, as the row scrolls under a drag held still
   action aimFavorites(visit: number, opens: bool, e: DragEvent)
     let after = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`) and frame(`favorite-${l.id}`).x + frame(`favorite-${l.id}`).width / 2 > e.clientX)
+    let before = match after.at(0) { case some(l) => l.id, case none => "" }
     if opens or favoriteGap == visit
+      // Show a gap that opens after the last card: with the row scrolled to its end it lies past the edge, farther
+      // than the platforms scroll a row under a drag
+      if before == "" and (favoriteGap != visit or favoriteBefore != "")
+        scrollIntoView("favorites-gap", block="nearest", inline="nearest")
       favoriteGap = visit
-      favoriteBefore = match after.at(0) { case some(l) => l.id, case none => "" }
+      favoriteBefore = before
   action leaveFavorites
     favoriteGap = -1
   // A drop that came with no `dragover` before it is placed by its own point
@@ -338,12 +343,12 @@ component Landmarks
                   text "Favorites" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=8
                   // A landmark dropped on the strip joins Favorites in the gap it shows, or moves there if it is one. A card
                   // slides to its place on a spring with a response of 0.3 s and no bounce, written as stiffness, damping and
-                  // mass: the spring Exact's iOS lists read from UIKit for a batch update
+                  // mass
                   view drop=dropFavorites(fav.id, e.id) dropAccept="x-exact/landmark" dragover=aimFavorites(e.id, true) dragleave=leaveFavorites testId="drop-favorites"
                     Strip(tid="strip-favorites")
                       for s in gapped(favorites, favoriteGap == e.id, favoriteBefore) key=s
                         if s == ""
-                          view height="100%" aspect-ratio=1.4 flex-shrink=0 aria-hidden=true testId="strip-favorites-gap"
+                          view id="favorites-gap" height="100%" aspect-ratio=1.4 flex-shrink=0 aria-hidden=true testId="strip-favorites-gap"
                         else
                           for l in favorites.filter((x) => x.id == s) key=l.id
                             view id=`favorite-${l.id}` dragover=aimFavorites(e.id, false) display=(favoriteGap == e.id and lifted.includes(`${l.id}@${e.id}`) ? "none" : "flex")
