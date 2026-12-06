@@ -138,6 +138,8 @@ component Landmarks
   // Where the drag over Favorites last was, across the window and down the strip
   state favoriteX = 0
   state favoriteY = 0
+  // The edge of Favorites' row the gap lies wholly past while it scrolls (-1 the left, 1 the right, 0 neither)
+  state favoriteEdge = 0
   // The search's results are made once the search field has the focus and the keyboard comes to rest,
   // or when the person types: a launch makes none of them, and hidden thumbnails do not decode early.
   state searching = false
@@ -213,9 +215,14 @@ component Landmarks
   // tell where the pointer now is when it rests between two cards
   action reaimFavorites
     placeFavoriteGap(favoriteGap, true, favoriteX)
+  // While another finger scrolls the gap wholly past an edge, a line at that edge shows where it went, as the row
+  // waits for the scroll to end before it brings the gap back
   action scrollFavorites(visit: number, scrollLeft: number, scrollTop: number)
     if favoriteGap == visit
+      let gap = frame(`favorites-gap-${visit}`)
+      let row = frame(`favorites-${visit}`)
       placeFavoriteGap(visit, true, favoriteX)
+      favoriteEdge = gap.x + gap.width <= row.x ? -1 : gap.x >= row.x + row.width ? 1 : 0
   // A scroll under a drag held still, by another finger, can carry the gap out of view with its place unchanged
   action settleFavorites(visit: number)
     if favoriteGap == visit
@@ -226,15 +233,18 @@ component Landmarks
   action revealFavoriteGap
     let gap = frame(`favorites-gap-${favoriteGap}`)
     let row = frame(`favorites-${favoriteGap}`)
+    favoriteEdge = 0
     if min(gap.x + gap.width, row.x + row.width) - max(gap.x, row.x) < gap.width / 2
       scrollIntoView(`favorites-gap-${favoriteGap}`, block="nearest", inline="nearest", behavior="instant")
   action leaveFavorites
     favoriteGap = -1
+    favoriteEdge = 0
   // A drop that came with no `dragover` before it is placed by its own point
   action dropFavorites(c: string, visit: number, e: DragEvent)
     let after = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`) and frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
     let before = favoriteGap == visit ? favoriteBefore : match after.at(0) { case some(l) => l.id, case none => "" }
     favoriteGap = -1
+    favoriteEdge = 0
     lifted = []
     send changed = placeMembers(c, e.items.map((it) => it.data), before)
   action check(id: string, a: string)
@@ -382,7 +392,7 @@ component Landmarks
                   // slides to its place on a spring with a response of 0.3 s and no bounce, written as stiffness, damping and
                   // mass
                   view id=`favorites-${e.id}` drop=dropFavorites(fav.id, e.id) dropAccept="x-exact/landmark" dragover=aimFavorites(e.id, true) dragleave=leaveFavorites
-                    testId="drop-favorites"
+                    position="relative" testId="drop-favorites"
                     // A `Strip`'s row, written out so that its scroll can aim the gap again
                     list class=StripRow gap=spacing() scroll=scrollFavorites(e.id) scrollend=settleFavorites(e.id) testId="strip-favorites"
                       for s in gapped(favorites, favoriteGap == e.id, favoriteBefore) key=s
@@ -399,6 +409,9 @@ component Landmarks
                               height="100%" flex-shrink=0
                               -exact-layout-transition=(still ? "none" : "-exact-spring(438.6, 41.9, 1)")
                               Card(l=l, menu=`card-menu-${e.id}`, aim=aim, open=follow, lift=lift)
+                    if favoriteGap == e.id and favoriteEdge != 0
+                      view position="absolute" top=0 bottom=0 left=(favoriteEdge < 0 ? 0 : "auto") right=(favoriteEdge > 0 ? 0 : "auto") width=3
+                        border-radius=1.5 background-color="-exact-separator" pointer-events="none" aria-hidden=true testId="favorites-edge"
                 // The sample's stack puts this title 6 points nearer the carousel above it than its continent titles
                 text "My Collections" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=2
                 view display="grid" grid-template-columns="repeat(auto-fill, minmax(160px, 1fr))" gap=14 padding-left=26 padding-right=14 testId="collections-grid"
