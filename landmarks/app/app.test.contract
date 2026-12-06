@@ -289,3 +289,23 @@ test "A landmark dropped on a collection's page joins it" on ios, macos, web
   tap "route-collection" drop item "x-exact/landmark" "1016"
   clock settle
   expect tree has "tile-1016"
+
+test "A collection's first photo shrinks into its corner as a fourth landmark joins it" on web
+  size 390x844
+  at "/collections"
+  clock settle
+  tap "collection-1004" drop item "x-exact/landmark" "1016"
+  clock +150
+  expect layout "cover-1004" width <= layout "preview-1004" width - 10
+  expect layout "cover-1004" width >= layout "quarter-1004-0" width + 10
+  clock settle
+  expect layout "cover-1004" width == layout "quarter-1004-0" width within 1
+
+test "Under Reduce Motion a collection's first photo takes its corner at once" on web
+  size 390x844
+  prefer prefers-reduced-motion reduce
+  at "/collections"
+  clock settle
+  tap "collection-1004" drop item "x-exact/landmark" "1016"
+  clock +50
+  expect layout "cover-1004" width == layout "quarter-1004-0" width within 1

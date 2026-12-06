@@ -135,7 +135,8 @@ component Landmarks
   // last). A Favorites that went with its page while it showed one hears no `dragleave`, and another visit shows none
   state favoriteGap = -1
   state favoriteBefore = ""
-  // How far down the strip the drag over Favorites is
+  // Where the drag over Favorites last was, across the window and down the strip
+  state favoriteX = 0
   state favoriteY = 0
   // The search's results are made once the search field has the focus and the keyboard comes to rest,
   // or when the person types: a launch makes none of them, and hidden thumbnails do not decode early.
@@ -192,18 +193,24 @@ component Landmarks
   // view opens one for an insertion (LLP 1094 §2), and a drop there puts it in the gap. A favorite dropped there moves
   // there, so the same drag reorders Favorites. The strip opens the gap, as it hears only a drag it takes; each card
   // moves it too, as the row scrolls under a drag held still
-  // While the gap shows, the cards' places come from the gap's, which never slides, and not from where a sliding card
-  // is drawn, as the web's `frame()` reads it
   action aimFavorites(visit: number, opens: bool, e: DragEvent)
-    let shown = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`))
-    // The row's slots as drawn: its cards with the gap among them, those taken out of it left out
-    let slots = gapped(favorites, favoriteGap == visit, favoriteBefore).filter((s) => not lifted.includes(`${s}@${visit}`))
-    let gap = frame(`favorites-gap-${visit}`)
-    let after = favoriteGap == visit ? shown.filter((l) => restingMiddle(gap.x, gap.width, slots.indexOf(l.id), slots.indexOf("")) > e.clientX) : shown.filter((l) => frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
     if opens or favoriteGap == visit
       favoriteGap = visit
-      favoriteBefore = match after.at(0) { case some(l) => l.id, case none => "" }
+      favoriteX = e.clientX
       favoriteY = e.offsetY
+      placeFavoriteGap(visit, favoriteGap == visit, e.clientX)
+  // Puts the gap before the first card whose middle is right of `x`. While the gap shows (`open`), the cards' places
+  // come from the gap's, which never slides, and not from where a sliding card is drawn, as the web's `frame()` reads it
+  action placeFavoriteGap(visit: number, open: bool, x: number)
+    let shown = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`))
+    // The row's slots as drawn: its cards with the gap among them, those taken out of it left out
+    let slots = gapped(favorites, open, favoriteBefore).filter((s) => not lifted.includes(`${s}@${visit}`))
+    let gap = frame(`favorites-gap-${visit}`)
+    let after = open ? shown.filter((l) => restingMiddle(gap.x, gap.width, slots.indexOf(l.id), slots.indexOf("")) > x) : shown.filter((l) => frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > x)
+    favoriteBefore = match after.at(0) { case some(l) => l.id, case none => "" }
+  // A card gathered into the drag leaves the row and moves the cards, with no hover to tell where the pointer now is
+  action reaimFavorites
+    placeFavoriteGap(favoriteGap, true, favoriteX)
   // Shows the gap when it lies mostly past an edge of the row: less than that scrolls nothing, as the row's pictures
   // reach under the Duo's side strip, past its frame. The line revealed is at the drag's height, so that the page stays
   // put, and the row scrolls at once, so that no scroll under way can carry a newer gap away
@@ -280,6 +287,8 @@ component Landmarks
   // A gap Favorites opened or moved, or shifted as a drag gathered a card, is measured once the host has laid it out
   task revealGap when favoriteGap >= 0 key=`${favoriteGap}:${favoriteBefore}:${lifted.length}`
     change(revealFavoriteGap)
+  task reaimGap when favoriteGap >= 0 key=`${lifted.length}`
+    change(reaimFavorites)
 
   view
     // `cover`, so `env()` is the window's safe area, which the sample sizes its header images by
@@ -645,14 +654,14 @@ component CollectionTile
       // photo that leaves one fades out over the one that replaces it. The first landmark's quarter under the cover
       // fills the cover's rounded inner corners. Under Reduce Motion the change lands at once
       if ls.length >= 1
-        view position="relative" width="100%" aspect-ratio=1 border-radius=8 overflow="hidden"
+        view position="relative" width="100%" aspect-ratio=1 border-radius=8 overflow="hidden" testId=`preview-${c.id}`
           for i in [0, 1, 2, 3] key=i
-            view position="absolute" left=(i % 2 == 0 ? "0%" : "50%") top=(i < 2 ? "0%" : "50%") width="50%" height="50%"
+            view position="absolute" left=(i % 2 == 0 ? "0%" : "50%") top=(i < 2 ? "0%" : "50%") width="50%" height="50%" testId=`quarter-${c.id}-${i}`
               opacity=(ls.length >= 4 ? 1 : 0) transition=(still ? "none" : "opacity 350ms ease")
               for l in ls.slice(i, i + 1) key=l.id
                 image `assets/apple/${l.id}-thumb.jpg` width="100%" height="100%" object-fit="cover" aria-hidden=true
                   -exact-exit-animation=(still ? "none" : "vanish 350ms ease both")
-          view position="absolute" inset=0 border-radius=15 overflow="hidden" transform-origin="0 0" scale=(ls.length >= 4 ? 0.5 : 1)
+          view position="absolute" inset=0 border-radius=15 overflow="hidden" transform-origin="0 0" scale=(ls.length >= 4 ? 0.5 : 1) testId=`cover-${c.id}`
             transition=(still ? "none" : "scale 350ms ease")
             for l in ls.slice(0, 1) key=l.id
               image `assets/apple/${l.id}-thumb.jpg` width="100%" height="100%" object-fit="cover" aria-hidden=true
