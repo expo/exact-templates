@@ -216,6 +216,10 @@ component Landmarks
   action scrollFavorites(visit: number, scrollLeft: number, scrollTop: number)
     if favoriteGap == visit
       placeFavoriteGap(visit, true, favoriteX)
+  // A scroll under a drag held still, by another finger, can carry the gap out of view with its place unchanged
+  action settleFavorites(visit: number)
+    if favoriteGap == visit
+      revealFavoriteGap()
   // Shows the gap when it lies mostly past an edge of the row: less than that scrolls nothing, as the row's pictures
   // reach under the Duo's side strip, past its frame. The line revealed is at the drag's height, so that the page stays
   // put, and the row scrolls at once, so that no scroll under way can carry a newer gap away
@@ -380,7 +384,7 @@ component Landmarks
                   view id=`favorites-${e.id}` drop=dropFavorites(fav.id, e.id) dropAccept="x-exact/landmark" dragover=aimFavorites(e.id, true) dragleave=leaveFavorites
                     testId="drop-favorites"
                     // A `Strip`'s row, written out so that its scroll can aim the gap again
-                    list class=StripRow gap=spacing() scroll=scrollFavorites(e.id) testId="strip-favorites"
+                    list class=StripRow gap=spacing() scroll=scrollFavorites(e.id) scrollend=settleFavorites(e.id) testId="strip-favorites"
                       for s in gapped(favorites, favoriteGap == e.id, favoriteBefore) key=s
                         if s == ""
                           // Outlined as a card's place, so that it shows where nothing moves to make it (an empty row, room at its end).
