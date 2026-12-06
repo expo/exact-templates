@@ -1,4 +1,4 @@
-import type { Answer, Result, Sources } from './app.contract.d.ts';
+import type { Answer, Overlay, Result, Sources } from './app.contract.d.ts';
 // The landmarks and collections of Apple's sample, whose notice is LICENSE-APPLE.txt
 import data from './data/landmarks.json';
 
@@ -17,6 +17,16 @@ const edit = (id: string, change: (c: Collection) => Collection) => {
   return ok(id);
 };
 
+// The landmarks dropped, in their order, before the member `before`, or at the end when it is "" or no member, as a
+// list's `reorderdrop` names its place. A member dropped moves there, so Favorites reorders by the same drop; unlike
+// `toggleMember`, a drop never takes a landmark out, and it adds no unknown id.
+const place = (c: Collection, landmarks: string[], before: string): Collection => {
+  const placed = landmarks.filter((l, i) => data.landmarks.some((known) => known.id === l) && landmarks.indexOf(l) === i);
+  const at = c.landmarkIds.includes(before) ? c.landmarkIds.indexOf(before) : c.landmarkIds.length;
+  const rest = (ids: string[]): string[] => ids.filter((l) => !placed.includes(l));
+  return { ...c, landmarkIds: [...rest(c.landmarkIds.slice(0, at)), ...placed, ...rest(c.landmarkIds.slice(at))] };
+};
+
 const sources: Sources = {
   loadData: (): Result<'loadData'> => ({ landmarks: data.landmarks }),
   loadCollections: (): Result<'loadCollections'> => collections,
@@ -33,19 +43,27 @@ const sources: Sources = {
     ...c,
     landmarkIds: c.landmarkIds.includes(landmark) ? c.landmarkIds.filter((l) => l !== landmark) : [...c.landmarkIds, landmark],
   })),
-  // What a drop places (LLP 1094.002 D9): the landmarks dropped, in their order, before the member `before`, or at
-  // the end when it is "", as a list's `reorderdrop` names its place. A member dropped moves there, so Favorites
-  // reorders by the same drop; unlike `toggleMember`, a drop never takes a landmark out, and it adds no unknown id
-  placeMembers: ([id, landmarks, before]) => edit(id, (c) => {
-    const placed = landmarks.filter((l, i) => data.landmarks.some((known) => known.id === l) && landmarks.indexOf(l) === i);
-    const at = before === '' || !c.landmarkIds.includes(before) ? c.landmarkIds.length : c.landmarkIds.indexOf(before);
-    const rest = (ids: string[]) => ids.filter((l) => !placed.includes(l));
-    return { ...c, landmarkIds: [...rest(c.landmarkIds.slice(0, at)), ...placed, ...rest(c.landmarkIds.slice(at))] };
-  }),
+  // What a drop places (LLP 1094.002 D9), by `place`
+  placeMembers: ([id, landmarks, before]) => edit(id, (c) => place(c, landmarks, before)),
   removeCollection: ([id]) => {
     collections = collections.filter((c) => c.id !== id);
     return ok(id);
   },
+};
+// A drop shows in the commit that sends it, before its reply: Favorites' gap closes as the card takes its place.
+// A write the answer was asked after already shows there.
+export const overlay: Overlay = (source, _args, answer, writes) => {
+  if (source !== 'loadCollections') {
+    return undefined;
+  }
+  let shown = answer as Collection[];
+  for (const w of writes) {
+    if (w.source === 'placeMembers' && !w.answered) {
+      const [id, landmarks, before] = w.args as [string, string[], string];
+      shown = shown.map((c) => (c.id === id ? place(c, landmarks, before) : c));
+    }
+  }
+  return shown as never;
 };
 export const answer: Answer = (source, args, store, storage, native) =>
   sources[source](args, store, storage, native);

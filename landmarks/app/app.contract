@@ -56,6 +56,10 @@ shape Ack
   ok: bool
   id: string
 
+// Whether the person asks for reduced motion, under which a card's slide and a tile's shrink land at once.
+shape Media
+  prefersReducedMotion: bool
+
 // What the badges read of the page: whether it is shown, and whether its window is in front.
 shape Page
   visibilityState: string
@@ -80,8 +84,9 @@ fn itemCount(n: number): string = n == 0 ? "Empty" : n == 1 ? "1 item" : `${n} i
 // The landmarks' photos, and the name each is offered under.
 fn photo(l: Landmark): string = `assets/apple/${l.id}.jpg`
 fn photos(ls: Landmark[]): string[] = ls.map((l) => photo(l))
-// A strip's landmark ids with "" for the gap before the card at `gap`, or after the last; none when `gap` is -1
-fn gapped(ls: Landmark[], gap: number): string[] = gap < 0 ? ls.map((l) => l.id) : ls.slice(0, gap).map((l) => l.id).concat([""]).concat(ls.slice(gap).map((l) => l.id))
+fn ids(ls: Landmark[]): string[] = ls.map((l) => l.id)
+// The landmarks' ids with "" for a gap before `before`, or after the last when `before` is not among them
+fn gapped(ls: Landmark[], gap: bool, before: string): string[] = not gap ? ids(ls) : not ids(ls).includes(before) ? ids(ls).concat([""]) : ids(ls).slice(0, ids(ls).indexOf(before)).concat([""]).concat(ids(ls).slice(ids(ls).indexOf(before)))
 // What a drag gives Notes, Mail or a document (LLP 1094.000 D19): a landmark's name over its photo.
 fn landmarkHtml(l: Landmark): string = `<p>${escapeHtml(l.name)}</p><p><img src="${escapeHtml(photo(l))}" alt="${escapeHtml(l.name)}"></p>`
 
@@ -110,6 +115,7 @@ component Landmarks
   resource data = loadData() as shape Data
   resource cols = loadCollections() as shape Collection[]
   resource window = exactPage() as shape Page
+  resource media = exactViewport() as shape Media
   mutation changed as shape Ack queue refreshes cols
   mutation added as shape Ack refreshes cols then openAdded
   // Activities changed this session, as `landmark:activity`.
@@ -117,8 +123,13 @@ component Landmarks
   state query = ""
   // The collection tile a dragged landmark is over, which shows it
   state hoveredCollection = ""
-  // Where a landmark dragged over Favorites would land: how many of its cards come before that place, or -1
-  state favoriteGap = -1
+  // The landmark a card of this window is dragging, from its `dragstart` to its `dragend`: Favorites takes its card
+  // out of the row while it shows the gap, so that the gap is where the card lands. A collection page's tile, which
+  // reaches Favorites only by the sidebar's spring loading, does not set it
+  state lifted = ""
+  // Whether a landmark over Favorites shows a gap, and the favorite the gap is before ("" after the last)
+  state favoriteGap = false
+  state favoriteBefore = ""
   // The search's results are made once the search field has the focus and the keyboard comes to rest,
   // or when the person types: a launch makes none of them, and hidden thumbnails do not decode early.
   state searching = false
@@ -138,6 +149,8 @@ component Landmarks
   state featuredPull = 0
   state heroPull = 0
   derive addedId = match added { case some(r) => r.id, case none => "" }
+  derive still = media.prefersReducedMotion
+  derive favorites = match cols.filter((c) => c.id == "1001").at(0) { case some(f) => members(f, data.landmarks), case none => [] }
   derive visitDepth = depth(nav)
   // What the search field holds, as search compares it, and what it finds, ordered by name.
   derive searched = query.trim().toLowerCase()
@@ -164,17 +177,27 @@ component Landmarks
     hoveredCollection = c
   action unhoverCollection
     hoveredCollection = ""
-  // A landmark dragged over Favorites opens a gap where a drop would put it, after each card whose middle is left of
-  // the point, as a collection view opens one for an insertion (LLP 1094 §2). The drop places it by its own point,
-  // which falls in the gap it shows. A favorite dropped there moves there, so the same drag reorders Favorites
-  action aimFavorites(ls: Landmark[], e: DragEvent)
-    favoriteGap = ls.filter((l) => frame(`strip-favorites-${l.id}`).x + frame(`strip-favorites-${l.id}`).width / 2 <= e.clientX).length
+  action lift(id: string)
+    lifted = id
+  action land
+    lifted = ""
+  // A landmark over Favorites opens a gap before the first card whose middle is right of the point, as a collection
+  // view opens one for an insertion (LLP 1094 §2), and a drop there puts it in the gap. A favorite dropped there moves
+  // there, so the same drag reorders Favorites. The strip and each card hear `dragover`, the cards also as the row
+  // scrolls under a drag held still
+  action aimFavorites(e: DragEvent)
+    let after = favorites.filter((l) => l.id != lifted and frame(`favorite-${l.id}`).x + frame(`favorite-${l.id}`).width / 2 > e.clientX)
+    if e.types.includes("x-exact/landmark")
+      favoriteGap = true
+      favoriteBefore = match after.at(0) { case some(l) => l.id, case none => "" }
   action leaveFavorites
-    favoriteGap = -1
-  action dropFavorites(c: string, ls: Landmark[], e: DragEvent)
-    let at = ls.filter((l) => frame(`strip-favorites-${l.id}`).x + frame(`strip-favorites-${l.id}`).width / 2 <= e.clientX).length
-    favoriteGap = -1
-    send changed = placeMembers(c, e.items.map((it) => it.data), match ls.at(at) { case some(l) => l.id, case none => "" })
+    favoriteGap = false
+  // A drop that came with no `dragover` before it is placed by its own point
+  action dropFavorites(c: string, e: DragEvent)
+    let after = favorites.filter((l) => l.id != lifted and frame(`favorite-${l.id}`).x + frame(`favorite-${l.id}`).width / 2 > e.clientX)
+    let before = favoriteGap ? favoriteBefore : match after.at(0) { case some(l) => l.id, case none => "" }
+    favoriteGap = false
+    send changed = placeMembers(c, e.items.map((it) => it.data), before)
   action check(id: string, a: string)
     let k = `${id}:${a}`
     checked = checked.includes(k) ? checked.filter((x) => x != k) : checked.concat([k])
@@ -281,7 +304,9 @@ component Landmarks
                 for c in continents() key=c
                   column
                     text c role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=8 padding-bottom=10
-                    Strip(ls=data.landmarks.filter((l) => l.continent == c), tid=`strip-${c}`, gap=-1, menu=`card-menu-${e.id}`, aim=aim, open=follow)
+                    Strip(tid=`strip-${c}`)
+                      for l in data.landmarks.filter((l) => l.continent == c) key=l.id
+                        Card(l=l, menu=`card-menu-${e.id}`, aim=aim, open=follow, lift=lift, land=land)
             CardMenu(id=`card-menu-${e.id}`, l=aimed, name=nameOf(data.landmarks, aimed), cols=cols, toggle=toggle, share=shareLandmark)
             Badges(ls=data.landmarks, checked=checked, open=showingBadges, toggle=toggleBadges)
             head title="Landmarks"
@@ -308,15 +333,24 @@ component Landmarks
               column gap=14 padding-bottom=14
                 for fav in cols.filter((c) => c.id == "1001") key=fav.id
                   text "Favorites" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=8
-                  // A landmark dropped on the strip joins Favorites where it is dropped, or moves there if it is one
-                  view drop=dropFavorites(fav.id, members(fav, data.landmarks)) dropAccept="x-exact/landmark" dragover=aimFavorites(members(fav, data.landmarks))
-                    dragleave=leaveFavorites testId="drop-favorites"
-                    Strip(ls=members(fav, data.landmarks), tid="strip-favorites", gap=favoriteGap, menu=`card-menu-${e.id}`, aim=aim, open=follow)
+                  // A landmark dropped on the strip joins Favorites in the gap it shows, or moves there if it is one. A card
+                  // slides to its place on a collection view's batch-update spring: a response of 0.3 s and no bounce, as
+                  // stiffness, damping and mass
+                  view drop=dropFavorites(fav.id) dropAccept="x-exact/landmark" dragover=aimFavorites dragleave=leaveFavorites testId="drop-favorites"
+                    Strip(tid="strip-favorites")
+                      for s in gapped(favorites, favoriteGap, favoriteBefore) key=s
+                        if s == ""
+                          view height="100%" aspect-ratio=1.4 flex-shrink=0 aria-hidden=true testId="strip-favorites-gap"
+                        else
+                          for l in favorites.filter((x) => x.id == s) key=l.id
+                            view id=`favorite-${l.id}` dragover=aimFavorites display=(favoriteGap and l.id == lifted ? "none" : "flex") height="100%" flex-shrink=0
+                              -exact-layout-transition=(still ? "none" : "-exact-spring(438.6, 41.9, 1)")
+                              Card(l=l, menu=`card-menu-${e.id}`, aim=aim, open=follow, lift=lift, land=land)
                 // The sample's stack puts this title 6 points nearer the carousel above it than its continent titles
                 text "My Collections" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=2
                 view display="grid" grid-template-columns="repeat(auto-fill, minmax(160px, 1fr))" gap=14 padding-left=26 padding-right=14 testId="collections-grid"
                   for c in cols.filter((x) => x.id != "1001") key=c.id
-                    CollectionTile(c=c, ls=members(c, data.landmarks), open=follow, add=addLandmarks, hover=hoverCollection, unhover=unhoverCollection, hovered=hoveredCollection == c.id)
+                    CollectionTile(c=c, ls=members(c, data.landmarks), open=follow, add=addLandmarks, hover=hoverCollection, unhover=unhoverCollection, hovered=hoveredCollection == c.id, still=still)
             CardMenu(id=`card-menu-${e.id}`, l=aimed, name=nameOf(data.landmarks, aimed), cols=cols, toggle=toggle, share=shareLandmark)
             Badges(ls=data.landmarks, checked=checked, open=showingBadges, toggle=toggleBadges)
 
@@ -457,44 +491,34 @@ component Featured
       button press=learn(l.id) buttonStyle="prominent-glass" margin-bottom=6 margin-top=21 position="relative" testId="learn-more"
         text "Learn More"
 
-// A row of cards that scrolls sideways: a fifth of the page's height, at least 140. `gap` places a card's room
-// before that card, or after the last, where a dragged landmark would land; the cards after it move over to make it.
+// A row of cards that scrolls sideways: a fifth of the page's height, at least 140.
 component Strip
   props
-    ls: Landmark[]
     tid: string
-    gap: number
-    menu: string
-    aim: action
-    open: action
+  // The cards
+  slot
   view
     list display="flex" width="100%" height="max(140px, 20cqh)" overflow-x="scroll" overflow-y="hidden" gap=14 padding-left=28
       padding-right=14 box-sizing="border-box" scrollbar-width="none" testId=tid
-      for s in gapped(ls, gap) key=s
-        if s == ""
-          view height="100%" aspect-ratio=1.4 flex-shrink=0 aria-hidden=true testId=`${tid}-gap`
-        else
-          for l in ls.filter((x) => x.id == s) key=l.id
-            Card(l=l, id=`${tid}-${l.id}`, menu=menu, aim=aim, open=open)
+      children
 
 // A landmark in a strip. Its long press aims the route's `CardMenu` at the landmark and opens it, as every
 // landmark's link does (`LandmarkGrid`, `SearchResults`), so each lifts with the same menu. It and a collection's
 // tile drag the landmark into another app as one item: its name as text, and as formatted text its name over its
 // photo, as a collection gives each of its landmarks, which Notes shows so. The photo is in the formatted text, not a file of its own, since Notes takes
 // an item with a photo file as the photo alone, so Photos and Files take no photo from it (LLP 1094.000 D19). A result
-// row does not drag, as a grouped list takes no drag. A card that a gap in its strip moves slides there on a
-// collection view's batch-update spring: a response of 0.3 s and no bounce, as stiffness, damping and mass.
+// row does not drag, as a grouped list takes no drag. It tells `lift` and `land` when its drag starts and ends.
 component Card
   props
     l: Landmark
-    id: string
     menu: string
     aim: action
     open: action
+    lift: action
+    land: action
   view
-    link href=path("landmark", l.id) id=id press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)], type="x-exact/landmark", data=l.id) height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" border-radius=15 overflow="hidden"
+    link href=path("landmark", l.id) press=open(path("landmark", l.id)) aria-label=l.name contextmenu=aim(l.id) contextPopover=menu draggable=true dataTransfer=DataTransfer(text=l.name, html=landmarkHtml(l), pictures=[photo(l)], type="x-exact/landmark", data=l.id) dragstart=lift(l.id) dragend=land height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" border-radius=15 overflow="hidden"
       display="flex" flex-direction="column" justify-content="flex-end" align-items="center" testId=`card-${l.id}`
-      -exact-layout-transition="-exact-spring(438.6, 41.9, 1)"
       image `assets/apple/${l.id}-thumb.jpg` id=`thumb-${l.id}` position="absolute" inset=0 width="100%" height="100%" object-fit="cover" aria-hidden=true
       view position="absolute" inset=0 background-image="linear-gradient(to top, rgba(0, 0, 0, 0.8) 0%, rgba(0, 0, 0, 0) 50%)"
       text l.name font="-exact-title3" font-weight=600 color="#ffffff" text-align="center" padding-bottom=16 position="relative"
@@ -575,15 +599,17 @@ component CollectionTile
     hover: action
     unhover: action
     hovered: bool
+    still: bool
   view
     link href=path("collection", c.id) press=open(path("collection", c.id)) aria-label=c.name draggable=(ls.length > 0) dataTransfer=DataTransfer(files=photos(ls), names=ls.map((l) => l.name))
       drop=add(c.id) dropAccept="x-exact/landmark" dropReject=c.landmarkIds dragenter=hover(c.id) dragleave=unhover springload=true
       background-color=(hovered ? "-exact-secondary-fill" : "transparent") border-radius=(ls.length >= 4 ? 8 : 15)
       max-width="18.125rem" display="flex" flex-direction="column" align-items="center" gap=4 testId=`collection-${c.id}`
       -exact-lift-shape=(ls.length >= 4 ? "inset(-12px round 20px)" : "inset(-12px round 27px)") -exact-lift-background="-exact-secondary-grouped-background"
-      // The first landmark covers the square until a fourth comes, then shrinks into its corner as the four quarters fade
-      // in under it, and grows back as they fade out. Each quarter is one box through the change and the cover stays
-      // whole, so only opacity and scale move; the cover's quarter under it fills its rounded inner corners
+      // The first landmark covers the square until a fourth comes, then shrinks into its corner as the quarters fade in
+      // under it, and grows back over them as the fourth goes. Each quarter is one box through the change and the cover
+      // stays whole, so only opacity and scale move (a size change would move a box's surface, not its picture). The
+      // first landmark's quarter under the cover fills the cover's rounded inner corners
       if ls.length >= 1
         view position="relative" width="100%" aspect-ratio=1 border-radius=8 overflow="hidden"
           for i in [0, 1, 2, 3] key=i
@@ -591,9 +617,10 @@ component CollectionTile
               opacity=(ls.length >= 4 ? 1 : 0) transition="opacity 350ms ease"
               for l in ls.slice(i, i + 1) key=l.id
                 image `assets/apple/${l.id}-thumb.jpg` width="100%" height="100%" object-fit="cover" aria-hidden=true
+                  -exact-exit-animation="vanish 350ms ease both"
           for l in ls.slice(0, 1) key=l.id
             image `assets/apple/${l.id}-thumb.jpg` position="absolute" inset=0 width="100%" height="100%" object-fit="cover" border-radius=15
-              transform-origin="0 0" scale=(ls.length >= 4 ? 0.5 : 1) transition="scale 350ms ease" aria-hidden=true
+              transform-origin="0 0" scale=(ls.length >= 4 ? 0.5 : 1) transition=(still ? "none" : "scale 350ms ease") aria-hidden=true
       else
         column width="100%" aspect-ratio=1 border-radius=8 background-color="-exact-secondary-fill" align-items="center" justify-content="center"
           image "symbol:sf/book.closed" width="50%" height="50%" color="-exact-tertiary-label"

@@ -229,25 +229,35 @@ test "A landmark dropped on a collection joins it, and one it holds is refused" 
   tap "collection-1003" drop item "x-exact/landmark" "1016" refused
   tap "collection-1003" drop text "Mount Fuji" refused
 
-// At this size the strip's middle is behind the first card's middle and before the second's
+// At this size the strip's middle is past the first card's middle and before the second's
 test "A landmark over Favorites opens a gap where it would land, and dropped there joins Favorites there" on ios, macos, web
   size 390x844
   at "/collections"
   clock settle
   tap "drop-favorites" dragenter item "x-exact/landmark" "1018"
   clock settle
-  expect state favoriteGap == 1
+  expect state favoriteGap == true
+  expect state favoriteBefore == "1021"
   expect tree has "strip-favorites-gap"
-  tap "collection-1003" dragenter item "x-exact/landmark" "1018"
-  clock settle
-  expect state favoriteGap == -1
-  expect tree missing "strip-favorites-gap"
   tap "drop-favorites" drop item "x-exact/landmark" "1018"
   clock data
-  expect state favoriteGap == -1
+  expect state favoriteGap == false
+  expect tree missing "strip-favorites-gap"
   expect state cols.0 .landmarkIds.0 == "1001"
   expect state cols.0 .landmarkIds.1 == "1018"
   expect state cols.0 .landmarkIds.2 == "1021"
+
+test "A landmark that leaves Favorites closes its gap" on ios, macos, web
+  size 390x844
+  at "/collections"
+  clock settle
+  tap "drop-favorites" dragenter item "x-exact/landmark" "1018"
+  clock settle
+  expect tree has "strip-favorites-gap"
+  tap "collection-1003" dragenter item "x-exact/landmark" "1018"
+  clock settle
+  expect state favoriteGap == false
+  expect tree missing "strip-favorites-gap"
 
 test "A favorite dropped on Favorites moves to where it is dropped" on ios, macos, web
   size 390x844
