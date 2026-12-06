@@ -87,8 +87,8 @@ fn photos(ls: Landmark[]): string[] = ls.map((l) => photo(l))
 fn ids(ls: Landmark[]): string[] = ls.map((l) => l.id)
 // The space between a strip's cards
 fn spacing(): number = 14
-// Where the middle of the `k`th card a strip shows rests while a gap `w` wide, at `x`, is before its `g`th
-fn restingMiddle(x: number, w: number, k: number, g: number): number = x + ((k < g ? k : k + 1) - g) * (w + spacing()) + w / 2
+// Where the middle of the card in a strip's slot `j` rests, with a gap `w` wide at `x` in its slot `g`
+fn restingMiddle(x: number, w: number, j: number, g: number): number = x + (j - g) * (w + spacing()) + w / 2
 // The landmarks' ids with "" for a gap before `before`, or after the last when `before` is not among them
 fn gapped(ls: Landmark[], gap: bool, before: string): string[] = not gap ? ids(ls) : not ids(ls).includes(before) ? ids(ls).concat([""]) : ids(ls).slice(0, ids(ls).indexOf(before)).concat([""]).concat(ids(ls).slice(ids(ls).indexOf(before)))
 // What a drag gives Notes, Mail or a document (LLP 1094.000 D19): a landmark's name over its photo.
@@ -196,18 +196,17 @@ component Landmarks
   // is drawn, as the web's `frame()` reads it
   action aimFavorites(visit: number, opens: bool, e: DragEvent)
     let shown = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`))
+    // The row's slots as drawn: its cards with the gap among them, those taken out of it left out
+    let slots = gapped(favorites, favoriteGap == visit, favoriteBefore).filter((s) => not lifted.includes(`${s}@${visit}`))
     let gap = frame(`favorites-gap-${visit}`)
-    let g = favoriteBefore == "" ? shown.length : ids(shown).indexOf(favoriteBefore)
-    let after = favoriteGap == visit ? shown.filter((l) => restingMiddle(gap.x, gap.width, ids(shown).indexOf(l.id), g) > e.clientX) : shown.filter((l) => frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
+    let after = favoriteGap == visit ? shown.filter((l) => restingMiddle(gap.x, gap.width, slots.indexOf(l.id), slots.indexOf("")) > e.clientX) : shown.filter((l) => frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
     if opens or favoriteGap == visit
       favoriteGap = visit
       favoriteBefore = match after.at(0) { case some(l) => l.id, case none => "" }
       favoriteY = e.offsetY
-  // Shows the gap when it lies mostly past an edge of the row, where it can open with the pointer too far from the edge
-  // for the platforms to scroll the row. Less than half past scrolls nothing, as the row's pictures reach under the
-  // Duo's side strip, past the row's frame. The line revealed is at the drag's height, so that the page stays put, and
-  // the row scrolls at once, so that no scroll under way can carry a newer gap out of view. It is measured after the
-  // commit that placed the gap, which also moves the lifted card and the old gap
+  // Shows the gap when it lies mostly past an edge of the row, laid out. Less than half past scrolls nothing, as the
+  // row's pictures reach under the Duo's side strip, past the row's frame. The line revealed is at the drag's height,
+  // so that the page stays put, and the row scrolls at once, so that no scroll under way can carry a newer gap away
   action revealFavoriteGap
     let gap = frame(`favorites-gap-${favoriteGap}`)
     let row = frame(`favorites-${favoriteGap}`)
@@ -367,7 +366,9 @@ component Landmarks
                     Strip(tid="strip-favorites")
                       for s in gapped(favorites, favoriteGap == e.id, favoriteBefore) key=s
                         if s == ""
-                          view height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" aria-hidden=true testId="strip-favorites-gap"
+                          // Outlined as a card's place, so that it shows where nothing moves to make it (an empty row, room at its end)
+                          view height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" box-sizing="border-box" border-radius=15 border-width=2
+                            border-style="solid" border-color="-exact-separator" aria-hidden=true testId="strip-favorites-gap"
                             view id=`favorites-gap-${e.id}` position="absolute" left=0 right=0 top=favoriteY height=1 pointer-events="none"
                         else
                           for l in favorites.filter((x) => x.id == s) key=l.id
