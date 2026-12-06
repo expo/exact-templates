@@ -132,6 +132,8 @@ component Landmarks
   // last). A Favorites that went with its page while it showed one hears no `dragleave`, and another visit shows none
   state favoriteGap = -1
   state favoriteBefore = ""
+  // How far down the strip the drag over Favorites is
+  state favoriteY = 0
   // The search's results are made once the search field has the focus and the keyboard comes to rest,
   // or when the person types: a launch makes none of them, and hidden thumbnails do not decode early.
   state searching = false
@@ -188,20 +190,22 @@ component Landmarks
   // there, so the same drag reorders Favorites. The strip opens the gap, as it hears only a drag it takes; each card
   // moves it too, as the row scrolls under a drag held still
   action aimFavorites(visit: number, opens: bool, e: DragEvent)
-    let after = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`) and frame(`favorite-${l.id}`).x + frame(`favorite-${l.id}`).width / 2 > e.clientX)
+    let after = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`) and frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
     let before = match after.at(0) { case some(l) => l.id, case none => "" }
     if opens or favoriteGap == visit
       // Show a gap that opens after the last card: with the row scrolled to its end it lies past the edge, farther
-      // than the platforms scroll a row under a drag
+      // than the platforms scroll a row under a drag. What is revealed is the gap's line at the drag's height, which
+      // is on the screen already, so that only the row scrolls, not the page
       if before == "" and (favoriteGap != visit or favoriteBefore != "")
-        scrollIntoView("favorites-gap", block="nearest", inline="nearest")
+        scrollIntoView(`favorites-gap-${visit}`, block="nearest", inline="nearest")
       favoriteGap = visit
       favoriteBefore = before
+      favoriteY = e.offsetY
   action leaveFavorites
     favoriteGap = -1
   // A drop that came with no `dragover` before it is placed by its own point
   action dropFavorites(c: string, visit: number, e: DragEvent)
-    let after = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`) and frame(`favorite-${l.id}`).x + frame(`favorite-${l.id}`).width / 2 > e.clientX)
+    let after = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`) and frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
     let before = favoriteGap == visit ? favoriteBefore : match after.at(0) { case some(l) => l.id, case none => "" }
     favoriteGap = -1
     lifted = []
@@ -348,10 +352,11 @@ component Landmarks
                     Strip(tid="strip-favorites")
                       for s in gapped(favorites, favoriteGap == e.id, favoriteBefore) key=s
                         if s == ""
-                          view id="favorites-gap" height="100%" aspect-ratio=1.4 flex-shrink=0 aria-hidden=true testId="strip-favorites-gap"
+                          view height="100%" aspect-ratio=1.4 flex-shrink=0 position="relative" aria-hidden=true testId="strip-favorites-gap"
+                            view id=`favorites-gap-${e.id}` position="absolute" left=0 right=0 top=favoriteY height=1 pointer-events="none"
                         else
                           for l in favorites.filter((x) => x.id == s) key=l.id
-                            view id=`favorite-${l.id}` dragover=aimFavorites(e.id, false) display=(favoriteGap == e.id and lifted.includes(`${l.id}@${e.id}`) ? "none" : "flex")
+                            view id=`favorite-${e.id}-${l.id}` dragover=aimFavorites(e.id, false) display=(favoriteGap == e.id and lifted.includes(`${l.id}@${e.id}`) ? "none" : "flex")
                               height="100%" flex-shrink=0
                               -exact-layout-transition=(still ? "none" : "-exact-spring(438.6, 41.9, 1)")
                               Card(l=l, menu=`card-menu-${e.id}`, aim=aim, open=follow, lift=lift)
