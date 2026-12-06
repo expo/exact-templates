@@ -85,6 +85,10 @@ fn itemCount(n: number): string = n == 0 ? "Empty" : n == 1 ? "1 item" : `${n} i
 fn photo(l: Landmark): string = `assets/apple/${l.id}.jpg`
 fn photos(ls: Landmark[]): string[] = ls.map((l) => photo(l))
 fn ids(ls: Landmark[]): string[] = ls.map((l) => l.id)
+// The space between a strip's cards
+fn spacing(): number = 14
+// Where the middle of the `k`th card a strip shows rests while a gap `w` wide, at `x`, is before its `g`th
+fn restingMiddle(x: number, w: number, k: number, g: number): number = x + ((k < g ? k : k + 1) - g) * (w + spacing()) + w / 2
 // The landmarks' ids with "" for a gap before `before`, or after the last when `before` is not among them
 fn gapped(ls: Landmark[], gap: bool, before: string): string[] = not gap ? ids(ls) : not ids(ls).includes(before) ? ids(ls).concat([""]) : ids(ls).slice(0, ids(ls).indexOf(before)).concat([""]).concat(ids(ls).slice(ids(ls).indexOf(before)))
 // What a drag gives Notes, Mail or a document (LLP 1094.000 D19): a landmark's name over its photo.
@@ -188,8 +192,13 @@ component Landmarks
   // view opens one for an insertion (LLP 1094 §2), and a drop there puts it in the gap. A favorite dropped there moves
   // there, so the same drag reorders Favorites. The strip opens the gap, as it hears only a drag it takes; each card
   // moves it too, as the row scrolls under a drag held still
+  // While the gap shows, the cards' places come from the gap's, which never slides, and not from where a sliding card
+  // is drawn, as the web's `frame()` reads it
   action aimFavorites(visit: number, opens: bool, e: DragEvent)
-    let after = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`) and frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
+    let shown = favorites.filter((l) => not lifted.includes(`${l.id}@${visit}`))
+    let gap = frame(`favorites-gap-${visit}`)
+    let g = favoriteBefore == "" ? shown.length : ids(shown).indexOf(favoriteBefore)
+    let after = favoriteGap == visit ? shown.filter((l) => restingMiddle(gap.x, gap.width, ids(shown).indexOf(l.id), g) > e.clientX) : shown.filter((l) => frame(`favorite-${visit}-${l.id}`).x + frame(`favorite-${visit}-${l.id}`).width / 2 > e.clientX)
     if opens or favoriteGap == visit
       favoriteGap = visit
       favoriteBefore = match after.at(0) { case some(l) => l.id, case none => "" }
@@ -197,7 +206,8 @@ component Landmarks
   // Shows the gap when it lies mostly past an edge of the row, where it can open with the pointer too far from the edge
   // for the platforms to scroll the row. Less than half past scrolls nothing, as the row's pictures reach under the
   // Duo's side strip, past the row's frame. The line revealed is at the drag's height, so that the page stays put, and
-  // the row scrolls at once, so that no scroll under way can carry a newer gap out of view
+  // the row scrolls at once, so that no scroll under way can carry a newer gap out of view. It is measured after the
+  // commit that placed the gap, which also moves the lifted card and the old gap
   action revealFavoriteGap
     let gap = frame(`favorites-gap-${favoriteGap}`)
     let row = frame(`favorites-${favoriteGap}`)
@@ -268,10 +278,8 @@ component Landmarks
   // front, as the sample's BadgesView collapses when its scene is no longer active.
   task foldBadges when showingBadges and (`${top(nav).id}` != badgesRoute or window.visibilityState != "visible" or not window.hasFocus)
     after(1, hideBadges)
-  // A gap Favorites opened or moved is measured once the cards have slid to their places: the web's `frame()` reads a
-  // card where it is drawn, and a row scrolled under a card still sliding would move the gap under a still pointer
   task revealGap when favoriteGap >= 0 key=`${favoriteGap}:${favoriteBefore}`
-    after(350, revealFavoriteGap)
+    change(revealFavoriteGap)
 
   view
     // `cover`, so `env()` is the window's safe area, which the sample sizes its header images by
@@ -518,7 +526,7 @@ component Strip
     tid: string
   slot
   view
-    list display="flex" width="100%" height="max(140px, 20cqh)" overflow-x="scroll" overflow-y="hidden" gap=14 padding-left=28
+    list display="flex" width="100%" height="max(140px, 20cqh)" overflow-x="scroll" overflow-y="hidden" gap=spacing() padding-left=28
       padding-right=14 box-sizing="border-box" scrollbar-width="none" testId=tid
       children
 
