@@ -204,10 +204,41 @@ test "A collection's tile carries its landmark's name, and as formatted text its
   expect drag "tile-1018" has "text/html" == "<p>Mount Everest</p><p><img src=\"assets/apple/1018.jpg\" alt=\"Mount Everest\"></p>"
   expect drag "tile-1018" missing "image/jpeg"
 
-test "A collection in the grid carries its name over its landmarks', and as formatted text each landmark's name over its photo, for a drag"
+test "A collection in the grid carries one photo for each of its landmarks, and an empty one nothing, for a drag"
   at "/collections"
   clock settle
-  expect drag "collection-1002" missing "image/jpeg"
-  expect drag "collection-1002" has "text/plain" == "Towering Peaks\nMount Fuji\nMount Everest\nRocky Mountains\nKirkjufell Mountain"
-  expect drag "collection-1002" has "text/html" == "<p><b>Towering Peaks</b></p><p>Gorgeous mountain peaks!</p><p>Mount Fuji</p><p><img src=\"assets/apple/1016.jpg\" alt=\"Mount Fuji\"></p><p>Mount Everest</p><p><img src=\"assets/apple/1018.jpg\" alt=\"Mount Everest\"></p><p>Rocky Mountains</p><p><img src=\"assets/apple/1007.jpg\" alt=\"Rocky Mountains\"></p><p>Kirkjufell Mountain</p><p><img src=\"assets/apple/1022.jpg\" alt=\"Kirkjufell Mountain\"></p>"
+  expect drag "collection-1002" has "image/jpeg"
+  expect drag "collection-1002" missing "text/plain"
+  expect drag "collection-1002" missing "x-exact/landmark"
   expect drag "collection-1003" none
+
+test "A card carries its landmark's id for a drop on a collection"
+  at "/landmarks"
+  clock settle
+  expect drag "card-1016" has "x-exact/landmark" == "1016"
+
+test "A landmark dropped on a collection joins it, and one it holds is refused" on ios, macos, web
+  at "/collections"
+  clock settle
+  tap "collection-1003" dragenter item "x-exact/landmark" "1016"
+  expect state hoveredCollection == "1003"
+  tap "collection-1003" drop item "x-exact/landmark" "1016"
+  clock settle
+  expect state hoveredCollection == ""
+  expect drag "collection-1003" has "image/jpeg"
+  tap "collection-1003" drop item "x-exact/landmark" "1016" refused
+  tap "collection-1003" drop text "Mount Fuji" refused
+
+test "A landmark dropped on the Favorites strip joins Favorites once" on ios, macos, web
+  at "/collections"
+  clock settle
+  tap "drop-favorites" drop item "x-exact/landmark" "1018"
+  clock settle
+  tap "drop-favorites" drop item "x-exact/landmark" "1018" refused
+
+test "A landmark dropped on a collection's page joins it" on ios, macos, web
+  at "/collection/1003"
+  clock settle
+  tap "route-collection" drop item "x-exact/landmark" "1016"
+  clock settle
+  expect tree has "tile-1016"
