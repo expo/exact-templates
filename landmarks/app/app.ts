@@ -27,6 +27,13 @@ const place = (c: Collection, landmarks: string[], before: string): Collection =
   return { ...c, landmarkIds: [...rest(c.landmarkIds.slice(0, at)), ...placed, ...rest(c.landmarkIds.slice(at))] };
 };
 
+// The landmarks dropped that the collection lacks, after its members in the order dropped, and no unknown id. Unlike
+// `place`, it never moves a member, so a landmark a collection holds stays where it is however often it is dropped.
+const join = (c: Collection, landmarks: string[]): Collection => ({
+  ...c,
+  landmarkIds: [...c.landmarkIds, ...landmarks.filter((l, i) => data.landmarks.some((known) => known.id === l) && !c.landmarkIds.includes(l) && landmarks.indexOf(l) === i)],
+});
+
 const sources: Sources = {
   loadData: (): Result<'loadData'> => ({ landmarks: data.landmarks }),
   loadCollections: (): Result<'loadCollections'> => collections,
@@ -43,24 +50,32 @@ const sources: Sources = {
     ...c,
     landmarkIds: c.landmarkIds.includes(landmark) ? c.landmarkIds.filter((l) => l !== landmark) : [...c.landmarkIds, landmark],
   })),
-  // What a drop places (LLP 1094.002 D9), by `place`
+  // What a drop on Favorites places (LLP 1094.002 D9), by `place`
   placeMembers: ([id, landmarks, before]) => edit(id, (c) => place(c, landmarks, before)),
+  // What a drop on a collection adds, by `join`
+  addMembers: ([id, landmarks]) => edit(id, (c) => join(c, landmarks)),
   removeCollection: ([id]) => {
     collections = collections.filter((c) => c.id !== id);
     return ok(id);
   },
 };
-// A drop shows in the commit that sends it, before its reply: Favorites' gap closes as the card takes its place.
-// A write the answer was asked after already shows there.
+// A drop shows in the commit that sends it, before its reply: Favorites' gap closes as the card takes its place, and
+// a tile refuses a landmark it was just given. A write the answer was asked after already shows there.
 export const overlay: Overlay = (source, _args, answer, writes) => {
   if (source !== 'loadCollections') {
     return undefined;
   }
   let shown = answer as Collection[];
   for (const w of writes) {
-    if (w.source === 'placeMembers' && !w.answered) {
+    if (w.answered) {
+      continue;
+    }
+    if (w.source === 'placeMembers') {
       const [id, landmarks, before] = w.args as [string, string[], string];
       shown = shown.map((c) => (c.id === id ? place(c, landmarks, before) : c));
+    } else if (w.source === 'addMembers') {
+      const [id, landmarks] = w.args as [string, string[]];
+      shown = shown.map((c) => (c.id === id ? join(c, landmarks) : c));
     }
   }
   return shown as never;

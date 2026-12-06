@@ -240,9 +240,10 @@ test "A landmark over Favorites opens a gap where it would land, and dropped the
   expect state favoriteBefore == "1021"
   expect tree has "strip-favorites-gap"
   tap "drop-favorites" drop item "x-exact/landmark" "1018"
-  clock data
   expect state favoriteGap == false
   expect tree missing "strip-favorites-gap"
+  expect state cols.0 .landmarkIds.1 == "1018"
+  clock data
   expect state cols.0 .landmarkIds.0 == "1001"
   expect state cols.0 .landmarkIds.1 == "1018"
   expect state cols.0 .landmarkIds.2 == "1021"
