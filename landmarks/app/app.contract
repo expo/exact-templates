@@ -194,13 +194,15 @@ component Landmarks
       favoriteGap = visit
       favoriteBefore = match after.at(0) { case some(l) => l.id, case none => "" }
       favoriteY = e.offsetY
-  // Shows the gap once it has opened or moved wholly past an edge of the row, farther than the platforms scroll a row
-  // under a drag, measured after the commit that placed it. What is revealed is the gap's line at the drag's height,
-  // which is on the screen already, so that only the row scrolls
+  // Shows the gap once it has opened or moved mostly past an edge of the row, as it can with the pointer far from the
+  // edge, where the platforms scroll a row under a drag. Less than that scrolls nothing, as the row's pictures reach
+  // under the Duo's side strip, past the row's frame. It is measured after the commit that placed it, which also moves
+  // the lifted card and the old gap. What is revealed is the gap's line at the drag's height, which is on the screen
+  // already, so that only the row scrolls
   action revealFavoriteGap
     let gap = frame(`favorites-gap-${favoriteGap}`)
     let row = frame(`favorites-${favoriteGap}`)
-    if gap.x >= row.x + row.width or gap.x + gap.width <= row.x
+    if min(gap.x + gap.width, row.x + row.width) - max(gap.x, row.x) < gap.width / 2
       scrollIntoView(`favorites-gap-${favoriteGap}`, block="nearest", inline="nearest")
   action leaveFavorites
     favoriteGap = -1
