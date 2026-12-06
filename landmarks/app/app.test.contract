@@ -259,6 +259,19 @@ test "A landmark that leaves Favorites closes its gap" on ios, macos, web
   expect state favoriteGap == -1
   expect tree missing "strip-favorites-gap"
 
+// From the first card's middle to the second's right half: the gap is before the third card only if the lifted card
+// has left its place, so the first favorite becomes the second
+test "A favorite dragged within Favorites leaves its place, and moves to the gap" on web
+  size 600x844
+  at "/collections"
+  clock settle
+  tap "card-1001" drag 284 0 mouse over 400 hold 200
+  clock data
+  expect state cols.0 .landmarkIds.0 == "1021"
+  expect state cols.0 .landmarkIds.1 == "1001"
+  expect state cols.0 .landmarkIds.2 == "1007"
+  expect state lifted == []
+
 test "A favorite dropped on Favorites moves to where it is dropped" on ios, macos, web
   size 390x844
   at "/collections"
