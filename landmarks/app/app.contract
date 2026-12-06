@@ -123,9 +123,10 @@ component Landmarks
   state query = ""
   // The collection tile a dragged landmark is over, which shows it
   state hoveredCollection = ""
-  // The landmarks this window's cards and tiles are dragging, from each one's `dragstart` to its `dragend` or to a
-  // drop in the app, whichever comes first: a source that spring loading took off the screen hears no `dragend`.
-  // Favorites takes their cards out of the row while it shows the gap, so that the gap is where they land
+  // The landmarks this window's cards and tiles are dragging, from each one's `dragstart` to its `dragend`, to a drop
+  // in the app or to a page opened (`follow`), whichever comes first. Favorites takes their cards out of the row while
+  // it shows the gap, so that the gap is where they land; a drag that reached Favorites through a page opened under
+  // it keeps its card in the row
   state lifted: string[] = []
   // Whether a landmark over Favorites shows a gap, and the favorite the gap is before ("" after the last)
   state favoriteGap = false
@@ -159,9 +160,13 @@ component Landmarks
 
   // A sidebar page selects a direct child of Home; anything else, a card or a search result, opens over the page
   // shown, which stays the selection under it, as the sample's detail pushes a landmark onto its own stack.
+  // A page opened under a drag, as spring loading opens one, can take the drag's source and Favorites off the screen,
+  // and neither then hears the drag end: Favorites forgets its gap and what it takes out of its row
   action follow(url: string)
     let page = ["/landmarks", "/map", "/collections"].includes(url)
     nav = page ? open(nav, url) : go(top(nav).name == "info" ? back(nav) : nav, url)
+    lifted = []
+    favoriteGap = false
   action back
     nav = back(nav)
   action learn(id: string)
@@ -334,8 +339,8 @@ component Landmarks
                 for fav in cols.filter((c) => c.id == "1001") key=fav.id
                   text "Favorites" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=8
                   // A landmark dropped on the strip joins Favorites in the gap it shows, or moves there if it is one. A card
-                  // slides to its place on a collection view's batch-update spring: a response of 0.3 s and no bounce, as
-                  // stiffness, damping and mass
+                  // slides to its place on the spring Exact's iOS lists take from UIKit for a batch update, a response of
+                  // 0.3 s and no bounce, written as stiffness, damping and mass
                   view drop=dropFavorites(fav.id) dropAccept="x-exact/landmark" dragover=aimFavorites(true) dragleave=leaveFavorites testId="drop-favorites"
                     Strip(tid="strip-favorites")
                       for s in gapped(favorites, favoriteGap, favoriteBefore) key=s
