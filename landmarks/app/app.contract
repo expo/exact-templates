@@ -231,9 +231,17 @@ component Landmarks
     if favoriteGap == visit and favoriteClaimed != visit
       revealFavoriteGap()
   // A drop Favorites took ends the drag for the rest of the page, whose `dragleave` comes when the drop is taken,
-  // before a drop read later arrives: from then the gap stays where the drop will go
+  // before a drop read later arrives: from then the gap stays where the drop will go. A drag that leaves the strip
+  // or ends without a drop is heard here too, as the strip closes its gap then
   action claimFavorites(visit: number)
     favoriteClaimed = visit
+  // A scroll that moved the gap's place leaves the edge line measured from where the gap was: once the gap is laid
+  // out in its new place, the line follows it
+  action edgeFavorites
+    let gap = frame(`favorites-gap-${favoriteGap}`)
+    let row = frame(`favorites-${favoriteGap}`)
+    if favoriteEdge != 0
+      favoriteEdge = gap.x + gap.width <= row.x ? -1 : gap.x >= row.x + row.width ? 1 : 0
   // Shows the gap when it lies mostly past an edge of the row: less than that scrolls nothing, as the row's pictures
   // reach under the Duo's side strip, past its frame. The line revealed is at the drag's height, so that the page stays
   // put, and the row scrolls at once, so that no scroll under way can carry a newer gap away
@@ -318,6 +326,8 @@ component Landmarks
     change(reaimFavorites)
   task revealGap when favoriteGap >= 0 and favoriteClaimed != favoriteGap key=`${favoriteGap}:${favoriteX}:${lifted.length}`
     change(revealFavoriteGap)
+  task edgeGap when favoriteGap >= 0 key=favoriteBefore
+    change(edgeFavorites)
 
   view
     // `cover`, so `env()` is the window's safe area, which the sample sizes its header images by
