@@ -229,6 +229,8 @@ test "Collection editing keeps its fields and landmark grid clear of the edges" 
   expect layout "edit-landmarks" top >= layout "edit-description" bottom
   expect layout "edit-landmarks" left >= layout "collection-scroll" left + 16
   expect layout "edit-landmarks" right <= layout "collection-scroll" right - 16
+  expect layout "select-landmarks" top == layout "edit-landmarks" top + 20 within 1
+  expect layout "tile-1016" top == layout "select-landmarks" bottom + 20 within 1
 
 test "A search result opens over the selected page, which Back from it keeps" on web
   size 1200x800
