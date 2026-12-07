@@ -346,7 +346,8 @@ component Landmarks
     change(edgeFavorites)
 
   view
-    main testId="app" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow dragleave=dragEnded keyboardgeometrychange=keyboardRested width="100%" height="100%" accent-color="-exact-system-indigo"
+    // The window's own top inset, for the heroes' heights
+    main testId="app" --window-top="var(--exact-safe-area-inset-top, 0px)" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow dragleave=dragEnded keyboardgeometrychange=keyboardRested width="100%" height="100%" accent-color="-exact-system-indigo"
       for e in stack(nav) key=e.id
         if e.name == "home"
           // The keys cover the sidebar's foot, as they cover a UIKit sidebar's list, which keeps its frame and takes
@@ -480,10 +481,11 @@ component Landmarks
                     text c.name
               scroll id="detail-scroll" flex=1 min-height=0 scroll=pullHero testId="detail-scroll"
                 column gap=14
-                  // Half the route's content height, as the sample's header is half the window's safe height:
-                  // the keyboard, while it covers the route, shortens both.
+                  // Half the window's safe height, as the sample's header is half its root view's. Under the clear
+                  // bar the route's content root reaches the window's top, so half the window's top inset comes out
+                  // of half the route. The keyboard, while it covers the route, shortens both.
                   image `assets/apple/${l.id}.jpg` id="hero" width="100%"
-                    margin-top=(0 - heroPull) height=`calc(50cqh + ${heroPull}px)`
+                    margin-top=(0 - heroPull) height=`calc(50cqh - var(--window-top) / 2 + ${heroPull}px)`
                     object-fit="cover" -exact-safe-area-extend="top start end" aria-hidden=true testId="detail-hero"
                   // The sample's `VStack` has SwiftUI's default spacing, 2 points between these two texts
                   column gap=2 padding-left=26 padding-right=52
@@ -571,7 +573,7 @@ component Landmarks
                         text `You earned the ${l.name} badge!` text-align="center"
               head title=l.name
 
-// The featured landmark: half the window high, its name over the picture, a link to it.
+// The featured landmark: half the window's safe height (see the detail's hero), its name over the picture, a link to it.
 component Featured
   props
     l: Landmark
@@ -579,7 +581,7 @@ component Featured
     open: action
     pull: number
   view
-    view margin-top=(0 - pull) height=`calc(50cqh + ${pull}px)` box-sizing="border-box" position="relative"
+    view margin-top=(0 - pull) height=`calc(50cqh - var(--window-top) / 2 + ${pull}px)` box-sizing="border-box" position="relative"
       display="flex" flex-direction="column" justify-content="flex-end" align-items="center" padding-bottom=40
       // The link holds the picture, under the words, which presses pass through. Held, it dims the picture and
       // its mirrored edges together, across the whole width, with the platform's own press, as the sample's
