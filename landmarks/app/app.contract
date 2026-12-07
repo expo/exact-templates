@@ -931,11 +931,11 @@ component Badges
   view
     column position="absolute" right=16 bottom=16 width=74 align-items="center" glassGroup=16 pointer-events="auto" testId="badges"
       if open
-        // Above the button, out of flow: a node leaves layout as its exit starts, and this column would shrink under it.
-        // A glass with opacity on its path is isolated from the group, so it fades whole.
-        column position="absolute" left=0 right=0 bottom="calc(100% + 20px)" align-items="center" gap=14 -exact-exit-animation="vanish 350ms ease both"
+        // Above the button and out of flow, so the button keeps its place. Their glass comes and goes as the glass
+        // group's own does, as the sample's does in its GlassEffectContainer.
+        column position="absolute" left=0 right=0 bottom="calc(100% + 20px)" align-items="center" gap=14
           for l in ls.filter((x) => earned(x, checked)) key=l.id
-            column backgroundMaterial="glass" border-radius=24 padding=12 aria-label=l.name
+            column backgroundMaterial="glass" border-radius=24 padding=12 aria-label=l.name testId=`badge-${l.id}`
               BadgeMark(l=l, size=52, hexagon=48, symbol=l.badgeSize)
       // The sample's label is 24 by 32 points, which the glass button's insets make 48 by 46.
       button press=toggle buttonStyle="glass" width=48 height=46 aria-label=(open ? "Hide Badges" : "Show Badges") testId="toggle-badges"

@@ -128,6 +128,18 @@ test "Search finds landmarks within Home and Back from a result keeps the query"
   expect tree has "route-map"
   expect state visitDepth == 2
 
+test "Show Badges opens the earned badges above its button, and Hide Badges closes them"
+  at "/landmarks"
+  clock settle
+  expect tree missing "badge-1001"
+  tap "toggle-badges"
+  clock settle
+  expect tree has "badge-1001"
+  expect layout "badge-1001" bottom <= layout "toggle-badges" top
+  tap "toggle-badges"
+  clock settle
+  expect tree missing "badge-1001"
+
 test "The map reaches past its route's edges, and its badges stand inside them"
   at "/map"
   clock settle
