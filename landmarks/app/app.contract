@@ -402,14 +402,13 @@ component Landmarks
             head title="Landmarks"
 
         if e.name == "map"
-          // The map reaches every edge, under the bar, the sidebar, the side strip and the home indicator, and keeps
-          // its own controls in the safe area, as a map view does in UIKit
-          column navigationKey=`${e.id}` navigationBar="transparent" testId="route-map" position="absolute" inset=0 display="flex" flex-direction="column" -exact-safe-area="none"
+          // The map reaches every edge, under the bar, the sidebar, the side strip and the home indicator, and the
+          // route keeps the badges in its safe area, as a map view's own controls are in UIKit
+          column navigationKey=`${e.id}` navigationBar="transparent" testId="route-map" position="absolute" inset=0 display="flex" flex-direction="column"
             // The map shows the landmarks only: unlike Apple's sample, the app never asks where the person is.
-            landmark-map flex=1 min-height=0 width="100%" items=places(data.landmarks) aria-label="A map of every landmark" testId="map"
+            landmark-map flex=1 min-height=0 width="100%" items=places(data.landmarks) aria-label="A map of every landmark" testId="map" -exact-safe-area-ignore="container"
             // The badges stand in the route's safe area, which takes no touches but theirs
-            column position="absolute" top="var(--exact-safe-area-inset-top)" right="var(--exact-safe-area-inset-right)"
-              bottom="var(--exact-safe-area-inset-bottom)" left="var(--exact-safe-area-inset-left)" pointer-events="none"
+            column position="absolute" inset=0 pointer-events="none"
               Badges(ls=data.landmarks, checked=checked, open=showingBadges, toggle=toggleBadges)
             head title="Map"
 

@@ -128,13 +128,21 @@ test "Search finds landmarks within Home and Back from a result keeps the query"
   expect tree has "route-map"
   expect state visitDepth == 2
 
-test "The map reaches its route's edges, under the bars, the sidebar and the home indicator"
+test "The map reaches past its route's edges, and its badges stand inside them"
   at "/map"
   clock settle
-  expect layout "map" top == layout "route-map" top
-  expect layout "map" right == layout "route-map" right
-  expect layout "map" bottom == layout "route-map" bottom
-  expect layout "map" left == layout "route-map" left
+  expect layout "map" top <= layout "route-map" top
+  expect layout "map" right >= layout "route-map" right
+  expect layout "map" bottom >= layout "route-map" bottom
+  expect layout "map" left <= layout "route-map" left
+  expect layout "toggle-badges" right <= layout "route-map" right - 16
+  expect layout "toggle-badges" bottom <= layout "route-map" bottom - 16
+
+// The badges stand 16 points above the safe area, whose bottom is at least the home indicator's 20 points
+test "On an iPhone the map reaches under the home indicator, and its badges stand above it" on ios
+  at "/map"
+  clock settle
+  expect layout "map" bottom >= layout "toggle-badges" bottom + 36
 
 test "A search result opens over the selected page, which Back from it keeps" on web
   size 1200x800
