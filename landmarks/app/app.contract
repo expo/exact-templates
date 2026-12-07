@@ -402,13 +402,16 @@ component Landmarks
             head title="Landmarks"
 
         if e.name == "map"
-          // The map reaches every edge, under the bar, the sidebar, the side strip and the home indicator, and the
-          // route keeps the badges in its safe area, as a map view's own controls are in UIKit
+          // The map fills the route's full allocation so UIKit passes the safe area to MapKit's own controls
+          // (its logo and legal link); the route captures its safe area to place the badges inside it.
           column navigationKey=`${e.id}` navigationBar="transparent" testId="route-map" position="absolute" inset=0 display="flex" flex-direction="column"
+            -exact-safe-area-ignore="container"
+            --map-top="var(--exact-safe-area-inset-top, 0px)" --map-right="var(--exact-safe-area-inset-right, 0px)"
+            --map-bottom="var(--exact-safe-area-inset-bottom, 0px)" --map-left="var(--exact-safe-area-inset-left, 0px)"
             // The map shows the landmarks only: unlike Apple's sample, the app never asks where the person is.
-            landmark-map flex=1 min-height=0 width="100%" items=places(data.landmarks) aria-label="A map of every landmark" testId="map" -exact-safe-area-ignore="container"
+            landmark-map flex=1 min-height=0 width="100%" items=places(data.landmarks) aria-label="A map of every landmark" testId="map"
             // The badges stand in the route's safe area, which takes no touches but theirs
-            column position="absolute" inset=0 pointer-events="none"
+            column position="absolute" top="var(--map-top)" right="var(--map-right)" bottom="var(--map-bottom)" left="var(--map-left)" pointer-events="none"
               Badges(ls=data.landmarks, checked=checked, open=showingBadges, toggle=toggleBadges)
             head title="Map"
 
@@ -418,7 +421,7 @@ component Landmarks
               text "Collections" role="heading" aria-level=1
               button press=addCollection aria-label="Add" testId="add-collection"
                 image "symbol:add"
-            scroll id="collections-scroll" flex=1 min-height=0
+            scroll id="collections-scroll" flex=1 min-height=0 testId="collections-scroll"
               column gap=14 padding-bottom=14
                 for fav in cols.filter((c) => c.id == "1001") key=fav.id
                   text "Favorites" role="heading" aria-level=2 font="-exact-title2" font-weight=700 padding-left=26 padding-top=8
@@ -482,7 +485,7 @@ component Landmarks
                   // the keyboard, while it covers the route, shortens both.
                   image `assets/apple/${l.id}.jpg` id="hero" width="100%"
                     margin-top=(0 - heroPull) height=`calc(50cqh + ${heroPull}px)`
-                    object-fit="cover" -exact-safe-area-extend="top start end" aria-hidden=true
+                    object-fit="cover" -exact-safe-area-extend="top start end" aria-hidden=true testId="detail-hero"
                   // The sample's `VStack` has SwiftUI's default spacing, 2 points between these two texts
                   column gap=2 padding-left=26 padding-right=52
                     text l.name role="heading" aria-level=1 font="-exact-title1" font-weight=700 testId="detail-name"
