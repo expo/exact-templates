@@ -346,8 +346,7 @@ component Landmarks
     change(edgeFavorites)
 
   view
-    // `cover`, so `env()` is the window's safe area, which the sample sizes its header images by
-    main testId="app" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow dragleave=dragEnded keyboardgeometrychange=keyboardRested width="100%" height="100%" accent-color="-exact-system-indigo" viewport-fit="cover"
+    main testId="app" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow dragleave=dragEnded keyboardgeometrychange=keyboardRested width="100%" height="100%" accent-color="-exact-system-indigo"
       for e in stack(nav) key=e.id
         if e.name == "home"
           // The keys cover the sidebar's foot, as they cover a UIKit sidebar's list, which keeps its frame and takes
