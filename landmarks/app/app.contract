@@ -403,13 +403,15 @@ component Landmarks
 
         if e.name == "map"
           // The map fills the route's full allocation so UIKit passes the safe area to MapKit's own controls
-          // (its logo and legal link); the route captures its safe area to place the badges inside it.
+          // (its logo and legal link), and runs on under the keys, as the sample's does; the route, which the keys
+          // shorten, captures its safe area to place the badges inside it, above the keys.
           column navigationKey=`${e.id}` navigationBar="transparent" testId="route-map" position="absolute" inset=0 display="flex" flex-direction="column"
             -exact-safe-area-ignore="container"
             --map-top="var(--exact-safe-area-inset-top, 0px)" --map-right="var(--exact-safe-area-inset-right, 0px)"
             --map-bottom="var(--exact-safe-area-inset-bottom, 0px)" --map-left="var(--exact-safe-area-inset-left, 0px)"
             // The map shows the landmarks only: unlike Apple's sample, the app never asks where the person is.
             landmark-map flex=1 min-height=0 width="100%" items=places(data.landmarks) aria-label="A map of every landmark" testId="map"
+              -exact-safe-area-ignore="container keyboard"
             // The badges stand in the route's safe area, which takes no touches but theirs
             column position="absolute" top="var(--map-top)" right="var(--map-right)" bottom="var(--map-bottom)" left="var(--map-left)" pointer-events="none"
               Badges(ls=data.landmarks, checked=checked, open=showingBadges, toggle=toggleBadges)
