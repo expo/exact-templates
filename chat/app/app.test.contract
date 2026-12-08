@@ -36,7 +36,7 @@ test "whitespace is not sendable and a multiline draft survives a relaunch"
   clock data
   expect state inbox.0.draft == "First line\nSecond line\nThird line"
 
-test "the + card receives messages and toggles typing"
+test "the + menu receives messages and toggles typing"
   tap "conversation-alex"
   clock settle
   // UIKit takes the list's search field out of the bar on the wall's clock,
@@ -47,10 +47,16 @@ test "the + card receives messages and toggles typing"
   expect tree has "typing-indicator"
   tap "add"
   tap "receive"
+  // The received message replaces the typing indicator in the same commit
+  expect tree missing "typing-indicator"
+  expect text "incoming-text-bubble-received-1" == "That sounds perfect. See you soon!"
+  expect state arrivedId == "received-1"
   clock data
   clock settle
   expect tree missing "typing-indicator"
   expect text "incoming-text-bubble-received-1" == "That sounds perfect. See you soon!"
+  clock +400
+  expect state arrivedId == ""
 
 test "a long transcript keeps the composer usable and the newest message accessible"
   tap "conversation-alex"
@@ -306,3 +312,25 @@ test "choosing messages ends with Cancel, deleting nothing"
   tap "end-choosing"
   expect tree has "composer"
   expect text "outgoing-text-bubble-seed-2" == "It did, thank you so much!"
+
+test "a non-tailed balloon replies from its menu and gains a tail when the message below it is deleted"
+  tap "conversation-alex"
+  clock settle
+  expect state transcript.10.endsRun == false
+  expect state transcript.11.endsRun == true
+  tap "bubble-seed-11" contextmenu
+  tap "reply-message"
+  expect text "reply-preview" == "Oh yes, I want to see those!"
+  tap "cancel-reply"
+  expect tree missing "reply-preview"
+  tap "bubble-seed-12" contextmenu
+  tap "more-message"
+  tap "delete-chosen"
+  tap "confirm-delete"
+  clock data
+  clock +50
+  expect state transcript.10.endsRun == true
+  expect text "outgoing-text-bubble-seed-11" == "Oh yes, I want to see those!"
+  tap "bubble-seed-11" contextmenu
+  tap "reply-message"
+  expect text "reply-preview" == "Oh yes, I want to see those!"
