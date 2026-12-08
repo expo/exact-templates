@@ -108,10 +108,11 @@ export const answer: Answer = (source, args, store, storage, native): ReturnType
   sources[source](args, store, storage, native);
 
 /**
- * A sent message shows in its conversation from the send, before the store has it, under the id the send saves it
- * with, so the transcript makes room for it at once and its balloon flies to its row: in a transcript's window that
- * reaches the conversation's end, and as its conversation's latest message at the top of the list. A send that failed
- * is in no answer, so it goes when the answer asked after its reply comes.
+ * A sent or received message shows in its conversation as soon as its command is dispatched, before the store has it,
+ * under the id the command saves it with, so the transcript makes room for it at once (letting a sent balloon fly to
+ * its row, and letting a received message replace a typing indicator in one scroll adjustment): in a transcript's
+ * window that reaches the conversation's end, and as its conversation's latest message at the top of the list. A write
+ * that failed is in no answer, so it goes when the answer asked after its reply comes.
  */
 export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overlay> => {
   // The list's first page shows a send's conversation first; a later page leaves it where the store has it till then
@@ -128,13 +129,12 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     if ((operation !== 'send' && operation !== 'receive') || body.trim() === '') {
       continue;
     }
-    // A receive takes the next number too, though it shows only once saved; the number the conversation's newest
-    // message was saved under is the transcript's, which the send counted on for its id
+    // Both sends and receives take the next number and render immediately in the commit that dispatches them,
+    // so hiding a typing indicator and showing a received message land in one atomic scroll adjustment.
     const shown = pending.get(contact) ?? { serial: part?.contact === contact ? part.serial : 0, sent: [] };
     shown.serial += 1;
-    if (operation === 'send') {
-      shown.sent.push(message(`sent-${shown.serial}`, body, true, at, reply));
-    }
+    const mine = operation === 'send';
+    shown.sent.push(message(`${mine ? 'sent' : 'received'}-${shown.serial}`, body, mine, at, reply));
     pending.set(contact, shown);
   }
   if (part !== undefined) {

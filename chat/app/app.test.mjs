@@ -279,9 +279,12 @@ describe('conversation storage', () => {
     // A window short of the end shows no row for it, but counts its number, as a send after it will
     const short = overlay('loadTranscript', ['priya', '0|seed-1', ''], { ...part, hasLater: true }, [write]);
     expect([short.rows, short.serial]).toEqual([part.rows, 1]);
-    // A receive in flight takes a number too
+    // A receive in flight takes a number and shows immediately so hiding typing and adding the reply stay atomic
     const receive = { ...write, args: ['receive', 'priya', 'Hi', '', 1_792_700_000_000] };
-    expect(overlay('loadTranscript', ['priya', '', ''], await transcript(memory, 'priya'), [receive]).serial).toBe(1);
+    const received = overlay('loadTranscript', ['priya', '', ''], await transcript(memory, 'priya'), [receive]);
+    expect(received.serial).toBe(1);
+    expect(received.rows.at(-1)).toMatchObject({ id: 'received-1', body: 'Hi', mine: false, last: true });
+    expect(overlay('loadInbox', [0, 50], await list(memory), [receive])[0]).toMatchObject({ id: 'priya', latestBody: 'Hi' });
     expect(await answer('command', write.args, {}, memory.api)).toEqual({ id: 'sent-1', error: '' });
     // A later send counts on the saved number, as the save will
     const next = { ...write, id: 2, args: ['send', 'priya', 'Almost there', '', 1_792_700_060_000] };

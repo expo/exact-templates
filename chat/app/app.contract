@@ -1,4 +1,4 @@
-use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, CardRow, CardTile, CardGlyph, Avatar, Initials, fade, Page, timeTravel from "./types.contract"
+use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
 use Composer, ChoiceBar from "./composer.contract"
 use EmptyState from "exact:content"
@@ -299,10 +299,9 @@ component ExactChat
       // A flight not yet shown takes the draft from the field as it shows
       if flightPhase != 1
         handOff()
-    if sendError == "" and id.startsWith("received-")
-      arrivedId = id
     if sendError != ""
       flightPhase = 0
+      arrivedId = ""
       // The flight took the draft from the field: it goes back
       if draft == ""
         write(submitted, submittedReply)
@@ -396,10 +395,27 @@ component ExactChat
   task arrival when arrivedId != "" key=arrivedId
     after(300, landed)
   action receive
-    typing = false
-    flightPhase = 0
-    elapsed = performanceNow()
-    send changed = command("receive", openId, "That sounds perfect. See you soon!", "", wall.epochAtZero + performanceNow())
+    // Guard on `not pending(changed) and hasRecent` so serial/id prediction
+    // cannot race with an in-flight write such as `reset`.
+    if not pending(changed) and hasRecent
+      let id = `received-${recent.serial + 1}`
+      let rows = frame("transcript")
+      let previous = match loaded.at(loaded.length - 1) { case some(m) => m.id, case none => "" }
+      let newest = frame(typing ? "typing-indicator" : `bubble-${previous}`)
+      let near = atEnd and ((previous == "" and not typing) or (not newest.unavailable and newest.y < rows.y + rows.height and newest.y + newest.height > rows.y))
+      typing = false
+      if flightPhase == 1
+        handOff()
+      flightPhase = 0
+      arrivedId = id
+      elapsed = performanceNow()
+      if not atEnd
+        latest()
+      send changed = command("receive", openId, "That sounds perfect. See you soon!", "", wall.epochAtZero + performanceNow())
+      if near and not viewport.prefersReducedMotion
+        scrollIntoView("transcript", id, block="end", behavior="smooth")
+      else if near or not atEnd
+        scrollIntoView("transcript", id, block="end", behavior="instant")
   action searchChats(value: string)
     query = value
   action toggleTyping
@@ -469,7 +485,16 @@ component ExactChat
     choosing = false
     chosen = []
     picked = []
+  // Deletion generation & active tail-growth window for newly exposed run-ends
+  state deleteGen = 0
+  state tailGrowing = false
+  action finishTailGrow
+    tailGrowing = false
+  task growTail when tailGrowing and not pending(changed) and not pending(recent) and not pending(window) key=deleteGen
+    after(32, finishTailGrow)
   action deleteChosen
+    deleteGen = deleteGen + 1
+    tailGrowing = true
     send changed = command("delete", openId, chosen.join("\n"), "", wall.epochAtZero + performanceNow())
     choosing = false
     chosen = []
@@ -632,9 +657,9 @@ component ExactChat
                       if message.id == "typing"
                         Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
                       else
-                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId)
+                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, deleteGen=deleteGen, tailGrowing=tailGrowing)
               else
-                list id="transcript" testId="transcript" appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                list id="transcript" testId="transcript" appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                   // A row that leaves (a deleted message, the typing
                   // indicator) fades; on iOS it and the rows the removal moves
                   // ride to their places (LLP 1010 §6.12)
@@ -643,7 +668,7 @@ component ExactChat
                       if message.id == "typing"
                         Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
                       else
-                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId)
+                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, deleteGen=deleteGen, tailGrowing=tailGrowing)
             if failed(recent)
               text "The saved conversation could not be read. Use Conversation options to reset it." testId="load-error" color="-exact-system-red" font="-exact-footnote" padding=16 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)"
             // The bottom edge of the box the flight is placed in, which the
@@ -662,7 +687,7 @@ component ExactChat
                   box position="absolute" left=flightReach top=0 bottom=0 right=20 overflow="hidden"
                     box position="absolute" inset=0 border-radius=balloonRadius class=Sent translate=`${flightNarrowed}px 0px` transition=narrowMotion
                   box max-width="min(85%, calc(100% - 89.333333px))"
-                    Balloon(body=flightBody, labelledBy="", mine=true, tail=true, bodySize=bodySize, identifier="flying-balloon", shift=flightShift, shiftMotion=narrowMotion, tailMotion="none", menu=false, aim=aim(flightId, flightBody), reply=replyTo(flightBody))
+                    Balloon(body=flightBody, labelledBy="", mine=true, tail=true, bodySize=bodySize, identifier="flying-balloon", shift=flightShift, shiftMotion=narrowMotion, tailMotion="none", menu=false, aim=aim(flightId, flightBody), reply=replyTo(flightBody), deleteGen=0, tailGrowing=false)
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
@@ -718,18 +743,15 @@ component ExactChat
               if noResults
                 column position="absolute" top=0 left=0 right=0 bottom=0 display="flex" justify-content="center" testId="no-results"
                   EmptyState(symbol="symbol:search", title="No Results", message=`Nothing matches “${query.trim()}”.`)
-      // The + card: opened from the + glass, it is UIKit's popover,
-      // which grows out of the + and lies over the keys. Its rows are a
-      // tinted tile and a label at the body's size.
-      column id="add-menu" popover="auto" aria-label="Add to conversation" min-width=240 padding-top=11 padding-bottom=11
-        button appearance="none" press=receive popovertarget="add-menu" popovertargetaction="hide" testId="receive" class=CardRow
-          box class=CardTile background-color="-exact-system-blue"
-            image "symbol:messages" class=CardGlyph
-          text "Receive a message" class=Ink
-        button appearance="none" press=toggleTyping popovertarget="add-menu" popovertargetaction="hide" testId="toggle-typing" class=CardRow
-          box class=CardTile background-color="-exact-system-gray"
-            image "symbol:ellipsis" class=CardGlyph
-          text (typing ? "Stop typing indicator" : "Show typing indicator") class=Ink
+      // The + menu: opened from the + glass button, which transforms natively
+      // into UIKit's menu on iOS
+      column id="add-menu" popover="auto" role="menu" aria-label="Add to conversation"
+        button press=receive popovertarget="add-menu" popovertargetaction="hide" testId="receive"
+          text "Receive a message"
+          image "symbol:messages"
+        button press=toggleTyping popovertarget="add-menu" popovertargetaction="hide" testId="toggle-typing"
+          text (typing ? "Stop typing indicator" : "Show typing indicator")
+          image "symbol:ellipsis"
       // The peek: the conversation's latest balloons, which open it, and
       // what can be done to it
       column id="conversation-peek" popover="auto" role="menu"
@@ -738,7 +760,7 @@ component ExactChat
             for m in (peekRows.contact == peeked ? peekRows.rows : []).slice(-5) key=m.id
               row justify-content=(m.mine ? "flex-end" : "flex-start") padding-left=12 padding-right=12 padding-top=2 padding-bottom=(m.endsRun ? 8 : 2)
                 box max-width="80%"
-                  Balloon(body=m.body, labelledBy="", mine=m.mine, tail=m.endsRun, bodySize=bodySize, identifier=`peek-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), reply=replyTo(m.body))
+                  Balloon(body=m.body, labelledBy="", mine=m.mine, tail=m.endsRun, bodySize=bodySize, identifier=`peek-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), reply=replyTo(m.body), deleteGen=0, tailGrowing=false)
         button press=resetPeeked popovertarget="conversation-peek" popovertargetaction="hide" destructive=true testId="peek-reset"
           text "Reset Conversation"
           image "symbol:refresh"

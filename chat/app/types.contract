@@ -116,18 +116,6 @@ style GlassButton
   width=40 height=40 border-radius=20 flex-shrink=0
   display="flex" align-items="center" justify-content="center"
 
-// A row of the + card: a 38-point tile 34 points in, the label 27 points
-// after it
-style CardRow
-  display="flex" flex-direction="row" align-items="center" gap=27 min-height=56 padding-left=34 padding-right=24 text-align="left"
-
-style CardTile
-  width=38 height=38 border-radius=19 flex-shrink=0
-  display="flex" align-items="center" justify-content="center"
-
-style CardGlyph
-  font-size="1.058824rem" color="light-dark(#ffffff, #ffffff)"
-
 // A received balloon pops in from its tail's corner
 keyframes arrive
   from opacity=0 scale=0.9

@@ -26,6 +26,8 @@ style Received
 fn point(left: bool, width: number, x: number, y: number): string = `${(left ? width - x : x).toFixed(3)} ${y.toFixed(3)}`
 
 component Balloon
+  inject
+    platform: string
   props
     body: string
     mine: bool
@@ -49,6 +51,12 @@ component Balloon
     // transcript's balloon's text and its time, which its row draws only
     // while dragged, as the platform's chat reads a message; empty for none
     labelledBy: string
+    // Deletion generation & active grow-window: when a non-tailed balloon gains
+    // a tail after a message below it is deleted, its first measured frame holds
+    // `roundAsTail` until `tailGrowing` clears so `clip-path` springs out to
+    // `tailCorner` without affecting already-tailed balloons.
+    deleteGen: number
+    tailGrowing: bool
   state width = 0
   state height = 0
   // Flipped by each measurement, which adds or takes away a line of no
@@ -57,15 +65,23 @@ component Balloon
   // the text having taken its new lines, and only the tail moves on its
   // transition
   state measuredOdd = false
+  // Balloons mounted without a tail (`plain`) render with native continuous
+  // rounded corners and skip measurement and clip-path masks during scrolling.
+  // `measuredGen` tags the first measurement of a plain balloon with the active
+  // deletion generation so only newly exposed run-ends spring their tail out.
+  state plain = not tail
+  state measuredGen = 0
   // Its padding around the text; the outline is drawn around both
   derive padX = 14
   derive padY = 8
-  // The colour box's content box, as `resize` reports it, with that padding
-  // back: the outline's size
+  // The probe box covers the balloon's body (excluding `tailDepth` when active),
+  // so `resize` reports the outline's exact width and body height directly.
   action measured(w: number, h: number)
+    if width == 0 and plain
+      measuredGen = deleteGen
     measuredOdd = not measuredOdd
-    width = w + 2 * padX
-    height = h + 2 * padY
+    width = w
+    height = h
   // The first line is the font's natural height; later lines the line box
   derive lead = bodySize * 1.193359 - (bodySize + 3)
   derive r = (bodySize * 1.193359 + 20) / 2
@@ -117,22 +133,35 @@ component Balloon
   derive lastA = `C ${point(left, width, width - (endaH + c2aH) / 2, height - (endpH + c2pH) / 2)} ${point(left, width, width - (endaH + 2 * c2aH + c1H) / 4, height - (endpH + 2 * c2pH) / 4)} ${point(left, width, width - (endaH + 3 * c2aH + 3 * c1H + eH) / 8, height - (endpH + 3 * c2pH) / 8)}`
   derive lastB = `C ${point(left, width, width - (c2aH + 2 * c1H + eH) / 4, height - c2pH / 4)} ${point(left, width, width - (c1H + eH) / 2, height)} ${cornerEnd}`
   derive roundAsTail = `C ${point(left, width, width, height - c1V)} ${point(left, width, width - c2pV, height - c2aV)} ${point(left, width, width - endpV, height - endaV)} C ${point(left, width, width - midpH, height - midaV)} ${point(left, width, width - midaH, height - midpH)} ${tailCentre} ${held} ${held} ${held} ${lastA} ${lastB} L ${cornerEnd}`
-  derive outline = `${topLeft} ${topRight} ${tail ? tailCorner : roundAsTail} ${bottomLeft}`
+  derive holdForGrow = plain and tailGrowing and (width == 0 or measuredGen == deleteGen)
+  derive showTailCorner = tail and (not holdForGrow or tailMotion == "none")
+  derive outline = `${topLeft} ${topRight} ${showTailCorner ? tailCorner : roundAsTail} ${bottomLeft}`
+  // Non-tailed native balloons that have never needed a tail render with native
+  // continuous rounded corners and skip measurement and clip-path masks; on the
+  // web (where dynamic `border-radius` does not get the static `superellipse`
+  // radius scale) and for tailed balloons, the measurement probe and clip-path
+  // outline keep the exact continuous curve in place with no view remount.
+  derive usesClip = platform == "web" or tail or width > 0
+  derive clipActive = usesClip and width > 0
+  // Balloons mounted with a tail (`not plain`, including `flying-balloon`)
+  // reserve `tailDepth` from frame 0 and stay hidden until their first
+  // measurement so Web `ResizeObserver` cannot skew `flierBottom` or flash a
+  // tail-less frame; plain balloons stay visible at `opacity=1` and take
+  // `tailDepth` only once measured.
+  derive tailSpace = clipActive or not plain
   view
-    // One box is the body and the tail, the space below the body that the
-    // tail reaches into included, and clips itself to its outline, so a long
-    // press lifts it in that outline, and the tail's transition draws the
-    // tail into the body's corner and out of it. Nothing shows until the
-    // first measurement gives the outline its size, at once: a clip moves
-    // only from another path. Text narrower than the balloon's smallest width
-    // sits in its middle; wider text fills the balloon, its lines left-aligned.
-    box id=identifier testId=identifier position="relative" display="flex" min-width=48 max-width="100%" margin-bottom=(0 - tailDepth) clip-path=(width > 0 ? `path('${outline}')` : "none") opacity=(width > 0 ? 1 : 0) transition=tailMotion pointer-events=(menu ? "auto" : "none") contextmenu=aim contextPopover="message-menu" swipe=reply swipe-follow="right" touch-action="pan-y"
-      // The balloon's colour is a box that fills the clipped box and holds
-      // the text, so the clipped box paints nothing of its own: a lift then
-      // shows only what the outline holds, as a box shaped by its clip path
-      // and filled by its children lifts cleanly (LLP 1021 §5.1), where
-      // UIKit's first frames would draw the box's own fill square
-      box display="flex" justify-content="center" flex-grow=1 min-width=0 box-sizing="border-box" padding=`${padY}px ${padX}px ${padY + tailDepth}px` class=(mine ? Sent : Received) resize=measured
+    // One box is the body and, once clipped, the space below it that the tail
+    // reaches into. Unclipped balloons keep native continuous rounded corners
+    // on this box (so UIKit lifts them in the exact same rounded shape) and
+    // skip measurement and clip-path masks; once a tail is present or has been
+    // measured, the clip path takes over in place with no view remount.
+    box id=identifier testId=identifier position="relative" display="flex" min-width=48 max-width="100%" margin-bottom=(tailSpace ? 0 - tailDepth : 0) border-radius=(clipActive ? 0 : r) corner-shape=(clipActive or platform == "web" ? "round" : "-exact-continuous") overflow=(clipActive ? "visible" : "hidden") clip-path=(clipActive ? `path('${outline}')` : "none") opacity=(not plain and width == 0 ? 0 : 1) transition=tailMotion pointer-events=(menu ? "auto" : "none") contextmenu=aim contextPopover="message-menu" swipe=reply swipe-follow="right" touch-action="pan-y"
+      // The balloon's colour is a box that fills the outer box and holds the
+      // text, so the outer box paints nothing of its own: a lift then shows
+      // only what the outline or continuous corners hold (LLP 1021 §5.1).
+      box position="relative" display="flex" justify-content="center" flex-grow=1 min-width=0 box-sizing="border-box" padding=(tailSpace ? `${padY}px ${padX}px ${padY + tailDepth}px` : `${padY}px ${padX}px`) class=(mine ? Sent : Received)
+        if usesClip
+          box position="absolute" left=0 right=0 top=0 bottom=(tailSpace ? tailDepth : 0) pointer-events="none" aria-hidden=true resize=measured
         // Keep the 10-point inset while allowing ink beyond the tight line box.
         // The first line sits at the font's natural height, so the lead
         // over the line box goes half above the text and half below.
@@ -175,6 +204,8 @@ component MessageRow
     // whether a finger holds it
     travel: number
     dragging: bool
+    deleteGen: number
+    tailGrowing: bool
   derive hasReceipt = message.id == receiptId
   derive tail = message.endsRun or holdsTail
   // The receipt's room is its offset, its line and 1 point: 19.333 at the
@@ -219,7 +250,7 @@ component MessageRow
       // tail reaches below the box), and comes in as the balloon goes
       row position="relative" justify-content=(message.mine ? "flex-end" : "flex-start")
         box opacity=(hidden ? 0 : 1) aria-hidden=choosing max-width=`min(85%, calc(100% - ${balloonRoom()}px))` animation=(arriving and not reduced ? "arrive 220ms ease-out both" : "none") transform-origin="0% 100%" margin-left=(choosing and not message.mine ? "calc(57px + var(--route-safe-left) - var(--route-margin-left))" : "0px") -exact-layout-transition=chooseMotion translate=`${0 - balloonTravel(travel, message.mine, column)}px 0px` transition=release
-          Balloon(body=message.body, labelledBy=(platform == "web" ? "" : `bubble-${message.id}-text time-text-${message.id}`), mine=message.mine, tail=tail, bodySize=bodySize, identifier=`bubble-${message.id}`, shift=0, shiftMotion="none", tailMotion=(reduced ? "none" : "clip-path -exact-spring(438.649, 41.8879, 1)"), menu=true, aim=aim(message.id, message.body), reply=replyTo(message.body))
+          Balloon(body=message.body, labelledBy=(platform == "web" ? "" : `bubble-${message.id}-text time-text-${message.id}`), mine=message.mine, tail=tail, bodySize=bodySize, identifier=`bubble-${message.id}`, shift=0, shiftMotion="none", tailMotion=(reduced ? "none" : "clip-path -exact-spring(438.649, 41.8879, 1)"), menu=true, aim=aim(message.id, message.body), reply=replyTo(message.body), deleteGen=deleteGen, tailGrowing=tailGrowing)
           // On the web, where a description on a text is not read in its reading
           // order, its time after it in words, drawn nowhere (WCAG technique C7)
           if platform == "web"
@@ -239,7 +270,7 @@ component Typing
     name: string
     reduced: bool
   view
-    row testId="typing-indicator" aria-label=`${name} is typing` gap=4 align-items="center" justify-content="center" width=58 height=36 border-radius=18 class=Received margin-left="var(--route-margin-left)" margin-top=8 margin-bottom=4
+    row id="typing-indicator" testId="typing-indicator" aria-label=`${name} is typing` gap=4 align-items="center" justify-content="center" width=58 height=36 border-radius=18 class=Received margin-left="var(--route-margin-left)" margin-top=8 margin-bottom=4
       box width=8.5 height=8.5 border-radius=4.25 background-color="light-dark(#00000033, #ffffff66)" animation=(reduced ? "none" : "dot 500ms ease-in-out infinite alternate")
       box width=8.5 height=8.5 border-radius=4.25 background-color="light-dark(#00000033, #ffffff66)" animation=(reduced ? "none" : "dot 500ms 250ms ease-in-out infinite alternate")
       box width=8.5 height=8.5 border-radius=4.25 background-color="light-dark(#00000033, #ffffff66)" animation=(reduced ? "none" : "dot 500ms 500ms ease-in-out infinite alternate")
