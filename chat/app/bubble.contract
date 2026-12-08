@@ -1,4 +1,4 @@
-use Message, Secondary, arrive, appear, receipt, fade, dot, markIn, markOut, margin, timeShown, timeColumn, balloonTravel, timeOffset, balloonRoom from "./types.contract"
+use Message, Secondary, arrive, appear, receipt, fade, dot, markIn, markOut, timeShown, timeColumn, balloonTravel, timeOffset, balloonRoom from "./types.contract"
 
 // Calendar days from `at` to `now`, both at the offset
 fn daysBetween(at: number, now: number, offset: number): number = floor((now + offset * 60000) / 86400000) - floor((at + offset * 60000) / 86400000)
@@ -147,7 +147,7 @@ component Balloon
 // about their centre once those are gone. Only the receipt's row holds its
 // words.
 component MessageRow
-  // The host, which sets the side margins (`margin`)
+  // The host: web carries a screen-reader-only timestamp beside the balloon
   inject
     platform: string
   props
@@ -191,18 +191,18 @@ component MessageRow
   derive column = timeColumn(bodySize)
   derive release = dragging or reduced ? "none" : "translate -exact-spring(150, 24.5, 1)"
   view
-    // Rows keep the conversation's layout margins (the safe area and UIKit's
-    // minimum beside it, 0 beside the iPhone Duo's side strip), 16 points
-    // inside the safe area where a host has none (`margin`). A stamp sits
-    // 14.67 points under the run before it, which that run's room for its
-    // tail and its padding make, and 9 over its balloon.
+    // Rows keep the conversation's layout margins (`--route-margin-*`, the
+    // safe area and UIKit's minimum beside it, 0 beside the iPhone Duo's side
+    // strip, or 16 px inside the safe area on hosts without layout margins). A
+    // stamp sits 14.67 points under the run before it, which that run's room
+    // for its tail and its padding make, and 9 over its balloon.
     // Choosing, a mark sits 11 points in from the route's safe area
     // (`--route-safe-left`), centred on the
     // row, and a received balloon moves to start 20 points after it, where
     // a sent one stays; the row's receipt hides, and a tap anywhere on the
     // row chooses it (the platform's selection mode), the row's one element
     // for VoiceOver then
-    column testId=`row-${message.id}` position="relative" padding-left=`${margin(platform, "left")}` padding-right=`${margin(platform, "right")}` padding-top=(message.stamped ? 0 : 2) padding-bottom=(message.endsRun and not message.last ? 8 : 2) box-sizing="border-box"
+    column testId=`row-${message.id}` position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=(message.stamped ? 0 : 2) padding-bottom=(message.endsRun and not message.last ? 8 : 2) box-sizing="border-box"
       // The day bold and the time regular: "Today 9:41 AM", "Monday 6:12 PM".
       // A sent row's comes in where it is as its balloon flies there.
       if message.stamped
@@ -210,7 +210,7 @@ component MessageRow
           text stampDay(message.at, now, utcOffset) font-weight=600
           text ` ${formatTime(message.at, utcOffset, "short")}`
       if message.reply != ""
-        row justify-content=(message.mine ? "flex-end" : "flex-start") margin-bottom=6 aria-hidden=choosing margin-left=(choosing and not message.mine ? `calc(57px + var(--route-safe-left) - ${margin(platform, "left")})` : "0px") -exact-layout-transition=chooseMotion translate=`${0 - balloonTravel(travel, message.mine, column)}px 0px` transition=release
+        row justify-content=(message.mine ? "flex-end" : "flex-start") margin-bottom=6 aria-hidden=choosing margin-left=(choosing and not message.mine ? "calc(57px + var(--route-safe-left) - var(--route-margin-left))" : "0px") -exact-layout-transition=chooseMotion translate=`${0 - balloonTravel(travel, message.mine, column)}px 0px` transition=release
           text message.reply class=Secondary border-left="2px solid -exact-separator" padding-left=8 max-width="85%" font-size="0.764706rem" line-clamp=2
       // The balloon and its time, in a box that does not move (the reply it
       // quotes and its receipt move with it): the time
@@ -218,7 +218,7 @@ component MessageRow
       // whichever side its balloon is on, centred on the balloon's body (its
       // tail reaches below the box), and comes in as the balloon goes
       row position="relative" justify-content=(message.mine ? "flex-end" : "flex-start")
-        box opacity=(hidden ? 0 : 1) aria-hidden=choosing max-width=`min(85%, calc(100% - ${balloonRoom()}px))` animation=(arriving and not reduced ? "arrive 220ms ease-out both" : "none") transform-origin="0% 100%" margin-left=(choosing and not message.mine ? `calc(57px + var(--route-safe-left) - ${margin(platform, "left")})` : "0px") -exact-layout-transition=chooseMotion translate=`${0 - balloonTravel(travel, message.mine, column)}px 0px` transition=release
+        box opacity=(hidden ? 0 : 1) aria-hidden=choosing max-width=`min(85%, calc(100% - ${balloonRoom()}px))` animation=(arriving and not reduced ? "arrive 220ms ease-out both" : "none") transform-origin="0% 100%" margin-left=(choosing and not message.mine ? "calc(57px + var(--route-safe-left) - var(--route-margin-left))" : "0px") -exact-layout-transition=chooseMotion translate=`${0 - balloonTravel(travel, message.mine, column)}px 0px` transition=release
           Balloon(body=message.body, labelledBy=(platform == "web" ? "" : `bubble-${message.id}-text time-text-${message.id}`), mine=message.mine, tail=tail, bodySize=bodySize, identifier=`bubble-${message.id}`, shift=0, shiftMotion="none", tailMotion=(reduced ? "none" : "clip-path -exact-spring(438.649, 41.8879, 1)"), menu=true, aim=aim(message.id, message.body), reply=replyTo(message.body))
           // On the web, where a description on a text is not read in its reading
           // order, its time after it in words, drawn nowhere (WCAG technique C7)
@@ -235,14 +235,11 @@ component MessageRow
         button appearance="none" position="absolute" inset=0 press=choose(message.id) role="checkbox" aria-checked=chosen aria-label=message.body testId=`choose-${message.id}`
 
 component Typing
-  // The host, which sets the side margins (`margin`)
-  inject
-    platform: string
   props
     name: string
     reduced: bool
   view
-    row testId="typing-indicator" aria-label=`${name} is typing` gap=4 align-items="center" justify-content="center" width=58 height=36 border-radius=18 class=Received margin-left=`${margin(platform, "left")}` margin-top=8 margin-bottom=4
+    row testId="typing-indicator" aria-label=`${name} is typing` gap=4 align-items="center" justify-content="center" width=58 height=36 border-radius=18 class=Received margin-left="var(--route-margin-left)" margin-top=8 margin-bottom=4
       box width=8.5 height=8.5 border-radius=4.25 background-color="light-dark(#00000033, #ffffff66)" animation=(reduced ? "none" : "dot 500ms ease-in-out infinite alternate")
       box width=8.5 height=8.5 border-radius=4.25 background-color="light-dark(#00000033, #ffffff66)" animation=(reduced ? "none" : "dot 500ms 250ms ease-in-out infinite alternate")
       box width=8.5 height=8.5 border-radius=4.25 background-color="light-dark(#00000033, #ffffff66)" animation=(reduced ? "none" : "dot 500ms 500ms ease-in-out infinite alternate")

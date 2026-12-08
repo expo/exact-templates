@@ -189,6 +189,7 @@ test "a phone reopens the conversation it was left in, and the list once it went
   tap "conversation-jordan"
   clock settle
   reload
+  clock +1
   clock data
   clock settle
   expect state openId == "jordan"
@@ -196,6 +197,7 @@ test "a phone reopens the conversation it was left in, and the list once it went
   clock settle
   expect tree has "conversation-alex"
   reload
+  clock +1
   clock data
   clock settle
   expect state openId == ""
@@ -274,6 +276,8 @@ test "a long press on an avatar in the list shows the person's card, with Messag
   expect text "contact-name" == "Priya"
 
 test "the search finds conversations by name, and messages by their text with the match apart"
+  tap "search"
+  clock settle
   type "search" "pri"
   clock data
   expect tree has "conversation-priya"
