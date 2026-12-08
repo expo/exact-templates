@@ -1,9 +1,6 @@
-use GlassButton, Ink, Secondary, margin from "./types.contract"
+use GlassButton, Ink, Secondary from "./types.contract"
 
 component Composer
-  // The host, which sets the side margins (`margin`)
-  inject
-    platform: string
   props
     draft: string
     reply: string
@@ -27,23 +24,23 @@ component Composer
   action hideKeys
     blur("composer")
   view
-    // The bar rises 15 points from the keys and docks 28 from the screen's
-    // bottom, as the platform's composer does (measured on the iPhone 18
-    // Pro, iOS 27.0): docked is wherever the route, which takes the bottom
-    // edge, has a bottom safe area (the home indicator's band), and above the
-    // keys is wherever they are up for its field (`keysUp`), whose change runs in
-    // the keyboard's own animation, so the bar moves between the two on the
-    // keyboard's curve in either direction.
-    // Its sides reach as far as the balloons, to the layout margins; docked,
-    // a side that meets a rounded corner of the display comes in by up to 12
-    // points more, as UIKit's corner-adapted safe area says it does (28 from
-    // an iPhone 18 Pro's sides): not beside a sidebar, a side strip or a
-    // corner the safe area already clears. The corner is the window's (the
-    // bar's own corner is unavailable at the pinned Exact, `QUEUE.md`), less
-    // the bar's own safe area and never below 0, so beside a sidebar that
-    // the split's detail reaches under, as on the open iPhone Duo, whose
-    // sidebar is wider than the window's corner, it adds nothing.
-    column id="composer-bar" testId="composer-bar" resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667 padding-left=`calc(${margin(platform, "left")} + max(0px, min(12px, var(--exact-safe-area-inset-bottom), env(-exact-safe-area-corners-inset-left) - var(--exact-safe-area-inset-left))))` padding-right=`calc(${margin(platform, "right")} + max(0px, min(12px, var(--exact-safe-area-inset-bottom), env(-exact-safe-area-corners-inset-right) - var(--exact-safe-area-inset-right))))` padding-bottom=(keysUp ? "15px" : "max(16px, min(28px, calc(var(--exact-safe-area-inset-bottom) * 12)))")
+    // The bar rises 15 points from the keys and docks by `--route-dock-bottom`
+    // (28 from the screen's bottom inside iOS's home indicator band, 16 above
+    // Android's gesture or 3-button navigation bar, and 16 where there is no
+    // bottom safe area): above the keys is wherever they are up for its field
+    // (`keysUp`), whose change runs in the keyboard's own animation, so the
+    // bar moves between the two on the keyboard's curve in either direction.
+    // Its sides reach as far as the balloons, to the conversation's layout
+    // margins (`--route-margin-*`); docked, a side that meets a rounded corner
+    // of the display comes in by up to 12 points more, as UIKit's
+    // corner-adapted safe area says it does (28 from an iPhone 18 Pro's
+    // sides): not beside a sidebar, a side strip or a corner the safe area
+    // already clears. The corner inset is this bar's own
+    // (`--exact-safe-area-corners-inset-*`), falling back to its safe area on
+    // hosts without corner adaptation, less its own safe area and never below
+    // 0, so beside a sidebar or side strip wider than the corner it adds
+    // nothing.
+    column id="composer-bar" testId="composer-bar" resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667 padding-left="calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-inset-bottom), var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))" padding-right="calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-inset-bottom), var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))" padding-bottom=(keysUp ? "15px" : "var(--route-dock-bottom)")
       // The bar blurs what passes under it: the chrome material at 0.7,
       // rising 12 points above the bar and fading in over its first 30 on a
       // smoothstep, and reaching 40 points below it, under the keyboard's
@@ -87,16 +84,13 @@ component Composer
 // platform's toolbar has them (its trash and its forward, which shares). It
 // sits where the composer's bar sits, docked.
 component ChoiceBar
-  // The host, which sets the side margins (`margin`)
-  inject
-    platform: string
   props
     count: number
     share: action
     // The bar took its size (`Composer`'s `barResized`)
     barResized: action
   view
-    row testId="choice-bar" resize=barResized position="relative" flex-shrink=0 justify-content="space-between" align-items="center" min-height=40.3333 padding-top=0.6667 padding-left=`calc(${margin(platform, "left")} + max(0px, min(12px, var(--exact-safe-area-inset-bottom), env(-exact-safe-area-corners-inset-left) - var(--exact-safe-area-inset-left))))` padding-right=`calc(${margin(platform, "right")} + max(0px, min(12px, var(--exact-safe-area-inset-bottom), env(-exact-safe-area-corners-inset-right) - var(--exact-safe-area-inset-right))))` padding-bottom="max(16px, min(28px, calc(var(--exact-safe-area-inset-bottom) * 12)))"
+    row testId="choice-bar" resize=barResized position="relative" flex-shrink=0 justify-content="space-between" align-items="center" min-height=40.3333 padding-top=0.6667 padding-left="calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-inset-bottom), var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))" padding-right="calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-inset-bottom), var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))" padding-bottom="var(--route-dock-bottom)"
       button appearance="none" commandfor="delete-messages" command="show-modal" disabled=(count == 0) testId="delete-chosen" aria-label="Delete" class=GlassButton backgroundMaterial="glass" -exact-hit-slop="2px"
         image "symbol:delete" font-size=17 color=(count == 0 ? "-exact-tertiary-label" : "-exact-system-blue")
       button appearance="none" press=share disabled=(count == 0) testId="share-chosen" aria-label="Share" class=GlassButton backgroundMaterial="glass" -exact-hit-slop="2px"

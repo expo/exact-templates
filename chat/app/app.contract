@@ -1,4 +1,4 @@
-use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, CardRow, CardTile, CardGlyph, Avatar, Initials, fade, Page, margin, timeTravel from "./types.contract"
+use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, CardRow, CardTile, CardGlyph, Avatar, Initials, fade, Page, timeTravel from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
 use Composer, ChoiceBar from "./composer.contract"
 use EmptyState from "exact:content"
@@ -528,27 +528,30 @@ component ExactChat
     pull = 0
     dragging = false
     nav = back(nav)
-  // Beside the list, nothing selected (at launch, or as the iPhone Duo
-  // unfolds): the conversation last opened, else the newest. The app is not
-  // told whether the platform's split shows the list beside a conversation,
-  // so it opens one from the width the web splits at, 900: the open Duo, an
-  // iPad turned sideways and a large iPhone's landscape split there, and no
-  // phone opens a conversation over its list but the one it was left in
-  // (`leftOpen`). An upright iPad, which splits narrower, shows the
-  // platform's empty detail instead, or that conversation. The conversation
-  // last opened opens without waiting for the store; only the newest waits
-  // for the list
-  task select when (viewport.width >= 900 or leftOpen) and top(nav).name == "inbox" and (selected != "" or inbox.length > 0)
+  // Beside the list, nothing selected (at launch, or as a Duo unfolds into
+  // two columns): the conversation last opened, else the newest. The app
+  // opens one at 840 px on the web (where the web host splits), at 900 points
+  // elsewhere (above an iPhone 18 Pro's 874-point landscape so phones stay
+  // collapsed), or whenever the viewport splits across two horizontal
+  // segments in one row (`2×1`, an open or book-folded Duo on the web or iOS,
+  // even narrower than 840/900). No phone opens a conversation over its list
+  // except the one it was left in (`leftOpen`). An upright iPad, which splits
+  // narrower with one segment, shows the platform's empty detail instead, or
+  // that conversation. The conversation last opened opens without waiting for
+  // the store; only the newest waits for the list
+  derive splitOpen = (platform == "web" ? viewport.width >= 840 : viewport.width >= 900) or (viewport.horizontalViewportSegments == 2 and viewport.verticalViewportSegments == 1)
+  task select when (splitOpen or leftOpen) and top(nav).name == "inbox" and (selected != "" or inbox.length > 0)
     after(1, reopen)
   action reopen
     if top(nav).name == "inbox"
       let newest = match inbox.at(0) { case some(t) => t.id, case none => "" }
       // A phone with nothing to restore stays at the list
-      let id = selected != "" ? selected : (viewport.width >= 900 ? newest : "")
+      let id = selected != "" ? selected : (splitOpen ? newest : "")
       if id != ""
         follow(path("thread", id))
 
-  // The host, which sets the side margins (`margin`)
+  // The host: the transcript's pan stays iOS-only until web and macOS honour
+  // `touch-action`, and the person card fills its menu on non-Apple hosts
   resource host = exactPage() as shape Page
   derive platform = host.platform
   provide
@@ -558,20 +561,30 @@ component ExactChat
       box position="absolute" width=0 height="1rem" resize=fontChanged aria-hidden=true pointer-events="none"
       for entry in stack(nav) key=entry.id
         if entry.name == "thread"
-          // The route takes its sides and bottom, where the host would clear
-          // it of the safe area, so its ground reaches under a side strip
-          // and the home indicator; its top stays below the bar. The composer
-          // docks in the home indicator's band and pads by the route's inset
-          // there (LLP 1123 D4). The route hands its safe area at each side
-          // to what it holds (LLP 1123 D5): what lines up with the balloons
-          // (the rows, the typing indicator, the flight and the composer)
-          // pads by the layout margins it makes (`margin`), and a choosing
-          // row's mark clears it. Its header is the platform's bar, which the
-          // iPhone Duo's closed screen moves into its side strip: the
-          // contact, a control with its avatar, is the bar's title, and
-          // Options its trailing item.
-          column id="conversation" navigationKey=`${entry.id}` -exact-safe-area="left right bottom" --route-safe-left="var(--exact-safe-area-inset-left)" --route-safe-right="var(--exact-safe-area-inset-right)" position="absolute" inset=0 class=Canvas
-            header display="flex" align-items="center"
+          // The route keeps its default content root on the top and sides
+          // (clearing the navigation bar, a split sidebar and a side strip)
+          // and takes its bottom so the composer docks in the home indicator's
+          // band and pads by `--route-dock-bottom` there (LLP 1123 D3, D4).
+          // Its background fills under bars automatically. On Apple hosts it
+          // preserves its superview's layout margins so it receives the
+          // controller view's margins past the safe area
+          // (`--exact-layout-margins-inset-*`: 16 points on an iPhone, 20
+          // leading and 0 trailing on an iPhone Duo, 20 on macOS). On hosts
+          // without native view layout margins (web, Android, Linux, Windows;
+          // painted hosts resolve `--exact-layout-margins-inset-*` to local
+          // safe area per LLP 1123 D8/D10), it uses 16 px inside the safe area.
+          // The route hands its safe area, layout margins and docked bottom
+          // padding to what it holds (LLP 1123 D5, D8): what lines up with the
+          // balloons (the rows, the typing indicator, the flight and the
+          // composer) pads by `--route-margin-*`, a choosing row's mark clears
+          // `--route-safe-left`, and docked bars clear `--route-dock-bottom`
+          // (28 pt inside iOS's home indicator band, 16 dp above Android's
+          // gesture or 3-button navigation bar). Its header is the platform's
+          // bar, which the iPhone Duo's closed screen moves into its side
+          // strip: the contact, a control with its avatar, is the bar's title,
+          // and Options its trailing item.
+          column id="conversation" navigationKey=`${entry.id}` -exact-safe-area-ignore="container bottom" -exact-preserves-superview-layout-margins="true" --route-safe-left="var(--exact-safe-area-inset-left)" --route-safe-right="var(--exact-safe-area-inset-right)" --route-margin-left=(platform == "ios" or platform == "macos" or platform == "tvos" ? "var(--exact-layout-margins-inset-left, calc(16px + var(--exact-safe-area-inset-left)))" : "calc(16px + var(--exact-safe-area-inset-left))") --route-margin-right=(platform == "ios" or platform == "macos" or platform == "tvos" ? "var(--exact-layout-margins-inset-right, calc(16px + var(--exact-safe-area-inset-right)))" : "calc(16px + var(--exact-safe-area-inset-right))") --route-dock-bottom=(platform == "android" ? "calc(16px + var(--exact-safe-area-inset-bottom))" : "max(16px, min(28px, calc(var(--exact-safe-area-inset-bottom) * 12)))") position="absolute" inset=0 class=Canvas
+            header display="flex" align-items="center" padding-top="calc(6px + var(--exact-safe-area-inset-top))" padding-bottom=6 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)"
               button press=contactPressed contextPopover="contact-menu" testId="contact" display="flex" align-items="center" gap=8
                 // Its fill written here as well as by its class: the compiler
                 // finds the title's avatar by what the box writes
@@ -583,10 +596,10 @@ component ExactChat
               if choosing
                 button id="back" disabled=true display="none"
                   text "Back"
-                button press=endChoosing testId="end-choosing"
+                button press=endChoosing testId="end-choosing" margin-left="auto"
                   text "Cancel"
               else
-                button press=menuOpened popovertarget="conversation-menu" aria-label="Conversation options" testId="options"
+                button press=menuOpened popovertarget="conversation-menu" aria-label="Conversation options" testId="options" margin-left="auto"
                   image "symbol:more"
             // Each conversation its own transcript: another's rows, whose ids
             // repeat, would move from where these were
@@ -632,7 +645,7 @@ component ExactChat
                       else
                         MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId)
             if failed(recent)
-              text "The saved conversation could not be read. Use Conversation options to reset it." testId="load-error" color="-exact-system-red" font="-exact-footnote" padding=16 padding-left=`${margin(platform, "left")}` padding-right=`${margin(platform, "right")}`
+              text "The saved conversation could not be read. Use Conversation options to reset it." testId="load-error" color="-exact-system-red" font="-exact-footnote" padding=16 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)"
             // The bottom edge of the box the flight is placed in, which the
             // send measures it from
             box id="flight-ground" position="absolute" left=0 right=0 bottom=0 height=0 pointer-events="none" aria-hidden=true
@@ -644,7 +657,7 @@ component ExactChat
               // left edge comes to the balloon's. Both shrink about the
               // balloon's right side with the row's scale, and grow back with
               // the one inside it.
-              row id="send-flight" testId="send-flight" position="absolute" left=`calc(${flightLeft}px + ${margin(platform, "left")})` right=`calc(${flightRight}px + ${margin(platform, "right")})` bottom=flightBottom justify-content="flex-end" opacity=(flightPhase == 1 ? 0 : (flightPhase == 2 ? 0.6 : 1)) translate=`${flightSlide}px ${flightRise}px` scale=(flightPhase >= 3 ? flightScale : 1) transform-origin="100% 50%" transition=flightMotion pointer-events="none"
+              row id="send-flight" testId="send-flight" position="absolute" left=`calc(${flightLeft}px + var(--route-margin-left))` right=`calc(${flightRight}px + var(--route-margin-right))` bottom=flightBottom justify-content="flex-end" opacity=(flightPhase == 1 ? 0 : (flightPhase == 2 ? 0.6 : 1)) translate=`${flightSlide}px ${flightRise}px` scale=(flightPhase >= 3 ? flightScale : 1) transform-origin="100% 50%" transition=flightMotion pointer-events="none"
                 row position="relative" flex=1 min-width=0 justify-content="flex-end" scale=(flightPhase >= 4 ? 1 / flightScale : 1) transform-origin="100% 50%" transition=swellMotion
                   box position="absolute" left=flightReach top=0 bottom=0 right=20 overflow="hidden"
                     box position="absolute" inset=0 border-radius=balloonRadius class=Sent translate=`${flightNarrowed}px 0px` transition=narrowMotion
@@ -754,7 +767,7 @@ component ExactChat
       // platform's order. The card and Message open the conversation.
       column id="person-card" popover="auto" role="menu"
         for person in known.filter(t => t.id == carded) key=person.id
-          button contextPreview=true press=follow(path("thread", person.id)) popovertarget="person-card" popovertargetaction="hide" aria-label=`Open ${person.name}` testId="person-card" display="flex" align-items="center" gap=12 padding="12px 16px 12px 12px" width=(platform == "web" or platform == "linux" or platform == "windows" ? "100%" : (listWidth > 0 ? `${listWidth - 32}px` : "288px")) box-sizing="border-box" class=Canvas
+          button contextPreview=true press=follow(path("thread", person.id)) popovertarget="person-card" popovertargetaction="hide" aria-label=`Open ${person.name}` testId="person-card" display="flex" align-items="center" gap=12 padding="12px 16px 12px 12px" width=(platform == "ios" or platform == "macos" ? (listWidth > 0 ? `${listWidth - 32}px` : "288px") : "100%") box-sizing="border-box" class=Canvas
             column width=60 height=60 border-radius=30 align-items="center" justify-content="center" class=Avatar
               text person.initials font-size=26.6667 class=Initials
             text person.name font="-exact-headline" line-clamp=2 testId="person-card-name"
