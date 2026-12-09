@@ -15,18 +15,12 @@ routes nav
 fn inboxPage(): number = 50
 
 component ExactChat
-  // The draft of `editing`, the conversation being written in, and the
-  // thread it replies in and that thread's first message's text; another's
-  // are the ones saved with it
+  // The draft of `editing`, the conversation being written in; another's is
+  // the one saved with it
   state editing = ""
   state editedDraft = ""
-  state editedReply = ""
-  state editedQuoted = ""
   state submitted = ""
-  state submittedReply = ""
-  state submittedQuoted = ""
-  // The thread a reply's quote opened over the conversation, and the reply
-  // being written in it
+  // The thread open over the conversation, and the reply being written in it
   state threadRoot = ""
   state threadDraft = ""
   state threadFocused = false
@@ -150,15 +144,13 @@ component ExactChat
   // The open conversation: the list's row, whose draft each key refreshes,
   // else its transcript's, for one the list has not loaded
   derive hasRecent = recent.contact == openId and openId != ""
-  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", draft="", reply="", quoted="", latestAt=0, latestBody="") }
+  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", draft="", latestAt=0, latestBody="") }
   derive latestRows = hasRecent ? recent.rows : []
   // The messages the transcript shows: the window's once it has answered,
   // else the latest; and whether they reach the conversation's end
   derive loaded = windowed and window.contact == openId and window.rows.length > 0 ? window.rows : latestRows
   derive atEnd = not windowed or window.contact != openId or not window.hasLater
   derive draft = editing == openId ? editedDraft : conversation.draft
-  derive reply = editing == openId ? editedReply : conversation.reply
-  derive quoted = editing == openId ? editedQuoted : conversation.quoted
   derive now = wall.epochAtZero + elapsed
   derive needle = query.trim().toLowerCase()
   // The conversations a search finds by name, and the messages by their text
@@ -193,13 +185,11 @@ component ExactChat
   derive transcript = loaded.concat(typing ? [Message(id="typing", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0)] : [])
 
   action edit(value: string)
-    write(value, reply, quoted)
-  action write(text: string, root: string, rootText: string)
+    write(value)
+  action write(text: string)
     editing = openId
     editedDraft = text
-    editedReply = root
-    editedQuoted = rootText
-    send drafted = command("draft", openId, text, root, wall.epochAtZero + performanceNow())
+    send drafted = command("draft", openId, text, "", wall.epochAtZero + performanceNow())
   // The field's glass, whose top a drag in the transcript takes the keys
   // down from
   action listResized(width: number, height: number)
@@ -249,8 +239,6 @@ component ExactChat
     // The id the send saves it with counts on the transcript's answer
     if draft.trim() != "" and not pending(changed) and hasRecent
       submitted = draft
-      submittedReply = reply
-      submittedQuoted = quoted
       elapsed = performanceNow()
       flightBody = draft.trim()
       // The times go away as the send flies
@@ -290,7 +278,7 @@ component ExactChat
       // away from it is let go for the latest
       if not atEnd
         latest()
-      send changed = command("send", openId, draft.trim(), reply, wall.epochAtZero + performanceNow())
+      send changed = command("send", openId, draft.trim(), "", wall.epochAtZero + performanceNow())
       // The send asks for the new row at the transcript's end, smoothly from
       // an end that shows: a smooth scroll the app asks for owns the list
       // until it rests, so the followed end does not jump to the new row
@@ -307,10 +295,10 @@ component ExactChat
         scrollIntoView("transcript", last, block="end", behavior="instant")
       // With no flight to take it, the draft leaves the field as the row shows
       if not flies
-        write("", "", "")
+        write("")
   // The field keeps only what was typed after the send
   action handOff
-    write(draft == submitted ? "" : draft, "", "")
+    write(draft == submitted ? "" : draft)
   action afterChange
     let id = match changed { case some(c) => c.id, case none => "" }
     if sendError == "" and id.startsWith("sent-")
@@ -322,7 +310,7 @@ component ExactChat
       arrivedId = ""
       // The flight took the draft from the field: it goes back
       if draft == ""
-        write(submitted, submittedReply, submittedQuoted)
+        write(submitted)
   action tick
     elapsed = performanceNow()
   task delivery when awaitingReceipt
@@ -443,8 +431,6 @@ component ExactChat
   action reset
     editing = openId
     editedDraft = ""
-    editedReply = ""
-    editedQuoted = ""
     typing = false
     send changed = command("reset", openId, "", "", wall.epochAtZero + performanceNow())
   action peek(id: string)
@@ -454,27 +440,22 @@ component ExactChat
   action resetPeeked
     if editing == peeked
       editedDraft = ""
-      editedReply = ""
-      editedQuoted = ""
     send changed = command("reset", peeked, "", "", wall.epochAtZero + performanceNow())
   action aim(id: string, body: string)
     selectedId = id
     selectedBody = body
   action copy
     copyText(selectedBody)
-  // A reply joins its message's thread, which begins with the first message
-  // replied to
-  action replyTo(root: string, rootText: string)
-    write(draft, root, rootText)
-    focus("composer")
+  // A swipe right on a balloon, or Reply in its menu, opens the message's
+  // thread to write in: a reply joins the thread of the message it answers,
+  // which begins with the first message replied to
+  action replyTo(root: string)
+    openThread(root)
+    focus("thread-composer")
   action replySelected
-    let root = match loaded.filter(m => m.id == selectedId).at(0) { case some(m) => (m.reply != "" ? m.reply : m.id), case none => selectedId }
-    let rootText = match loaded.filter(m => m.id == selectedId).at(0) { case some(m) => (m.reply != "" ? m.quoted : m.body), case none => selectedBody }
-    replyTo(root, rootText)
-  action cancelReply
-    write(draft, "", "")
-  // A reply's quote opens its thread over the conversation, which stays
-  // where it was beneath it
+    replyTo(match loaded.filter(m => m.id == selectedId).at(0) { case some(m) => (m.reply != "" ? m.reply : m.id), case none => selectedId })
+  // A thread opens over the conversation, which stays where it was beneath it:
+  // a reply's quote opens it to read
   action openThread(root: string)
     let page = frame("conversation")
     let pill = frame("composer-pill")
@@ -615,6 +596,10 @@ component ExactChat
   // that conversation. The conversation last opened opens without waiting for
   // the store; only the newest waits for the list
   derive splitOpen = (platform == "web" ? viewport.width >= 840 : viewport.width >= 900) or (viewport.horizontalViewportSegments == 2 and viewport.verticalViewportSegments == 1)
+  // Folded side by side, the list's column ends in the middle of the hinge,
+  // as the platform's own split does there (Settings, 475.67 points on the
+  // iPhone Duo); 0 elsewhere, open flat included, where it is UIKit's width
+  derive foldColumn = viewport.horizontalViewportSegments == 2 and viewport.verticalViewportSegments == 1 ? match viewport.segments.at(0) { case some(a) => match viewport.segments.at(1) { case some(b) => (a.x + a.width + b.x) / 2, case none => 0 }, case none => 0 } : 0
   task select when (splitOpen or leftOpen) and top(nav).name == "inbox" and (selected != "" or inbox.length > 0)
     after(1, reopen)
   action reopen
@@ -689,8 +674,8 @@ component ExactChat
               // only grows it: one measured smaller than its estimate cuts a
               // smooth scroll short (`QUEUE.md`), such as the send's to a new
               // one-line row. On iOS a drag in it takes the composer's keys
-              // down from the top of the bar under it, the field and + or a
-              // reply above them (`-exact-keyboard-dismiss-padding`,
+              // down from the top of the bar under it, the field and +
+              // (`-exact-keyboard-dismiss-padding`,
               // `barContent`), and other keys (the list's search) from their
               // own edge
               // Off iOS the host takes a pan before it sees its direction (the web
@@ -741,14 +726,14 @@ component ExactChat
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              Composer(draft=draft, reply=quoted, busy=pending(changed), maximumHeight=composerHeight, error=sendError, edit=edit, keysUp=(composerFocused and viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=send, cancelReply=cancelReply, menuOpened=menuOpened)
+              Composer(draft=draft, busy=pending(changed), maximumHeight=composerHeight, error=sendError, edit=edit, keysUp=(composerFocused and viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=send, menuOpened=menuOpened)
         if entry.name == "inbox"
           // Its ground is the platform's: beside the conversation, UIKit's
           // sidebar, from the first frame, before its rows have loaded
           // (`navigationSplit`). Its bottom safe area takes in the keys while the search
           // is typed in: the list pads its end by it, so its last rows scroll
           // above them, and the empty state ends above it.
-          column navigationKey=`${entry.id}` navigationSplit="320" position="absolute" inset=0
+          column navigationKey=`${entry.id}` navigationSplit="320" navigationPrimaryColumnWidth=(foldColumn > 0 ? `${foldColumn}px` : "auto") navigationPrimaryColumnMaxWidth=(foldColumn > 0 ? `${foldColumn}px` : "auto") position="absolute" inset=0
             header
               h1 "Chats"
               input type="search" value=query input=searchChats placeholder="Search" aria-label="Search conversations" testId="search"

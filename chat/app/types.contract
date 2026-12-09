@@ -17,8 +17,7 @@ shape Message
   // When it was read, for a receipt that says "Read"
   readAt: number
 
-// A conversation as the list shows it: its person, its unsent draft, the id
-// of the thread it replies in and that thread's first message's text, and
+// A conversation as the list shows it: its person, its unsent draft, and
 // when its latest message was sent (0 with none) and its text
 shape Thread
   id: string
@@ -29,8 +28,6 @@ shape Thread
   phone: string
   email: string
   draft: string
-  reply: string
-  quoted: string
   latestAt: number
   latestBody: string
 
@@ -92,6 +89,14 @@ shape Viewport
   // whereas 1×2 (tabletop) or 2×2 stays unsplit unless wide enough
   horizontalViewportSegments: number
   verticalViewportSegments: number
+  // Each segment's place in the viewport, the start first
+  segments: Segment[]
+
+shape Segment
+  x: number
+  y: number
+  width: number
+  height: number
 
 shape Time
   epochAtZero: number

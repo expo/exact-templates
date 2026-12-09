@@ -75,30 +75,39 @@ test "a long transcript keeps the composer usable and the newest message accessi
   clock +2000
   expect state flightPhase == 0
 
-test "a message can be replied to and the reply dismissed"
+test "Reply opens the message's thread to write in, and a tap beside it closes it"
   tap "conversation-alex"
   clock settle
   tap "bubble-seed-12" contextmenu
   tap "reply-message"
-  expect text "reply-preview" == "See you there 🙂"
-  tap "cancel-reply"
-  expect tree missing "reply-preview"
+  clock data
+  expect state threadRoot == "seed-12"
+  expect focused "thread-composer"
+  expect text "outgoing-text-thread-seed-12" == "See you there 🙂"
+  tap "thread-rows"
+  clock settle
+  expect state threadRoot == ""
 
-test "a reply's quote opens its thread over the conversation, and a reply there joins it"
+test "a reply written in its thread quotes the thread's first message, whose quote opens the thread again"
   tap "conversation-alex"
   clock settle
   tap "bubble-seed-5" contextmenu
   tap "reply-message"
-  expect text "reply-preview" == "Perfect. The little place on the corner?"
-  type "composer" "Corner it is"
-  tap "send"
   clock data
-  clock +2000
+  type "thread-composer" "Corner it is"
+  tap "thread-send"
+  clock data
+  expect text "outgoing-text-thread-sent-1" == "Corner it is"
+  expect text "thread-composer" == ""
+  // A tap beside the thread closes it; the reply is the conversation's too
+  tap "thread-rows"
+  clock settle
+  expect state threadRoot == ""
   expect text "quote-sent-1" == "Perfect. The little place on the corner?"
+  expect text "composer" == ""
   // The thread: its first message, then its replies
   tap "quote-sent-1"
   clock data
-  expect tree has "reply-thread"
   expect text "incoming-text-thread-seed-5" == "Perfect. The little place on the corner?"
   expect text "outgoing-text-thread-sent-1" == "Corner it is"
   expect tree missing "thread-row-seed-6"
@@ -106,13 +115,6 @@ test "a reply's quote opens its thread over the conversation, and a reply there 
   tap "thread-send"
   clock data
   expect text "outgoing-text-thread-sent-2" == "With pastries"
-  expect text "thread-composer" == ""
-  // A tap beside the thread closes it; the reply is the conversation's too
-  tap "thread-rows"
-  clock settle
-  expect state threadRoot == ""
-  expect text "quote-sent-2" == "Perfect. The little place on the corner?"
-  expect text "composer" == ""
 
 test "a message sent into an emptied conversation is stamped with when it was sent"
   tap "conversation-priya"
@@ -350,9 +352,10 @@ test "a non-tailed balloon replies from its menu and gains a tail when the messa
   expect state transcript.11.endsRun == true
   tap "bubble-seed-11" contextmenu
   tap "reply-message"
-  expect text "reply-preview" == "Oh yes, I want to see those!"
-  tap "cancel-reply"
-  expect tree missing "reply-preview"
+  clock data
+  expect text "outgoing-text-thread-seed-11" == "Oh yes, I want to see those!"
+  tap "thread-rows"
+  clock settle
   tap "bubble-seed-12" contextmenu
   tap "more-message"
   tap "delete-chosen"
@@ -363,4 +366,5 @@ test "a non-tailed balloon replies from its menu and gains a tail when the messa
   expect text "outgoing-text-bubble-seed-11" == "Oh yes, I want to see those!"
   tap "bubble-seed-11" contextmenu
   tap "reply-message"
-  expect text "reply-preview" == "Oh yes, I want to see those!"
+  clock data
+  expect state threadRoot == "seed-11"
