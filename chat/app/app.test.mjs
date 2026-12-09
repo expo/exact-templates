@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { answer, overlay } from './app.ts';
-import { earlierMessages, kept, loadMore, seedConversation, seedStore, snippet, viewing } from './model.ts';
+import { earlierMessages, kept, loadMore, present, seedConversation, seedStore, snippet, viewing } from './model.ts';
 
 describe('conversation storage', () => {
   const list = (memory, offset = 0, limit = 50) => answer('loadInbox', [offset, limit], {}, memory.api);
@@ -71,7 +71,8 @@ describe('conversation storage', () => {
       ['sent-1', 'On my way', 'seed-5'],
       ['received-3', 'Saved us a table', 'seed-5'],
     ]);
-    expect(rows.map((row) => row.endsRun)).toEqual([true, true, true]);
+    // Each reply sits under its first message or another reply, so none quotes it
+    expect(rows.map((row) => [row.endsRun, row.quoted])).toEqual([[true, ''], [true, ''], [true, '']]);
     // Once its first message is deleted, its replies remain
     await answer('command', ['delete', 'alex', 'seed-5', '', 1003], {}, memory.api);
     expect((await answer('loadReplies', ['alex', 'seed-5'], {}, memory.api)).map((row) => row.id)).toEqual(['sent-1', 'received-3']);
@@ -375,7 +376,7 @@ describe('search', () => {
     expect((await answer('searchMessages', ['pri'], {}, memory.api)).threads.map((item) => item.id)).toEqual(['priya']);
     await answer('command', ['send', 'jordan', 'ÉCLAIRS for later', '', 1_792_700_000_000], {}, memory.api);
     expect((await answer('searchMessages', ['éclairs'], {}, memory.api)).found.map((result) => result.match)).toEqual(['ÉCLAIRS']);
-    expect(await answer('searchMessages', ['  '], {}, memory.api)).toEqual({ threads: [], found: [] });
+    expect(await answer('searchMessages', ['  '], {}, memory.api)).toEqual({ query: '', threads: [], found: [] });
   });
 });
 
@@ -441,3 +442,11 @@ function fresh(memory) {
   again.api.sqlite = memory.api.sqlite;
   return again;
 }
+
+describe('replies', () => {
+  test('a reply quotes the message it answers only where the row above is not in its thread', () => {
+    const at = (minutes, reply = '') => ({ id: `m${minutes}`, body: `m${minutes}`, mine: true, at: minutes * 60_000, reply, quoted: `quote of ${reply}`, receipt: '' });
+    const rows = present([at(0), at(1, 'm0'), at(2, 'm0'), at(3), at(4, 'm3'), at(5, 'm0'), at(6, 'm0')], 1);
+    expect(rows.map((row) => [row.id, row.quoted])).toEqual([['m1', ''], ['m2', ''], ['m3', ''], ['m4', ''], ['m5', 'quote of m0'], ['m6', '']]);
+  });
+});
