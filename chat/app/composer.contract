@@ -26,23 +26,27 @@ component Composer
   action hideKeys
     blur("composer")
   view
-    // The bar rises 15 points from the keys and docks by `--route-dock-bottom`
-    // (28 from the screen's bottom inside iOS's home indicator band, 16 above
-    // Android's gesture or 3-button navigation bar, and 16 where there is no
-    // bottom safe area): above the keys is wherever they are up for its field
-    // (`keysUp`), whose change runs in the keyboard's own animation, so the
-    // bar moves between the two on the keyboard's curve in either direction.
+    // The bar rises 15 points from the keys and, with them down, docks: on
+    // iOS where UIKit lays a bottom bar (below), elsewhere by
+    // `--route-dock-bottom` (16 above Android's gesture or 3-button
+    // navigation bar, and 16 where there is no bottom safe area). Above the
+    // keys is wherever they are up for its field (`keysUp`), whose change
+    // runs in the keyboard's own animation, so the bar moves between the two
+    // on the keyboard's curve in either direction.
     // Its sides reach as far as the balloons, to the conversation's layout
-    // margins (`--route-margin-*`); docked, a side that meets a rounded corner
-    // of the display comes in by up to 12 points more, as UIKit's
-    // corner-adapted safe area says it does (28 from an iPhone 18 Pro's
-    // sides): not beside a sidebar, a side strip or a corner the safe area
-    // already clears. The corner inset is this bar's own
+    // margins (`--route-margin-*`); docked (the keys down), a side that meets
+    // a rounded corner of the display comes in by up to 12 points more, as
+    // UIKit's corner-adapted safe area says it does (28 from an iPhone 18
+    // Pro's sides): not beside a sidebar, a side strip or a corner the safe
+    // area already clears. The corner inset is this bar's own
     // (`--exact-safe-area-corners-inset-*`), falling back to its safe area on
     // hosts without corner adaptation, less its own safe area and never below
     // 0, so beside a sidebar or side strip wider than the corner it adds
-    // nothing.
-    column id="composer-bar" testId="composer-bar" -exact-safe-area-bar=(platform == "ios" ? "bottom edge-effect" : "none") resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667 padding-left="calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-inset-bottom), var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))" padding-right="calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-inset-bottom), var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))" padding-bottom=(keysUp ? "15px" : "var(--route-dock-bottom)")
+    // nothing. On iOS 27.1 and later a docked bar lies on UIKit's bar layout
+    // region (`region`), which reaches into the home indicator's band (the
+    // pill 24 points from the bottom of the closed iPhone Duo); before it,
+    // the bar lies above that band.
+    column id="composer-bar" testId="composer-bar" -exact-safe-area-bar=(platform == "ios" ? "bottom edge-effect region" : "none") resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667 padding-left=(keysUp ? "var(--route-margin-left)" : "calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))") padding-right=(keysUp ? "var(--route-margin-right)" : "calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))") padding-bottom=(keysUp ? "15px" : (platform == "ios" ? "0px" : "var(--route-dock-bottom)"))
       if error != ""
         text error testId="send-error" position="relative" color="-exact-system-red" font="-exact-footnote" margin-left=52 margin-bottom=8
       if reply != ""
@@ -59,21 +63,63 @@ component Composer
           box width=15.3333 height=15.3333 position="relative"
             box position="absolute" left=6.54165 top=0 width=2.25 height=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
             box position="absolute" top=6.54165 left=0 height=2.25 width=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
-        row id="composer-pill" testId="composer-pill" position="relative" flex=1 min-width=0 min-height=40.3333 border-radius=20 backgroundMaterial="glass" padding-right=6.5 align-items="flex-end" box-sizing="border-box"
-          textarea appearance="none" id="composer" testId="composer" aria-label="Message" value=draft input=edit focus=began blur=ended placeholder="Message" font-size="1rem" font-family="system-ui" line-height="1.193359rem" field-sizing="content" min-height=40.3333 max-height=maximumHeight flex=1 min-width=0 padding-left=16 padding-right=5 padding-top=10.0231 padding-bottom=10.0231 border-width=0 box-sizing="border-box" background-color="transparent" caret-color="light-dark(#0088ff, #0091ff)" class=Ink
-          box width=38 height=40.3333 flex-shrink=0
-          button appearance="none" position="absolute" right=0.6667 bottom=-2 press=send retainFocus=true disabled=(draft.trim() == "" or busy) testId="send" aria-label="Send message" width=44 height=44
-            row position="absolute" left=0 top=8 width=38 height=28 border-radius=14 background-color=(draft.trim() != "" ? "light-dark(#0088ff, #0091ff)" : "transparent") align-items="center" justify-content="center"
-              if draft.trim() != ""
-                svg width=18 height=20 viewBox="0 0 18 20" aria-hidden=true
-                  path d="M 9 17 L 9 2 M 3.5 7.5 L 9 2 L 14.5 7.5" fill="none" stroke="#ffffff" stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
-              else
-                row align-items="center" gap=2 margin-right=5.4 aria-hidden=true
-                  box width=2 height=4 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
-                  box width=2 height=8 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
-                  box width=2 height=16 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
-                  box width=2 height=8 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
-                  box width=2 height=4 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
+        Field(draft=draft, busy=busy, maximumHeight=maximumHeight, edit=edit, began=began, ended=ended, send=send, field="composer", pill="composer-pill", sendId="send", placeholder="Message", label="Message")
+
+// A field and its send button in one glass pill: the composer's, and a
+// reply thread's
+component Field
+  props
+    draft: string
+    busy: bool
+    maximumHeight: number
+    edit: action
+    began: action
+    ended: action
+    send: action
+    // Its ids: the field's, the pill's and the send button's
+    field: string
+    pill: string
+    sendId: string
+    placeholder: string
+    label: string
+  view
+    row id=pill testId=pill position="relative" flex=1 min-width=0 min-height=40.3333 border-radius=20 backgroundMaterial="glass" padding-right=6.5 align-items="flex-end" box-sizing="border-box"
+      textarea appearance="none" id=field testId=field aria-label=label value=draft input=edit focus=began blur=ended placeholder=placeholder font-size="1rem" font-family="system-ui" line-height="1.193359rem" field-sizing="content" min-height=40.3333 max-height=maximumHeight flex=1 min-width=0 padding-left=16 padding-right=5 padding-top=10.0231 padding-bottom=10.0231 border-width=0 box-sizing="border-box" background-color="transparent" caret-color="light-dark(#0088ff, #0091ff)" class=Ink
+      box width=38 height=40.3333 flex-shrink=0
+      button appearance="none" position="absolute" right=0.6667 bottom=-2 press=send retainFocus=true disabled=(draft.trim() == "" or busy) testId=sendId aria-label="Send message" width=44 height=44
+        row position="absolute" left=0 top=8 width=38 height=28 border-radius=14 background-color=(draft.trim() != "" ? "light-dark(#0088ff, #0091ff)" : "transparent") align-items="center" justify-content="center"
+          if draft.trim() != ""
+            svg width=18 height=20 viewBox="0 0 18 20" aria-hidden=true
+              path d="M 9 17 L 9 2 M 3.5 7.5 L 9 2 L 14.5 7.5" fill="none" stroke="#ffffff" stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
+          else
+            row align-items="center" gap=2 margin-right=5.4 aria-hidden=true
+              box width=2 height=4 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
+              box width=2 height=8 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
+              box width=2 height=16 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
+              box width=2 height=8 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
+              box width=2 height=4 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
+
+// A reply thread's field, under the thread in its dialog, which places it
+// clear of the window's safe area: 15 points above the keys raised for it,
+// 16 points from the sides as the conversation's rows, and no +: the
+// thread's replies are text.
+component ThreadComposer
+  props
+    draft: string
+    busy: bool
+    maximumHeight: number
+    error: string
+    edit: action
+    keysUp: bool
+    began: action
+    ended: action
+    send: action
+  view
+    column testId="thread-composer-bar" position="relative" flex-shrink=0 padding-top=0.6667 padding-left=16 padding-right=16 padding-bottom=(keysUp ? 15 : 0)
+      if error != ""
+        text error testId="thread-send-error" position="relative" color="-exact-system-red" font="-exact-footnote" margin-bottom=8
+      row align-items="flex-end"
+        Field(draft=draft, busy=busy, maximumHeight=maximumHeight, edit=edit, began=began, ended=ended, send=send, field="thread-composer", pill="thread-composer-pill", sendId="thread-send", placeholder="Reply", label="Reply")
 
 // The bar that stands for the composer while messages are chosen: Delete
 // leading, which asks first (`delete-messages`), and Share trailing, each in
@@ -89,7 +135,7 @@ component ChoiceBar
     // The bar took its size (`Composer`'s `barResized`)
     barResized: action
   view
-    row testId="choice-bar" -exact-safe-area-bar=(platform == "ios" ? "bottom edge-effect" : "none") resize=barResized position="relative" flex-shrink=0 justify-content="space-between" align-items="center" min-height=40.3333 padding-top=0.6667 padding-left="calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-inset-bottom), var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))" padding-right="calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-inset-bottom), var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))" padding-bottom="var(--route-dock-bottom)"
+    row testId="choice-bar" -exact-safe-area-bar=(platform == "ios" ? "bottom edge-effect region" : "none") resize=barResized position="relative" flex-shrink=0 justify-content="space-between" align-items="center" min-height=40.3333 padding-top=0.6667 padding-left="calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))" padding-right="calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))" padding-bottom=(platform == "ios" ? "0px" : "var(--route-dock-bottom)")
       button appearance="none" commandfor="delete-messages" command="show-modal" disabled=(count == 0) testId="delete-chosen" aria-label="Delete" class=GlassButton backgroundMaterial="glass" -exact-hit-slop="2px"
         image "symbol:delete" font-size=17 color=(count == 0 ? "-exact-tertiary-label" : "-exact-system-blue")
       button appearance="none" press=share disabled=(count == 0) testId="share-chosen" aria-label="Share" class=GlassButton backgroundMaterial="glass" -exact-hit-slop="2px"

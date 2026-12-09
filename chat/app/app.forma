@@ -5,3 +5,4 @@ forma chat
 icons
   icon.call = icon(sf "phone", svg "icons/call.svg")
   icon.video = icon(sf "video", svg "icons/video.svg")
+  icon.reply = icon(sf "arrowshape.turn.up.left", svg "icons/reply.svg")

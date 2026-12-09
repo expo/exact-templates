@@ -3,7 +3,10 @@ export interface Message {
   body: string;
   mine: boolean;
   at: number;
+  /** The id of the message whose thread it replies in, the thread's first message; empty for none */
   reply: string;
+  /** That message's text, empty where it was deleted or for none */
+  quoted: string;
   /** Whether the time heads it: the conversation's first message, or one sent an hour or more after the one before */
   stamped: boolean;
   endsRun: boolean;
@@ -14,7 +17,7 @@ export interface Message {
 }
 
 /** A message as it is saved: its stamp and where its run ends are derived when it is shown (`present`); files saved before read times have none. */
-export type SavedMessage = Omit<Message, 'stamped' | 'endsRun' | 'last' | 'readAt'> & { readAt?: number };
+export type SavedMessage = Omit<Message, 'stamped' | 'endsRun' | 'last' | 'readAt' | 'quoted'> & { readAt?: number; quoted?: string };
 
 /** A message sent this long after the one before it opens a new part of the conversation, headed by the time. */
 const stampGap = 3_600_000;
@@ -23,7 +26,7 @@ export interface Conversation {
   version: 1;
   serial: number;
   messages: SavedMessage[];
-  /** The unsent draft and the message it replies to; the first saved files have neither. */
+  /** The unsent draft and the id of the thread it replies in; the first saved files have neither. */
   draft?: string;
   reply?: string;
 }
@@ -38,10 +41,14 @@ export interface Contact {
   email: string;
 }
 
-/** A conversation as the list shows it: its person, its unsent draft, and its latest message's time and text. */
+/**
+ * A conversation as the list shows it: its person, its unsent draft, the id of the thread the draft replies in and
+ * that thread's first message's text, and its latest message's time and text.
+ */
 export interface Thread extends Contact {
   draft: string;
   reply: string;
+  quoted: string;
   /** When its latest message was sent, 0 with none */
   latestAt: number;
   latestBody: string;
@@ -284,10 +291,11 @@ export function present(messages: SavedMessage[], from = 0, to = messages.length
     const next = messages[index + 1];
     return next === undefined || next.mine !== messages[index]!.mine || stamped(index + 1);
   };
-  return messages.slice(from, to).map(({ id, body, mine, at, reply, receipt, readAt }, offset): Message => {
+  return messages.slice(from, to).map(({ id, body, mine, at, reply, quoted, receipt, readAt }, offset): Message => {
     const index = from + offset;
     return {
       id, body, mine, at, reply, receipt,
+      quoted: quoted ?? '',
       readAt: readAt ?? 0,
       stamped: stamped(index),
       endsRun: endsRun(index),
@@ -304,6 +312,22 @@ export function append(rows: Message[], item: SavedMessage): Message[] {
   }
   const [previous, next] = present([before, item]);
   return [...rows.slice(0, -1), { ...before, endsRun: previous!.endsRun, last: false }, next!];
+}
+
+/**
+ * `saved` as earlier versions saved it, each reply and the draft's naming the text it quotes, with the id of the thread
+ * that text begins in its place: the thread of the nearest earlier message with that text, empty where none has it.
+ */
+export function linkReplies(saved: Conversation): Conversation {
+  const messages: SavedMessage[] = [];
+  const threadOf = (text: string | undefined): string => {
+    const quoted = text === undefined || text === '' ? undefined : messages.findLast((earlier): boolean => earlier.body === text);
+    return quoted === undefined ? '' : quoted.reply || quoted.id;
+  };
+  for (const item of saved.messages) {
+    messages.push({ ...item, reply: threadOf(item.reply) });
+  }
+  return { ...saved, messages, reply: threadOf(saved.reply) };
 }
 
 export function message(id: string, body: string, mine: boolean, at: number, reply = ''): SavedMessage {

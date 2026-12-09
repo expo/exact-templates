@@ -84,6 +84,36 @@ test "a message can be replied to and the reply dismissed"
   tap "cancel-reply"
   expect tree missing "reply-preview"
 
+test "a reply's quote opens its thread over the conversation, and a reply there joins it"
+  tap "conversation-alex"
+  clock settle
+  tap "bubble-seed-5" contextmenu
+  tap "reply-message"
+  expect text "reply-preview" == "Perfect. The little place on the corner?"
+  type "composer" "Corner it is"
+  tap "send"
+  clock data
+  clock +2000
+  expect text "quote-sent-1" == "Perfect. The little place on the corner?"
+  // The thread: its first message, then its replies
+  tap "quote-sent-1"
+  clock data
+  expect tree has "reply-thread"
+  expect text "incoming-text-thread-seed-5" == "Perfect. The little place on the corner?"
+  expect text "outgoing-text-thread-sent-1" == "Corner it is"
+  expect tree missing "thread-row-seed-6"
+  type "thread-composer" "With pastries"
+  tap "thread-send"
+  clock data
+  expect text "outgoing-text-thread-sent-2" == "With pastries"
+  expect text "thread-composer" == ""
+  // A tap beside the thread closes it; the reply is the conversation's too
+  tap "thread-rows"
+  clock settle
+  expect state threadRoot == ""
+  expect text "quote-sent-2" == "Perfect. The little place on the corner?"
+  expect text "composer" == ""
+
 test "a message sent into an emptied conversation is stamped with when it was sent"
   tap "conversation-priya"
   clock settle

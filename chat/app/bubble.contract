@@ -1,4 +1,4 @@
-use Message, Secondary, arrive, appear, receipt, fade, dot, markIn, markOut, timeShown, timeColumn, balloonTravel, timeOffset, balloonRoom from "./types.contract"
+use Message, Secondary, arrive, appear, receipt, fade, dot, markIn, markOut, timeShown, timeColumn, timeTrailing, timeReveal, balloonTravel, timeOffset, balloonRoom from "./types.contract"
 
 // Calendar days from `at` to `now`, both at the offset
 fn daysBetween(at: number, now: number, offset: number): number = floor((now + offset * 60000) / 86400000) - floor((at + offset * 60000) / 86400000)
@@ -43,10 +43,9 @@ component Balloon
     // changes too
     tailMotion: string
     // A transcript's balloon, which a long press lifts into the message's
-    // menu and a swipe right replies to; any other is drawn only
+    // menu; any other is drawn only
     menu: bool
     aim: action
-    reply: action
     // The ids that name it to a screen reader, its text's own first: a
     // transcript's balloon's text and its time, which its row draws only
     // while dragged, as the platform's chat reads a message; empty for none
@@ -155,7 +154,7 @@ component Balloon
     // on this box (so UIKit lifts them in the exact same rounded shape) and
     // skip measurement and clip-path masks; once a tail is present or has been
     // measured, the clip path takes over in place with no view remount.
-    box id=identifier testId=identifier position="relative" display="flex" min-width=48 max-width="100%" margin-bottom=(tailSpace ? 0 - tailDepth : 0) border-radius=(clipActive ? 0 : r) corner-shape=(clipActive or platform == "web" ? "round" : "-exact-continuous") overflow=(clipActive ? "visible" : "hidden") clip-path=(clipActive ? `path('${outline}')` : "none") opacity=(not plain and width == 0 ? 0 : 1) transition=tailMotion pointer-events=(menu ? "auto" : "none") contextmenu=aim contextPopover="message-menu" swipe=reply swipe-follow="right" touch-action="pan-y"
+    box id=identifier testId=identifier position="relative" display="flex" min-width=48 max-width="100%" margin-bottom=(tailSpace ? 0 - tailDepth : 0) border-radius=(clipActive ? 0 : r) corner-shape=(clipActive or platform == "web" ? "round" : "-exact-continuous") overflow=(clipActive ? "visible" : "hidden") clip-path=(clipActive ? `path('${outline}')` : "none") opacity=(not plain and width == 0 ? 0 : 1) transition=tailMotion pointer-events=(menu ? "auto" : "none") contextmenu=aim contextPopover="message-menu"
       // The balloon's colour is a box that fills the outer box and holds the
       // text, so the outer box paints nothing of its own: a lift then shows
       // only what the outline or continuous corners hold (LLP 1021 §5.1).
@@ -194,16 +193,20 @@ component MessageRow
     // until that balloon lands, and the tail then leaves on its transition
     holdsTail: bool
     aim: action
+    // A swipe right on its balloon replies in its thread; a tap on the
+    // reply's quote opens the thread
     replyTo: action
+    openThread: action
     // Choosing messages (a balloon's More…): whether this one is chosen,
     // and what a tap on its row does then
     choosing: bool
     chosen: bool
     choose: action
-    // The transcript's drag toward the leading side (`timeTravel`), and
-    // whether a finger holds it
+    // The transcript's drag toward the leading side (`timeTravel`),
+    // whether a finger holds it, and its release velocity
     travel: number
     dragging: bool
+    releaseVx: number
     deleteGen: number
     tailGrowing: bool
   derive hasReceipt = message.id == receiptId
@@ -220,7 +223,15 @@ component MessageRow
   // under a finger or reduced motion
   derive shown = timeShown(travel)
   derive column = timeColumn(bodySize)
-  derive release = dragging or reduced ? "none" : "translate -exact-spring(150, 24.5, 1)"
+  // UIKit spring parameters: duration 0.35s, bounce 0 for timestamp return; bounce 0.15 for reply swipe.
+  derive release = dragging or reduced ? "none" : "translate -exact-spring(322.27, 35.9, 1)"
+  derive swipeMotion = reduced ? "none" : "translate -exact-spring(322.27, 30.52, 1)"
+  derive indicatorMotion = reduced ? "none" : "opacity -exact-spring(322.27, 30.52, 1), scale -exact-spring(322.27, 30.52, 1)"
+  // The release's velocity, scaled to how far each moves, seeds the springs
+  // back (`-exact-translate-velocity`); none under a finger
+  derive released = not dragging and releaseVx != 0
+  derive sentVelocity = `${(releaseVx * (column + timeTrailing() + 8) / timeReveal()).toFixed(2)} 0`
+  derive timeVelocity = `${(releaseVx * (column + timeTrailing() + 16) / timeReveal()).toFixed(2)} 0`
   view
     // Rows keep the conversation's layout margins (`--route-margin-*`, the
     // safe area and UIKit's minimum beside it, 0 beside the iPhone Duo's side
@@ -240,26 +251,29 @@ component MessageRow
         text testId=`stamp-${message.id}` class=Secondary text-align="center" font-size="0.647059rem" line-height="0.764706rem" margin-bottom=9 animation=(hidden and not reduced ? "appear 300ms ease-out both" : "none")
           text stampDay(message.at, now, utcOffset) font-weight=600
           text ` ${formatTime(message.at, utcOffset, "short")}`
-      if message.reply != ""
-        row justify-content=(message.mine ? "flex-end" : "flex-start") margin-bottom=6 aria-hidden=choosing margin-left=(choosing and not message.mine ? "calc(57px + var(--route-safe-left) - var(--route-margin-left))" : "0px") -exact-layout-transition=chooseMotion translate=`${0 - balloonTravel(travel, message.mine, column)}px 0px` transition=release
-          text message.reply class=Secondary border-left="2px solid -exact-separator" padding-left=8 max-width="85%" font-size="0.764706rem" line-clamp=2
+      if message.quoted != ""
+        row justify-content=(message.mine ? "flex-end" : "flex-start") margin-bottom=6 aria-hidden=choosing margin-left=(choosing and not message.mine ? "calc(57px + var(--route-safe-left) - var(--route-margin-left))" : "0px") -exact-layout-transition=chooseMotion translate=(message.mine ? `${0 - balloonTravel(travel, true, column)}px 0px` : "0px 0px") -exact-translate-velocity=(message.mine and released ? sentVelocity : none) transition=(message.mine ? release : "none")
+          button appearance="none" press=openThread(message.reply) testId=`quote-${message.id}` max-width="85%" text-align="left"
+            text message.quoted class=Secondary border-left="2px solid -exact-separator" padding-left=8 font-size="0.764706rem" line-clamp=2
       // The balloon and its time, in a box that does not move (the reply it
-      // quotes and its receipt move with it): the time
-      // column stands on the trailing margin, one column for every row
-      // whichever side its balloon is on, centred on the balloon's body (its
-      // tail reaches below the box), and comes in as the balloon goes
+      // quotes and its receipt move with it): the time column stands inset from
+      // the trailing margin, centred on the balloon's body, and comes in as
+      // sent balloons slide clear (received balloons stay still).
       row position="relative" justify-content=(message.mine ? "flex-end" : "flex-start")
-        box opacity=(hidden ? 0 : 1) aria-hidden=choosing max-width=`min(85%, calc(100% - ${balloonRoom()}px))` animation=(arriving and not reduced ? "arrive 220ms ease-out both" : "none") transform-origin="0% 100%" margin-left=(choosing and not message.mine ? "calc(57px + var(--route-safe-left) - var(--route-margin-left))" : "0px") -exact-layout-transition=chooseMotion translate=`${0 - balloonTravel(travel, message.mine, column)}px 0px` transition=release
-          Balloon(body=message.body, labelledBy=(platform == "web" ? "" : `bubble-${message.id}-text time-text-${message.id}`), mine=message.mine, tail=tail, bodySize=bodySize, identifier=`bubble-${message.id}`, shift=0, shiftMotion="none", tailMotion=(reduced ? "none" : "clip-path -exact-spring(438.649, 41.8879, 1)"), menu=true, aim=aim(message.id, message.body), reply=replyTo(message.body), deleteGen=deleteGen, tailGrowing=tailGrowing)
+        box opacity=(hidden ? 0 : 1) aria-hidden=choosing max-width=`min(85%, calc(100% - ${balloonRoom()}px))` animation=(arriving and not reduced ? "arrive 220ms ease-out both" : "none") transform-origin="0% 100%" margin-left=(choosing and not message.mine ? "calc(57px + var(--route-safe-left) - var(--route-margin-left))" : "0px") -exact-layout-transition=chooseMotion translate=(message.mine ? `${0 - balloonTravel(travel, true, column)}px 0px` : "0px 0px") -exact-translate-velocity=(message.mine and released ? sentVelocity : none) transition=(message.mine ? release : "none")
+          box position="relative" display="flex" max-width="100%" swipe=replyTo(message.reply != "" ? message.reply : message.id, message.reply != "" ? message.quoted : message.body) swipe-follow="right" touch-action="pan-y" transition=swipeMotion
+            row swipeIndicator=true position="absolute" left=-42 top="50%" margin-top=-16 width=32 height=32 border-radius=16 background-color="light-dark(#e9e9eb, #2c2c2e)" align-items="center" justify-content="center" opacity=0 scale=0.4 transition=indicatorMotion pointer-events="none" aria-hidden=true
+              image "symbol:icon.reply" font-size=14 color="-exact-secondary-label"
+            Balloon(body=message.body, labelledBy=(platform == "web" ? "" : `bubble-${message.id}-text time-text-${message.id}`), mine=message.mine, tail=tail, bodySize=bodySize, identifier=`bubble-${message.id}`, shift=0, shiftMotion="none", tailMotion=(reduced ? "none" : "clip-path -exact-spring(438.649, 41.8879, 1)"), menu=true, aim=aim(message.id, message.body), deleteGen=deleteGen, tailGrowing=tailGrowing)
           // On the web, where a description on a text is not read in its reading
           // order, its time after it in words, drawn nowhere (WCAG technique C7)
           if platform == "web"
             text formatTime(message.at, utcOffset, "short") position="absolute" width=1 height=1 overflow="hidden" clip-path="inset(50%)" white-space="nowrap" pointer-events="none"
-        column position="absolute" top=0 bottom=0 right=0 width=column justify-content="center" pointer-events="none" aria-hidden=true opacity=(shown * shown) translate=`${timeOffset(shown, column)}px 0px` transition=(dragging or reduced ? "none" : "translate -exact-spring(150, 24.5, 1), opacity 220ms ease-out")
+        column position="absolute" top=0 bottom=0 right=timeTrailing() width=column justify-content="center" pointer-events="none" aria-hidden=true opacity=(shown * shown) translate=`${timeOffset(shown, column)}px 0px` -exact-translate-velocity=(released ? timeVelocity : none) transition=(dragging or reduced ? "none" : "translate -exact-spring(322.27, 35.9, 1), opacity 220ms ease-out")
           text formatTime(message.at, utcOffset, "short") id=`time-text-${message.id}` testId=`time-${message.id}` class=Secondary font-size="0.647059rem" line-height="0.764706rem" text-align="right" white-space="nowrap" font-variant-numeric="tabular-nums"
       column height=room flex-shrink=0 pointer-events="none" opacity=(choosing ? 0 : 1)
         if message.mine and hasReceipt
-          text (message.receipt == "Read" and message.readAt > 0 ? `Read ${formatDay(message.readAt, now, utcOffset, "list")}` : (message.receipt != "" ? message.receipt : "Delivered")) testId=`receipt-${message.id}` class=Secondary align-self="flex-end" font-size="0.647059rem" line-height="0.764706rem" font-weight=600 margin-top=5.3333 margin-right=19.667 translate=`${0 - balloonTravel(travel, true, column)}px 0px` transition=release animation=(hasReceipt and message.receipt == "" and now - message.at < 1900 and not reduced ? "receipt 610ms cubic-bezier(0.25, 1, 0.5, 1) 100ms backwards" : "none") -exact-exit-animation="fade 100ms ease-out both"
+          text (message.receipt == "Read" and message.readAt > 0 ? `Read ${formatDay(message.readAt, now, utcOffset, "list")}` : (message.receipt != "" ? message.receipt : "Delivered")) testId=`receipt-${message.id}` class=Secondary align-self="flex-end" font-size="0.647059rem" line-height="0.764706rem" font-weight=600 margin-top=5.3333 margin-right=19.667 translate=`${0 - balloonTravel(travel, true, column)}px 0px` -exact-translate-velocity=(released ? sentVelocity : none) transition=release animation=(hasReceipt and message.receipt == "" and now - message.at < 1900 and not reduced ? "receipt 610ms cubic-bezier(0.25, 1, 0.5, 1) 100ms backwards" : "none") -exact-exit-animation="fade 100ms ease-out both"
       if choosing
         row position="absolute" top=0 bottom=0 left="calc(11px + var(--route-safe-left))" align-items="center" pointer-events="none" animation=(reduced ? "none" : "markIn 300ms ease-in-out both") -exact-exit-animation="markOut 300ms ease-in-out both" aria-hidden=true
           image (chosen ? "symbol:select-fill" : "symbol:circle") font-size=22 testId=`mark-${message.id}` color=(chosen ? "-exact-system-blue" : "-exact-tertiary-label") -exact-symbol-rendering="palette" -exact-symbol-palette=(chosen ? "#ffffff -exact-system-blue" : "-exact-tertiary-label")
