@@ -9,7 +9,8 @@ component Composer
     maximumHeight: number
     error: string
     edit: action
-    // The software keys are up for this field
+    // The software keys are up, for its field or another (the list's search
+    // beside the conversation)
     keysUp: bool
     // The bar took its size, which the transcript starts a drag that takes
     // the keys down from (its content box: the padding is added)
@@ -28,9 +29,9 @@ component Composer
     // iOS where UIKit lays a bottom bar (below), elsewhere by
     // `--route-dock-bottom` (16 above Android's gesture or 3-button
     // navigation bar, and 16 where there is no bottom safe area). Above the
-    // keys is wherever they are up for its field (`keysUp`), whose change
-    // runs in the keyboard's own animation, so the bar moves between the two
-    // on the keyboard's curve in either direction.
+    // keys is wherever they are up (`keysUp`), for its own field or another,
+    // whose change runs in the keyboard's own animation, so the bar moves
+    // between the two on the keyboard's curve in either direction.
     // Its sides reach as far as the balloons, to the conversation's layout
     // margins (`--route-margin-*`); docked (the keys down), a side that meets
     // a rounded corner of the display comes in by up to 12 points more, as

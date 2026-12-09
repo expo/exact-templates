@@ -330,6 +330,9 @@ test "the search finds conversations by name, and messages by their text with th
   expect tree missing "conversation-alex"
   expect tree missing "found-text-jordan-seed-3"
   expect tree has "no-results"
+  type "search" "nothing like this at all"
+  clock data
+  expect tree has "no-results"
   type "search" ""
   clock data
   expect tree has "conversation-alex"

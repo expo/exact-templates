@@ -153,9 +153,15 @@ component ExactChat
   derive draft = editing == openId ? editedDraft : conversation.draft
   derive now = wall.epochAtZero + elapsed
   derive needle = query.trim().toLowerCase()
+  // The list shows a search's results once one has answered, and the
+  // conversations until then, so it is never empty while the first is asked
+  derive searching = needle != "" and matches.query != ""
   // The conversations a search finds by name, and the messages by their text
   derive shown = matches.threads
-  derive noResults = needle != "" and shown.length == 0 and matches.found.length == 0 and not pending(matches)
+  // The answer kept while the next is asked is for the text searched before:
+  // where it found nothing, text that begins with that text finds nothing
+  // either, so the empty state stays as more is typed
+  derive noResults = searching and needle.startsWith(matches.query.toLowerCase()) and shown.length == 0 and matches.found.length == 0
   derive composerHeight = max(60, min(263.158, viewport.height * 0.45))
   // A one-line balloon's corners: half its height
   derive balloonRadius = (bodySize * 1.193359 + 20) / 2
@@ -567,7 +573,7 @@ component ExactChat
   // has no `reachend`, and a marker's `intersect` in a native list's last
   // row reports it in view as each page lands
   action listScrolled(x: number, y: number, e: ScrollEvent)
-    if needle == "" and e.scrollHeight - e.scrollTop - e.clientHeight < 1000
+    if not searching and e.scrollHeight - e.scrollTop - e.clientHeight < 1000
       moreConversations()
   action moreConversations
     if moreRows > 0 and failed(moreThreads)
@@ -726,34 +732,36 @@ component ExactChat
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              Composer(draft=draft, busy=pending(changed), maximumHeight=composerHeight, error=sendError, edit=edit, keysUp=(composerFocused and viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=send, menuOpened=menuOpened)
+              Composer(draft=draft, busy=pending(changed), maximumHeight=composerHeight, error=sendError, edit=edit, keysUp=(viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=send, menuOpened=menuOpened)
         if entry.name == "inbox"
           // Its ground is the platform's: beside the conversation, UIKit's
           // sidebar, from the first frame, before its rows have loaded
           // (`navigationSplit`). Its bottom safe area takes in the keys while the search
           // is typed in: the list pads its end by it, so its last rows scroll
-          // above them, and the empty state ends above it.
+          // above them, and the empty state ends above it. A drag in the list
+          // puts the search's keys away and leaves the search open, as the
+          // platform's list does (`keyboardDismissMode`).
           column navigationKey=`${entry.id}` navigationSplit="320" navigationPrimaryColumnWidth=(foldColumn > 0 ? `${foldColumn}px` : "auto") navigationPrimaryColumnMaxWidth=(foldColumn > 0 ? `${foldColumn}px` : "auto") position="absolute" inset=0
             header
               h1 "Chats"
               input type="search" value=query input=searchChats placeholder="Search" aria-label="Search conversations" testId="search"
             column flex=1 min-height=0 position="relative" display="flex" flex-direction="column" resize=listResized
-              list appearance="auto" listStyle="plain" scroll=listScrolled flex=1 min-height=0
-                if needle == ""
+              list appearance="auto" listStyle="plain" scroll=listScrolled keyboardDismissMode="on-drag" flex=1 min-height=0
+                if not searching
                   section
                     for person in threads key=person.id
                       ConversationRow(person=person, now=now, utcOffset=wall.utcOffset, large=viewport.accessibilityTextSize, peek=peek, card=card)
                 // Searching: the conversations whose name matches, then the
                 // messages whose text does
-                if needle != "" and shown.length > 0
+                if searching and shown.length > 0
                   section
-                    header
+                    header position="sticky" top=0
                       text "Conversations"
                     for person in shown key=person.id
                       ConversationRow(person=person, now=now, utcOffset=wall.utcOffset, large=viewport.accessibilityTextSize, peek=peek, card=card)
-                if needle != "" and matches.found.length > 0
+                if searching and matches.found.length > 0
                   section
-                    header
+                    header position="sticky" top=0
                       text "Messages"
                     for f in matches.found key=f.key
                       // A message found, as the platform shows one: its
@@ -761,7 +769,7 @@ component ExactChat
                       // in a balloon, trimmed around the match, which is in
                       // the label's colour (white in a sent balloon) where
                       // the rest is secondary. It opens the conversation.
-                      link href=path("thread", f.thread) testId=`found-${f.thread}-${f.message}` aria-label=`${f.name}, ${f.before}${f.match}${f.after}` display="flex" flex-direction="column" padding-top=12 padding-bottom=18 padding-left=16 padding-right=16 box-sizing="border-box"
+                      link href=path("thread", f.thread) testId=`found-${f.thread}-${f.message}` aria-label=`${f.name}, ${f.before}${f.match}${f.after}` display="flex" flex-direction="column" padding-top=12 padding-bottom=18 box-sizing="border-box"
                         row align-items="center" gap=8
                           column width=28 height=28 border-radius=14 align-items="center" justify-content="center" aria-hidden=true class=Avatar
                             text f.initials font-size=12.4444 class=Initials
@@ -902,7 +910,7 @@ component ConversationRow
     peek: action
     card: action
   view
-    link href=path("thread", person.id) testId=`conversation-${person.id}` aria-label=person.name contextmenu=peek(person.id) contextPopover="conversation-peek" position="relative" display="flex" flex-direction="column" gap=2 padding-top=12 padding-bottom=12 padding-right=16 padding-left=(large ? 16 : 84) min-height=69 justify-content="center" box-sizing="border-box"
+    link href=path("thread", person.id) testId=`conversation-${person.id}` aria-label=person.name contextmenu=peek(person.id) contextPopover="conversation-peek" position="relative" display="flex" flex-direction="column" gap=2 padding-top=12 padding-bottom=12 padding-left=(large ? 16 : 84) min-height=69 justify-content="center" box-sizing="border-box"
       if not large
         row aria-hidden=true position="absolute" left=26 top=0 bottom=0 align-items="center"
           column width=45 height=45 border-radius=22.5 align-items="center" justify-content="center" contextmenu=card(person.id) contextPopover="person-card" testId=`avatar-${person.id}` class=Avatar
