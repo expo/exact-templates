@@ -218,6 +218,8 @@ export interface Found {
 
 /** What a search found: the conversations whose person's name holds it, then the messages whose text does. */
 export interface Search {
+  /** The text searched for, trimmed */
+  query: string;
   threads: Thread[];
   found: Found[];
 }

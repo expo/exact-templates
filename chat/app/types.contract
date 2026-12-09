@@ -71,6 +71,8 @@ shape Found
 // What a search found: the conversations whose person's name holds it, then
 // the messages whose text does (`model.ts`, `Search`)
 shape Search
+  // The text searched for, trimmed
+  query: string
   threads: Thread[]
   found: Found[]
 

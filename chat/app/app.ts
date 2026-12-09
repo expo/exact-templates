@@ -37,7 +37,7 @@ const sources: Sources = {
   loadReplies: ([contact, root], _store, storage): Promise<Result<'loadReplies'>> =>
     withDatabase(storage, (db): Promise<Message[]> => replies(db, contact, root)),
   searchMessages: async ([query], _store, storage): Promise<Result<'searchMessages'>> =>
-    query.trim() === '' ? { threads: [], found: [] } : withDatabase(storage, (db): Promise<Search> => search(db, query.trim())),
+    query.trim() === '' ? { query: '', threads: [], found: [] } : withDatabase(storage, (db): Promise<Search> => search(db, query.trim())),
   command: ([operation, contact, body, reply, at], _store, storage): Promise<Result<'command'>> =>
     withDatabase(storage, async (db): Promise<Result<'command'>> => {
       // Its latest messages are read again after any change to them; a draft changes only its row's draft, below
@@ -465,6 +465,7 @@ async function search(db: Database, query: string): Promise<Search> {
   const { rows } = await db.query(
     'SELECT conversation, id, body, mine, at FROM messages WHERE instr(folded, ?) > 0 ORDER BY at DESC LIMIT ?', [needle, searchLimit]);
   return {
+    query,
     threads: people.filter((person): boolean => person.name.toLowerCase().includes(needle)).slice(0, searchLimit),
     found: rows.flatMap(([conversation, id, body, mine, at]) => {
       const person = byId.get(String(conversation));
