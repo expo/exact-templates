@@ -740,8 +740,11 @@ component ExactChat
           // is typed in: the list pads its end by it, so its last rows scroll
           // above them, and the empty state ends above it. A drag in the list
           // puts the search's keys away and leaves the search open, as the
-          // platform's list does (`keyboardDismissMode`).
-          column navigationKey=`${entry.id}` navigationSplit="320" navigationPrimaryColumnWidth=(foldColumn > 0 ? `${foldColumn}px` : "auto") navigationPrimaryColumnMaxWidth=(foldColumn > 0 ? `${foldColumn}px` : "auto") position="absolute" inset=0
+          // platform's list does (`keyboardDismissMode`). A Back to it while
+          // the split is collapsed leaves the conversation, which then stops
+          // being open (`openId`); as the split widens, `task select` opens
+          // the one last opened again (`navigationSplitRestore`)
+          column navigationKey=`${entry.id}` navigationSplit="320" navigationSplitRestore="none" navigationPrimaryColumnWidth=(foldColumn > 0 ? `${foldColumn}px` : "auto") navigationPrimaryColumnMaxWidth=(foldColumn > 0 ? `${foldColumn}px` : "auto") position="absolute" inset=0
             header
               h1 "Chats"
               input type="search" value=query input=searchChats placeholder="Search" aria-label="Search conversations" testId="search"
