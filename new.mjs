@@ -12,7 +12,7 @@
 // `Cargo.toml` hold this machine's paths, the Exact checkout's among them). A new app gets them,
 // then the template's own files go over them with the new name and id. `--develop` adds them to the
 // template's app/, where .gitignore keeps them out of the repository.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
@@ -132,9 +132,8 @@ function developInPlace(from, own, script) {
     const work = resolve(scratch, 'app');
     exactNew(script, work, own.app.name, own.app.id);
     let added = 0;
-    for (const entry of readdirSync(work, { recursive: true, withFileTypes: true })) {
-      const file = relative(work, resolve(entry.parentPath, entry.name));
-      if (entry.isFile() && !existsSync(resolve(from, file))) {
+    for (const file of generatedFiles(work)) {
+      if (!existsSync(resolve(from, file))) {
         copy(resolve(work, file), resolve(from, file));
         added++;
       }
@@ -143,6 +142,15 @@ function developInPlace(from, own, script) {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+// The files and links under `directory`, relative to `root`. A link (`.exact/checkout`, `CLAUDE.md`) is listed, not
+// followed: Bun's recursive `readdirSync` would walk into the Exact checkout the app links to.
+function generatedFiles(root, directory = root) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const path = resolve(directory, entry.name);
+    return entry.isDirectory() ? generatedFiles(root, path) : [relative(root, path)];
+  });
 }
 
 function exactNew(script, target, name, bundleId) {
@@ -164,9 +172,14 @@ function ownFiles(from) {
     .map(entry => relative(from, resolve(entry.parentPath, entry.name)));
 }
 
+// A link is copied as its own target: Bun's `cpSync` makes a relative one absolute, into the folder it came from
 function copy(source, destination) {
   mkdirSync(dirname(destination), { recursive: true });
-  cpSync(source, destination);
+  if (lstatSync(source).isSymbolicLink()) {
+    symlinkSync(readlinkSync(source), destination);
+  } else {
+    cpSync(source, destination);
+  }
 }
 
 // The template's manifest under the new app's schema, name and id

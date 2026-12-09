@@ -3,7 +3,11 @@ shape Message
   body: string
   mine: bool
   at: number
+  // The id of the message whose thread it replies in, the thread's first
+  // message (empty for none), and that message's text (empty where it was
+  // deleted)
   reply: string
+  quoted: string
   // The time heads it: the conversation's first message, or one sent an
   // hour or more after the one before
   stamped: bool
@@ -13,9 +17,9 @@ shape Message
   // When it was read, for a receipt that says "Read"
   readAt: number
 
-// A conversation as the list shows it: its person, its unsent draft and the
-// message it replies to, and when its latest message was sent (0 with none)
-// and its text
+// A conversation as the list shows it: its person, its unsent draft, the id
+// of the thread it replies in and that thread's first message's text, and
+// when its latest message was sent (0 with none) and its text
 shape Thread
   id: string
   name: string
@@ -26,6 +30,7 @@ shape Thread
   email: string
   draft: string
   reply: string
+  quoted: string
   latestAt: number
   latestBody: string
 
@@ -163,14 +168,14 @@ fn timeColumn(bodySize: number): number = bodySize * 54 / 17
 // The room a received balloon leaves at its row's trailing side at its
 // widest (its `max-width`)
 fn balloonRoom(): number = 89.333333
-// How far a balloon travels, so that once the column shows whole it stands
-// 8 points clear of it at any text size: a sent one (column + 8) / reveal of
-// the drag (62/56 at the default size); a received one as far as the drag,
-// or further where the column is wider than its widest leaves room for
-fn balloonTravel(travel: number, mine: bool, column: number): number = mine ? travel * (column + 8) / timeReveal() : travel * max(timeReveal(), column + 8 - balloonRoom()) / timeReveal()
+// Trailing inset for the time column so timestamps breathe from the screen's right edge
+fn timeTrailing(): number = 10
+// How far a balloon travels when timestamps are revealed: sent balloons clear
+// the time column with 8 points to spare; received (gray) balloons stay still.
+fn balloonTravel(travel: number, mine: bool, column: number): number = mine ? travel * (column + timeTrailing() + 8) / timeReveal() : 0
 // How far the column stands toward the trailing side of its place on the
-// margin: at rest, its own width and 16 points more, so it starts clear of
-// a sent balloon even where the margin is 0 (beside the folded iPhone Duo's
-// strip), and nothing once it shows whole. It moves faster than a received
-// balloon, the parallax: 70/56 at the default size.
-fn timeOffset(shown: number, column: number): number = (1 - shown) * (column + 16)
+// margin: at rest, its own width, trailing spacing and 16 points more, so it
+// starts clear of a sent balloon even where the margin is 0, and 0 once shown.
+fn timeOffset(shown: number, column: number): number = (1 - shown) * (column + timeTrailing() + 16)
+// Finger release velocity scaled by the rubber-band slope at `pull` for `-exact-translate-velocity`.
+fn timeReleaseVelocity(vx: number, pull: number): number = max(-1400, min(1400, vx / ((1 + max(0, pull) / 66) * (1 + max(0, pull) / 66))))

@@ -1,6 +1,6 @@
-use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel from "./types.contract"
+use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
-use Composer, ChoiceBar from "./composer.contract"
+use Composer, ThreadComposer, ChoiceBar from "./composer.contract"
 use EmptyState from "exact:content"
 
 // The conversation is pushed over the list of conversations, so it has the
@@ -15,13 +15,25 @@ routes nav
 fn inboxPage(): number = 50
 
 component ExactChat
-  // The draft and reply of `editing`, the conversation being written in;
-  // another's are the ones saved with it
+  // The draft of `editing`, the conversation being written in, and the
+  // thread it replies in and that thread's first message's text; another's
+  // are the ones saved with it
   state editing = ""
   state editedDraft = ""
   state editedReply = ""
+  state editedQuoted = ""
   state submitted = ""
   state submittedReply = ""
+  state submittedQuoted = ""
+  // The thread a reply's quote opened over the conversation, and the reply
+  // being written in it
+  state threadRoot = ""
+  state threadDraft = ""
+  state threadFocused = false
+  // How far the composer's pill docks from the bottom of the conversation,
+  // where the thread's field docks too; -1 before a thread opens or where
+  // the composer is not shown (the field then clears the safe area)
+  state threadDock = -1
   state typing = false
   // The list's search: the conversations whose name matches (`shown`), then the messages whose text does (`matches`)
   state query = ""
@@ -90,6 +102,7 @@ component ExactChat
   state pull = 0
   state dragging = false
   state dragThread = ""
+  state releaseVx = 0
   // The part of the open conversation its transcript shows: its latest
   // messages (`recent`), until the reader reaches the first; then a window of
   // the conversation, between these cursors, which loads more at each edge it
@@ -127,7 +140,9 @@ component ExactChat
   resource peekRows = loadTranscript(peeked, "", "") when peeked != "" as shape Window else empty() transient
   // The conversations and messages a search finds, the most recent first
   resource matches = searchMessages(query.trim()) as shape Search else empty() transient
-  mutation changed as shape Change queue refreshes inbox, moreThreads, recent, window, peekRows, matches then afterChange
+  resource replyRows = loadReplies(openId, threadRoot) when threadRoot != "" as shape Message[] else empty() transient
+  mutation changed as shape Change queue refreshes inbox, moreThreads, recent, window, peekRows, matches, replyRows then afterChange
+  mutation replied as shape Change queue refreshes inbox, recent, window, replyRows
   mutation drafted as shape Change queue refreshes inbox
   derive openId = top(nav).name == "thread" ? top(nav).params.id : ""
   // How far the transcript's drag has moved its balloons, in the conversation it began in (`timeTravel`)
@@ -135,7 +150,7 @@ component ExactChat
   // The open conversation: the list's row, whose draft each key refreshes,
   // else its transcript's, for one the list has not loaded
   derive hasRecent = recent.contact == openId and openId != ""
-  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", draft="", reply="", latestAt=0, latestBody="") }
+  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", draft="", reply="", quoted="", latestAt=0, latestBody="") }
   derive latestRows = hasRecent ? recent.rows : []
   // The messages the transcript shows: the window's once it has answered,
   // else the latest; and whether they reach the conversation's end
@@ -143,6 +158,7 @@ component ExactChat
   derive atEnd = not windowed or window.contact != openId or not window.hasLater
   derive draft = editing == openId ? editedDraft : conversation.draft
   derive reply = editing == openId ? editedReply : conversation.reply
+  derive quoted = editing == openId ? editedQuoted : conversation.quoted
   derive now = wall.epochAtZero + elapsed
   derive needle = query.trim().toLowerCase()
   // The conversations a search finds by name, and the messages by their text
@@ -174,15 +190,16 @@ component ExactChat
   // its tail: a balloon's tail leaves when one from its side lies below it,
   // and the sent one lies there once it reaches its row
   derive heldTail = flightPhase > 0 and not flightArrived and loaded.length >= 2 and match loaded.at(loaded.length - 1) { case some(m) => m.id == flightId, case none => false } ? match loaded.at(loaded.length - 2) { case some(m) => m.id, case none => "" } : ""
-  derive transcript = loaded.concat(typing ? [Message(id="typing", body="", mine=false, at=0, reply="", stamped=false, endsRun=true, last=true, receipt="", readAt=0)] : [])
+  derive transcript = loaded.concat(typing ? [Message(id="typing", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0)] : [])
 
   action edit(value: string)
-    write(value, reply)
-  action write(text: string, quoted: string)
+    write(value, reply, quoted)
+  action write(text: string, root: string, rootText: string)
     editing = openId
     editedDraft = text
-    editedReply = quoted
-    send drafted = command("draft", openId, text, quoted, wall.epochAtZero + performanceNow())
+    editedReply = root
+    editedQuoted = rootText
+    send drafted = command("draft", openId, text, root, wall.epochAtZero + performanceNow())
   // The field's glass, whose top a drag in the transcript takes the keys
   // down from
   action listResized(width: number, height: number)
@@ -233,6 +250,7 @@ component ExactChat
     if draft.trim() != "" and not pending(changed) and hasRecent
       submitted = draft
       submittedReply = reply
+      submittedQuoted = quoted
       elapsed = performanceNow()
       flightBody = draft.trim()
       // The times go away as the send flies
@@ -289,10 +307,10 @@ component ExactChat
         scrollIntoView("transcript", last, block="end", behavior="instant")
       // With no flight to take it, the draft leaves the field as the row shows
       if not flies
-        write("", "")
+        write("", "", "")
   // The field keeps only what was typed after the send
   action handOff
-    write(draft == submitted ? "" : draft, "")
+    write(draft == submitted ? "" : draft, "", "")
   action afterChange
     let id = match changed { case some(c) => c.id, case none => "" }
     if sendError == "" and id.startsWith("sent-")
@@ -304,7 +322,7 @@ component ExactChat
       arrivedId = ""
       // The flight took the draft from the field: it goes back
       if draft == ""
-        write(submitted, submittedReply)
+        write(submitted, submittedReply, submittedQuoted)
   action tick
     elapsed = performanceNow()
   task delivery when awaitingReceipt
@@ -426,6 +444,7 @@ component ExactChat
     editing = openId
     editedDraft = ""
     editedReply = ""
+    editedQuoted = ""
     typing = false
     send changed = command("reset", openId, "", "", wall.epochAtZero + performanceNow())
   action peek(id: string)
@@ -436,20 +455,49 @@ component ExactChat
     if editing == peeked
       editedDraft = ""
       editedReply = ""
+      editedQuoted = ""
     send changed = command("reset", peeked, "", "", wall.epochAtZero + performanceNow())
   action aim(id: string, body: string)
     selectedId = id
     selectedBody = body
   action copy
     copyText(selectedBody)
-  action replyTo(body: string)
-    write(draft, body)
+  // A reply joins its message's thread, which begins with the first message
+  // replied to
+  action replyTo(root: string, rootText: string)
+    write(draft, root, rootText)
     focus("composer")
   action replySelected
-    write(draft, selectedBody)
-    focus("composer")
+    let root = match loaded.filter(m => m.id == selectedId).at(0) { case some(m) => (m.reply != "" ? m.reply : m.id), case none => selectedId }
+    let rootText = match loaded.filter(m => m.id == selectedId).at(0) { case some(m) => (m.reply != "" ? m.quoted : m.body), case none => selectedBody }
+    replyTo(root, rootText)
   action cancelReply
-    write(draft, "")
+    write(draft, "", "")
+  // A reply's quote opens its thread over the conversation, which stays
+  // where it was beneath it
+  action openThread(root: string)
+    let page = frame("conversation")
+    let pill = frame("composer-pill")
+    threadDock = page.unavailable or pill.unavailable ? -1 : page.y + page.height - pill.y - pill.height
+    threadRoot = root
+    threadDraft = ""
+    showModal("reply-thread")
+  action closeThread
+    close("reply-thread")
+    threadRoot = ""
+  // The person dismissed the thread (`cancel`): it is already closing
+  action threadDismissed
+    threadRoot = ""
+  action editThread(value: string)
+    threadDraft = value
+  action threadBegan
+    threadFocused = true
+  action threadEnded
+    threadFocused = false
+  action sendInThread
+    if threadDraft.trim() != "" and not pending(replied) and hasRecent
+      send replied = command("send", openId, threadDraft.trim(), threadRoot, wall.epochAtZero + performanceNow())
+      threadDraft = ""
   // More… begins choosing, the balloon it came from chosen
   // The chosen messages' text is kept as each is chosen, as the rows shown
   // may load and let go of them before they are shared
@@ -473,8 +521,10 @@ component ExactChat
     let still = choosing or flightPhase != 0
     pull = still ? 0 : max(0, (dragThread == openId ? pull : 0) - dx)
     dragging = not still
+    releaseVx = 0
     dragThread = openId
   action release(vx: number, vy: number)
+    releaseVx = timeReleaseVelocity(vx, pull)
     pull = 0
     dragging = false
   action choose(id: string)
@@ -588,8 +638,8 @@ component ExactChat
         if entry.name == "thread"
           // The route keeps its default content root on the top and sides
           // (clearing the navigation bar, a split sidebar and a side strip)
-          // and takes its bottom so the composer docks in the home indicator's
-          // band and pads by `--route-dock-bottom` there (LLP 1123 D3, D4).
+          // and takes its bottom, so the composer can dock in the home
+          // indicator's band (LLP 1123 D3, D4).
           // Its background fills under bars automatically. On Apple hosts it
           // preserves its superview's layout margins so it receives the
           // controller view's margins past the safe area
@@ -602,9 +652,9 @@ component ExactChat
           // padding to what it holds (LLP 1123 D5, D8): what lines up with the
           // balloons (the rows, the typing indicator, the flight and the
           // composer) pads by `--route-margin-*`, a choosing row's mark clears
-          // `--route-safe-left`, and docked bars clear `--route-dock-bottom`
-          // (28 pt inside iOS's home indicator band, 16 dp above Android's
-          // gesture or 3-button navigation bar). Its header is the platform's
+          // `--route-safe-left`, and docked bars off iOS clear
+          // `--route-dock-bottom` (16 dp above Android's gesture or 3-button
+          // navigation bar); iOS lays them as its bottom bars. Its header is the platform's
           // bar, which the iPhone Duo's closed screen moves into its side
           // strip: the contact, a control with its avatar, is the bar's title,
           // and Options its trailing item.
@@ -657,7 +707,7 @@ component ExactChat
                       if message.id == "typing"
                         Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
                       else
-                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, deleteGen=deleteGen, tailGrowing=tailGrowing)
+                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
               else
                 list id="transcript" testId="transcript" appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                   // A row that leaves (a deleted message, the typing
@@ -668,7 +718,7 @@ component ExactChat
                       if message.id == "typing"
                         Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
                       else
-                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, deleteGen=deleteGen, tailGrowing=tailGrowing)
+                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
             if failed(recent)
               text "The saved conversation could not be read. Use Conversation options to reset it." testId="load-error" color="-exact-system-red" font="-exact-footnote" padding=16 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)"
             // The bottom edge of the box the flight is placed in, which the
@@ -687,11 +737,11 @@ component ExactChat
                   box position="absolute" left=flightReach top=0 bottom=0 right=20 overflow="hidden"
                     box position="absolute" inset=0 border-radius=balloonRadius class=Sent translate=`${flightNarrowed}px 0px` transition=narrowMotion
                   box max-width="min(85%, calc(100% - 89.333333px))"
-                    Balloon(body=flightBody, labelledBy="", mine=true, tail=true, bodySize=bodySize, identifier="flying-balloon", shift=flightShift, shiftMotion=narrowMotion, tailMotion="none", menu=false, aim=aim(flightId, flightBody), reply=replyTo(flightBody), deleteGen=0, tailGrowing=false)
+                    Balloon(body=flightBody, labelledBy="", mine=true, tail=true, bodySize=bodySize, identifier="flying-balloon", shift=flightShift, shiftMotion=narrowMotion, tailMotion="none", menu=false, aim=aim(flightId, flightBody), deleteGen=0, tailGrowing=false)
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              Composer(draft=draft, reply=reply, busy=pending(changed), maximumHeight=composerHeight, error=sendError, edit=edit, keysUp=(composerFocused and viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=send, cancelReply=cancelReply, menuOpened=menuOpened)
+              Composer(draft=draft, reply=quoted, busy=pending(changed), maximumHeight=composerHeight, error=sendError, edit=edit, keysUp=(composerFocused and viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=send, cancelReply=cancelReply, menuOpened=menuOpened)
         if entry.name == "inbox"
           // Its ground is the platform's: beside the conversation, UIKit's
           // sidebar, from the first frame, before its rows have loaded
@@ -760,7 +810,7 @@ component ExactChat
             for m in (peekRows.contact == peeked ? peekRows.rows : []).slice(-5) key=m.id
               row justify-content=(m.mine ? "flex-end" : "flex-start") padding-left=12 padding-right=12 padding-top=2 padding-bottom=(m.endsRun ? 8 : 2)
                 box max-width="80%"
-                  Balloon(body=m.body, labelledBy="", mine=m.mine, tail=m.endsRun, bodySize=bodySize, identifier=`peek-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), reply=replyTo(m.body), deleteGen=0, tailGrowing=false)
+                  Balloon(body=m.body, labelledBy="", mine=m.mine, tail=m.endsRun, bodySize=bodySize, identifier=`peek-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
         button press=resetPeeked popovertarget="conversation-peek" popovertargetaction="hide" destructive=true testId="peek-reset"
           text "Reset Conversation"
           image "symbol:refresh"
@@ -834,6 +884,24 @@ component ExactChat
           text (chosen.length == 1 ? "Delete Message" : `Delete ${chosen.length} Messages`)
         button commandfor="delete-messages" command="close" testId="cancel-delete"
           text "Cancel"
+      // A reply's thread, over the conversation as the platform's replies
+      // show one: the conversation blurred behind it, the thread's first
+      // message and its replies, the latest above a field of its own. A tap
+      // beside them closes it, and the conversation is where it was.
+      dialog id="reply-thread" testId="reply-thread" cancel=threadDismissed width="100%" height="100%" max-width="100%" max-height="100%" margin=0 padding=0 border-width=0 box-sizing="border-box" background-color="transparent" backgroundMaterial="ultra-thin" display="flex" flex-direction="column"
+        ::backdrop
+          background-color="transparent"
+        // Its rows and field keep clear of the window's safe area (a side
+        // strip), which only this box reads in the top layer
+        column flex=1 min-height=0 display="flex" flex-direction="column" padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)" padding-bottom=(threadFocused and viewport.keyboardHeight > 0 ? "0px" : (threadDock >= 0 ? `${threadDock}px` : "var(--exact-safe-area-inset-bottom)"))
+          list id="thread-rows" testId="thread-rows" appearance="none" virtualized=true press=closeThread scroll-start="end" align-content="end" flex=1 min-height=0 padding-top="calc(16px + var(--exact-safe-area-inset-top))" padding-bottom=14
+            // The rows of the thread asked for: the last one's stay until its
+            // own answer comes
+            for m in replyRows.filter(m => m.id == threadRoot or m.reply == threadRoot) key=m.id
+              row testId=`thread-row-${m.id}` justify-content=(m.mine ? "flex-end" : "flex-start") padding-left=16 padding-right=16 padding-top=2 padding-bottom=(m.endsRun and not m.last ? 8 : 2)
+                box max-width="min(85%, calc(100% - 89.333333px))"
+                  Balloon(body=m.body, labelledBy="", mine=m.mine, tail=m.endsRun, bodySize=bodySize, identifier=`thread-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
+          ThreadComposer(draft=threadDraft, busy=pending(replied), maximumHeight=composerHeight, error=(match replied { case some(c) => c.error, case none => "" }), edit=editThread, keysUp=(threadFocused and viewport.keyboardHeight > 0), began=threadBegan, ended=threadEnded, send=sendInThread)
 
 // A conversation in the list. The avatar sits in the row's leading padding,
 // where a list cell's image sits, so the platform's line under the row starts
