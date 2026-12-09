@@ -71,10 +71,9 @@ const sources: Sources = {
           return { id: '', error: '' };
         }
         case 'draft': {
-          await db.execute('UPDATE conversations SET draft = ?, reply = ? WHERE id = ?', [body, reply, contact]);
+          await db.execute('UPDATE conversations SET draft = ? WHERE id = ?', [body, contact]);
           if (heldBefore !== undefined) {
-            const quoted = reply === '' ? [] : (await db.query('SELECT body FROM messages WHERE conversation = ? AND id = ?', [contact, reply])).rows;
-            windows.set(contact, { ...heldBefore, thread: { ...heldBefore.thread, draft: body, reply, quoted: String(quoted[0]?.[0] ?? '') } });
+            windows.set(contact, { ...heldBefore, thread: { ...heldBefore.thread, draft: body } });
           }
           return { id: '', error: '' };
         }
@@ -93,7 +92,7 @@ const sources: Sources = {
           const seeded = seedConversation(contact);
           await db.transaction([
             { sql: 'DELETE FROM messages WHERE conversation = ?', params: [contact] },
-            { sql: "UPDATE conversations SET serial = ?, draft = '', reply = '' WHERE id = ?", params: [seeded.serial, contact] },
+            { sql: "UPDATE conversations SET serial = ?, draft = '' WHERE id = ?", params: [seeded.serial, contact] },
             ...inserts(contact, seeded.messages, 1),
           ]);
           return { id: '', error: '' };
@@ -239,7 +238,7 @@ function withDatabase<T>(storage: Storage, work: (db: Database) => Promise<T>, r
 const schema = [
   `CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL, short TEXT NOT NULL,
     initials TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL, serial INTEGER NOT NULL, draft TEXT NOT NULL,
-    reply TEXT NOT NULL, latest_at REAL NOT NULL DEFAULT 0, latest_body TEXT NOT NULL DEFAULT '')`,
+    latest_at REAL NOT NULL DEFAULT 0, latest_body TEXT NOT NULL DEFAULT '')`,
   'CREATE INDEX IF NOT EXISTS conversations_by_latest ON conversations (latest_at DESC, id)',
   // `folded` is the text lowercased, which a search matches; `reply` the id of the message whose thread it replies in,
   // the thread's first message, empty for none
@@ -272,7 +271,7 @@ async function prepare(db: Database, storage: Storage, resetting: boolean): Prom
   await db.transaction(schema.map((sql): SQLCommand => ({ sql })));
   const filled = await db.query('SELECT 1 FROM conversations LIMIT 1');
   if (filled.rows.length > 0) {
-    await linkSavedReplies(db);
+    await upgradeStore(db);
     return;
   }
   const legacy = await readLegacy(storage).catch((e: unknown): null => {
@@ -286,13 +285,13 @@ async function prepare(db: Database, storage: Storage, resetting: boolean): Prom
   for (const contact of contacts) {
     await save(db, contact.id, saved.conversations[contact.id]!.messages, 1);
   }
-  await db.execute(`PRAGMA user_version = ${linkedReplies}`);
+  await db.execute(`PRAGMA user_version = ${storeVersion}`);
   await db.transaction(contacts.map((contact): SQLCommand => {
-    const { serial, draft, reply, messages: items } = saved.conversations[contact.id]!;
+    const { serial, draft, messages: items } = saved.conversations[contact.id]!;
     const latest = items.at(-1);
     return {
-      sql: 'INSERT INTO conversations (id, name, short, initials, phone, email, serial, draft, reply, latest_at, latest_body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, substr(?, 1, 280))',
-      params: [contact.id, contact.name, contact.short, contact.initials, contact.phone, contact.email, serial, draft ?? '', reply ?? '', latest?.at ?? 0, latest?.body ?? ''],
+      sql: 'INSERT INTO conversations (id, name, short, initials, phone, email, serial, draft, latest_at, latest_body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, substr(?, 1, 280))',
+      params: [contact.id, contact.name, contact.short, contact.initials, contact.phone, contact.email, serial, draft ?? '', latest?.at ?? 0, latest?.body ?? ''],
     };
   }));
   for (const path of [legacyFile, legacyDrafts]) {
@@ -304,39 +303,43 @@ async function prepare(db: Database, storage: Storage, resetting: boolean): Prom
   }
 }
 
-/** The store's version from which `reply` holds a thread's id; before it, the text of the message replied to. */
-const linkedReplies = 1;
+/**
+ * The store's version: from 1, a message's `reply` holds its thread's id, where before it held the text the reply
+ * quoted; from 2, a conversation keeps no draft reply, since replies are written in their thread.
+ */
+const storeVersion = 2;
 
 /**
- * Replaces the text each reply and draft saved before `linkedReplies` quotes with the id of its thread, once: the
- * thread of the nearest earlier message with that text, nothing where none has it (`linkReplies` for older files).
+ * Brings a store an earlier version saved to `storeVersion`, once: each reply's quoted text becomes the id of its
+ * thread, the thread of the nearest earlier message with that text, nothing where none has it (`linkReplies` for
+ * older files), and the conversations' draft replies go.
  */
-async function linkSavedReplies(db: Database): Promise<void> {
+async function upgradeStore(db: Database): Promise<void> {
   const { rows } = await db.query('PRAGMA user_version');
-  if (Number(rows[0]?.[0] ?? 0) >= linkedReplies) {
+  const version = Number(rows[0]?.[0] ?? 0);
+  if (version >= storeVersion) {
     return;
   }
-  // Earlier replies are few: only a person's sends saved one
-  const threads = new Map<string, string>();
-  const threadOf = async (conversation: string, text: string, before: number): Promise<string> => {
-    const found = await db.query(
-      'SELECT id, position FROM messages WHERE conversation = ? AND body = ? AND position < ? ORDER BY position DESC LIMIT 1',
-      [conversation, text, before]);
-    const [id, position] = found.rows[0] ?? [];
-    return id === undefined ? '' : threads.get(`${conversation} ${String(position)}`) || String(id);
-  };
   const updates: SQLCommand[] = [];
-  const saved = await db.query("SELECT conversation, position, reply FROM messages WHERE reply != '' ORDER BY conversation, position");
-  for (const [conversation, position, text] of saved.rows) {
-    const thread = await threadOf(String(conversation), String(text), Number(position));
-    threads.set(`${String(conversation)} ${String(position)}`, thread);
-    updates.push({ sql: 'UPDATE messages SET reply = ? WHERE conversation = ? AND position = ?', params: [thread, conversation!, position!] });
+  if (version < 1) {
+    // Earlier replies are few: only a person's sends saved one
+    const threads = new Map<string, string>();
+    const saved = await db.query("SELECT conversation, position, reply FROM messages WHERE reply != '' ORDER BY conversation, position");
+    for (const [conversation, position, text] of saved.rows) {
+      const found = await db.query(
+        'SELECT id, position FROM messages WHERE conversation = ? AND body = ? AND position < ? ORDER BY position DESC LIMIT 1',
+        [conversation!, text!, position!]);
+      const [id, at] = found.rows[0] ?? [];
+      const thread = id === undefined ? '' : threads.get(`${String(conversation)} ${String(at)}`) || String(id);
+      threads.set(`${String(conversation)} ${String(position)}`, thread);
+      updates.push({ sql: 'UPDATE messages SET reply = ? WHERE conversation = ? AND position = ?', params: [thread, conversation!, position!] });
+    }
   }
-  const drafts = await db.query("SELECT id, reply FROM conversations WHERE reply != ''");
-  for (const [id, text] of drafts.rows) {
-    updates.push({ sql: 'UPDATE conversations SET reply = ? WHERE id = ?', params: [await threadOf(String(id), String(text), Number.MAX_SAFE_INTEGER), id!] });
-  }
-  await db.transaction([...updates, { sql: `PRAGMA user_version = ${linkedReplies}` }]);
+  await db.transaction([
+    ...updates,
+    { sql: 'ALTER TABLE conversations DROP COLUMN reply' },
+    { sql: `PRAGMA user_version = ${storeVersion}` },
+  ]);
 }
 
 /**
@@ -369,9 +372,7 @@ async function edge(db: Database, contact: string, which: 'min' | 'max'): Promis
   return Number(rows[0]?.[0] ?? 0);
 }
 
-// A draft's reply names its thread, whose first message's text the composer quotes
-const threadColumns = `id, name, short, initials, phone, email, draft, reply,
-  coalesce((SELECT m.body FROM messages m WHERE m.conversation = conversations.id AND m.id = conversations.reply), ''), latest_at, latest_body`;
+const threadColumns = 'id, name, short, initials, phone, email, draft, latest_at, latest_body';
 
 /** `limit` conversations from the `offset`th, the one with the most recent message first. */
 async function threads(db: Database, offset: number, limit: number): Promise<Thread[]> {
@@ -379,11 +380,10 @@ async function threads(db: Database, offset: number, limit: number): Promise<Thr
   return rows.map(thread);
 }
 
-function thread([id, name, short, initials, phone, email, draft, reply, quoted, latestAt, latestBody]: SQLValue[]): Thread {
+function thread([id, name, short, initials, phone, email, draft, latestAt, latestBody]: SQLValue[]): Thread {
   return {
     id: String(id), name: String(name), short: String(short), initials: String(initials), phone: String(phone),
-    email: String(email), draft: String(draft), reply: String(reply), quoted: String(quoted), latestAt: Number(latestAt),
-    latestBody: String(latestBody),
+    email: String(email), draft: String(draft), latestAt: Number(latestAt), latestBody: String(latestBody),
   };
 }
 
@@ -402,7 +402,7 @@ const messageColumns = `position, id, body, mine, at, reply,
 async function transcript(db: Database, contact: string, start: string, end: string): Promise<Window> {
   const found = await db.query(`SELECT ${threadColumns}, serial FROM conversations WHERE id = ?`, [contact]);
   if (found.rows.length === 0) {
-    return windowOf(thread([contact, '', '', '', '', '', '', '', '', 0, '']), 0, [], [], []);
+    return windowOf(thread([contact, '', '', '', '', '', '', 0, '']), 0, [], [], []);
   }
   const last = end === '' ? null : await place(db, contact, end);
   const first = start === '' ? null : await place(db, contact, start);
@@ -416,7 +416,7 @@ async function transcript(db: Database, contact: string, start: string, end: str
   const hi = rows.at(-1)?.position ?? lo - 1;
   const before = await messages(db, contact, ' AND position < ?', [lo], 'DESC', loadMore + 1);
   const after = await messages(db, contact, ' AND position > ?', [hi], 'ASC', loadMore + 1);
-  return windowOf(thread(found.rows[0]!), Number(found.rows[0]![11]), before, rows, after);
+  return windowOf(thread(found.rows[0]!), Number(found.rows[0]![9]), before, rows, after);
 }
 
 async function messages(db: Database, contact: string, where: string, params: SQLValue[], order: 'ASC' | 'DESC', limit: number): Promise<Placed[]> {
@@ -492,7 +492,7 @@ async function readLegacyFiles(storage: Storage): Promise<Store | null> {
   if (store === null) {
     throw new Error('The saved conversations have an unsupported format');
   }
-  const drafts = saved === null ? null : JSON.parse(new TextDecoder().decode(saved)) as { version?: number; drafts?: Record<string, { draft?: string; reply?: string }> };
+  const drafts = saved === null ? null : JSON.parse(new TextDecoder().decode(saved)) as { version?: number; drafts?: Record<string, { draft?: string }> };
   if (drafts?.version !== 1 || typeof drafts.drafts !== 'object' || drafts.drafts === null) {
     return store;
   }
@@ -501,7 +501,7 @@ async function readLegacyFiles(storage: Storage): Promise<Store | null> {
     ...store,
     conversations: Object.fromEntries(Object.entries(store.conversations).map(([id, item]): [string, Conversation] => {
       const draft = byConversation[id];
-      return [id, draft === undefined ? item : { ...item, draft: String(draft.draft ?? ''), reply: String(draft.reply ?? '') }];
+      return [id, draft === undefined ? item : { ...item, draft: String(draft.draft ?? '') }];
     })),
   };
 }

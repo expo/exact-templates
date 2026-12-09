@@ -5,7 +5,6 @@ component Composer
     platform: string
   props
     draft: string
-    reply: string
     busy: bool
     maximumHeight: number
     error: string
@@ -19,7 +18,6 @@ component Composer
     // The field let go of the keys
     ended: action
     send: action
-    cancelReply: action
     menuOpened: action
   // A flick down on the bar, or on its field while its text fits, puts the
   // keys away at once; on a field whose text overflows the flick scrolls it
@@ -49,13 +47,6 @@ component Composer
     column id="composer-bar" testId="composer-bar" -exact-safe-area-bar=(platform == "ios" ? "bottom edge-effect region" : "none") resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667 padding-left=(keysUp ? "var(--route-margin-left)" : "calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))") padding-right=(keysUp ? "var(--route-margin-right)" : "calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))") padding-bottom=(keysUp ? "15px" : (platform == "ios" ? "0px" : "var(--route-dock-bottom)"))
       if error != ""
         text error testId="send-error" position="relative" color="-exact-system-red" font="-exact-footnote" margin-left=52 margin-bottom=8
-      if reply != ""
-        row position="relative" margin-left=52 margin-bottom=10 gap=8 align-items="center" border-left="2px solid light-dark(#0088ff, #0091ff)" padding-left=10
-          column flex=1 min-width=0
-            text "Replying to" font="-exact-caption1" color="light-dark(#0088ff, #0091ff)"
-            text reply testId="reply-preview" font="-exact-footnote" class=Secondary line-clamp=2
-          button press=cancelReply retainFocus=true aria-label="Cancel reply" testId="cancel-reply" width=44 height=44
-            image "symbol:close" font-size="0.823529rem" color="-exact-secondary-label"
       // One glass group: a press swells either glass, and
       // within 12 points the two merge
       row align-items="flex-end" gap=12 glassGroup=12

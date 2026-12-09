@@ -28,10 +28,9 @@ describe('conversation storage', () => {
     expect(threads.map((item) => item.id)).toEqual(['alex', 'priya', 'jordan']);
     expect(threads[0]).toEqual({
       id: 'alex', name: 'Alex Morgan', short: 'Alex', initials: 'AM', phone: '+1-415-555-0101', email: 'alex.morgan@mail.example',
-      draft: '', reply: '', quoted: '', latestAt: 1_792_694_460_000 + 11 * 25_000, latestBody: 'See you there 🙂',
+      draft: '', latestAt: 1_792_694_460_000 + 11 * 25_000, latestBody: 'See you there 🙂',
     });
-    // The list reads no message but the one a draft replies to, by its id
-    expect(memory.read.some((sql) => /\bFROM messages\b(?! m WHERE m\.conversation = conversations\.id AND m\.id = conversations\.reply\))/.test(sql))).toBe(false);
+    expect(memory.read.some((sql) => /\bmessages\b/.test(sql))).toBe(false);
     memory.read = [];
     const part = await transcript(memory, 'alex');
     expect(part.rows.at(-1).id).toBe('seed-12');
@@ -55,10 +54,10 @@ describe('conversation storage', () => {
   test('a draft keeps its conversation\'s latest messages held, with the draft', async () => {
     const memory = storage();
     await transcript(memory, 'priya');
-    await answer('command', ['draft', 'priya', 'Half written', 'seed-1', 1000], {}, memory.api);
+    await answer('command', ['draft', 'priya', 'Half written', '', 1000], {}, memory.api);
     const held = transcript(memory, 'priya');
     expect(held).not.toBeInstanceOf(Promise);
-    expect(held.thread).toMatchObject({ draft: 'Half written', reply: 'seed-1', quoted: 'Morning! Did the package arrive?' });
+    expect(held.thread).toMatchObject({ draft: 'Half written' });
   });
 
   test('a thread answers its first message and its replies, the oldest first', async () => {
@@ -78,20 +77,23 @@ describe('conversation storage', () => {
     expect((await answer('loadReplies', ['alex', 'seed-5'], {}, memory.api)).map((row) => row.id)).toEqual(['sent-1', 'received-3']);
   });
 
-  test('a store saved before threads links each reply and draft to the thread of the text it quotes, once', async () => {
+  test('a store saved before threads links each reply to the thread of the text it quotes, and drops draft replies, once', async () => {
     const memory = storage();
     await list(memory);
     // As earlier versions saved them: a reply named the text it quoted
     memory.db.query("INSERT INTO messages (conversation, position, id, body, folded, mine, at, reply, receipt, read_at) VALUES ('alex', 13, 'sent-1', 'Corner it is', 'corner it is', 1, 1000, 'Perfect. The little place on the corner?', '', 0)").run();
     memory.db.query("INSERT INTO messages (conversation, position, id, body, folded, mine, at, reply, receipt, read_at) VALUES ('alex', 14, 'sent-2', 'And pastries', 'and pastries', 1, 1001, 'Corner it is', '', 0)").run();
     memory.db.query("INSERT INTO messages (conversation, position, id, body, folded, mine, at, reply, receipt, read_at) VALUES ('alex', 15, 'sent-3', 'Lost', 'lost', 1, 1002, 'Never said', '', 0)").run();
+    memory.db.query("ALTER TABLE conversations ADD COLUMN reply TEXT NOT NULL DEFAULT ''").run();
     memory.db.query("UPDATE conversations SET draft = 'More', reply = 'And pastries' WHERE id = 'alex'").run();
     memory.db.query('PRAGMA user_version = 0').run();
     const relaunched = fresh(memory);
     const rows = (await transcript(relaunched, 'alex')).rows.slice(-3);
     expect(rows.map((row) => [row.id, row.reply])).toEqual([['sent-1', 'seed-5'], ['sent-2', 'seed-5'], ['sent-3', '']]);
-    expect(await thread(relaunched, 'alex')).toMatchObject({ reply: 'seed-5', quoted: 'Perfect. The little place on the corner?' });
-    expect(memory.db.query('PRAGMA user_version').values()[0][0]).toBe(1n);
+    expect(await thread(relaunched, 'alex')).toEqual(expect.objectContaining({ draft: 'More' }));
+    expect(Object.keys(await thread(relaunched, 'alex'))).not.toContain('reply');
+    expect(memory.db.query('PRAGMA table_info(conversations)').all().map((column) => column.name)).not.toContain('reply');
+    expect(memory.db.query('PRAGMA user_version').values()[0][0]).toBe(2n);
   });
 
   test('the list\'s first page reads its conversations\' latest messages ahead', async () => {
@@ -112,7 +114,7 @@ describe('conversation storage', () => {
   test('thousands of conversations load a page at a time, each page by the index on the latest message', async () => {
     const memory = storage();
     await list(memory);
-    const insert = memory.db.query("INSERT INTO conversations (id, name, short, initials, phone, email, serial, draft, reply, latest_at, latest_body) VALUES (?, ?, ?, ?, '', '', 0, '', '', ?, ?)");
+    const insert = memory.db.query("INSERT INTO conversations (id, name, short, initials, phone, email, serial, draft, latest_at, latest_body) VALUES (?, ?, ?, ?, '', '', 0, '', ?, ?)");
     memory.db.transaction(() => {
       for (let index = 0; index < 2000; index += 1) {
         insert.run(`person-${index}`, `Person ${index}`, `P${index}`, 'P', 1_700_000_000_000 + index, `Message ${index}`);
@@ -165,7 +167,7 @@ describe('conversation storage', () => {
     });
     expect(await thread(memory, 'priya')).toMatchObject({ latestBody: 'Saved before' });
     expect((await transcript(memory, 'priya')).rows.at(-1)).toMatchObject({ reply: 'seed-1', quoted: 'Morning! Did the package arrive?' });
-    expect(await thread(memory, 'jordan')).toMatchObject({ draft: 'Half written', reply: 'seed-4' });
+    expect(await thread(memory, 'jordan')).toMatchObject({ draft: 'Half written' });
     expect([...memory.files.keys()]).toEqual([]);
     expect(await answer('command', ['send', 'priya', 'Next', '', 1_792_700_010_000], {}, memory.api)).toEqual({ id: 'sent-2', error: '' });
   });
@@ -269,12 +271,12 @@ describe('conversation storage', () => {
 
   test('a draft is saved with its conversation alone, and a reset leaves the others', async () => {
     const memory = storage();
-    await answer('command', ['draft', 'priya', 'Half written', 'seed-1', 1000], {}, memory.api);
-    expect(await thread(fresh(memory), 'priya')).toMatchObject({ draft: 'Half written', reply: 'seed-1', quoted: 'Morning! Did the package arrive?' });
+    await answer('command', ['draft', 'priya', 'Half written', '', 1000], {}, memory.api);
+    expect(await thread(fresh(memory), 'priya')).toMatchObject({ draft: 'Half written' });
     expect((await transcript(memory, 'priya')).thread).toMatchObject({ draft: 'Half written' });
     await answer('command', ['send', 'alex', 'Hello', '', 1001], {}, memory.api);
     expect(await thread(memory, 'priya')).toMatchObject({ draft: 'Half written' });
-    expect(await thread(memory, 'alex')).toMatchObject({ draft: '', reply: '' });
+    expect(await thread(memory, 'alex')).toMatchObject({ draft: '' });
     await answer('command', ['reset', 'priya', '', '', 1002], {}, memory.api);
     expect(await thread(memory, 'priya')).toMatchObject({ draft: '' });
     expect((await transcript(memory, 'priya')).rows).toHaveLength(seedConversation('priya').messages.length);

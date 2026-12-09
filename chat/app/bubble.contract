@@ -193,8 +193,8 @@ component MessageRow
     // until that balloon lands, and the tail then leaves on its transition
     holdsTail: bool
     aim: action
-    // A swipe right on its balloon replies in its thread; a tap on the
-    // reply's quote opens the thread
+    // A swipe right on its balloon opens its thread to reply in; a tap on a
+    // reply's quote opens the thread to read
     replyTo: action
     openThread: action
     // Choosing messages (a balloon's More…): whether this one is chosen,
@@ -261,7 +261,7 @@ component MessageRow
       // sent balloons slide clear (received balloons stay still).
       row position="relative" justify-content=(message.mine ? "flex-end" : "flex-start")
         box opacity=(hidden ? 0 : 1) aria-hidden=choosing max-width=`min(85%, calc(100% - ${balloonRoom()}px))` animation=(arriving and not reduced ? "arrive 220ms ease-out both" : "none") transform-origin="0% 100%" margin-left=(choosing and not message.mine ? "calc(57px + var(--route-safe-left) - var(--route-margin-left))" : "0px") -exact-layout-transition=chooseMotion translate=(message.mine ? `${0 - balloonTravel(travel, true, column)}px 0px` : "0px 0px") -exact-translate-velocity=(message.mine and released ? sentVelocity : none) transition=(message.mine ? release : "none")
-          box position="relative" display="flex" max-width="100%" swipe=replyTo(message.reply != "" ? message.reply : message.id, message.reply != "" ? message.quoted : message.body) swipe-follow="right" touch-action="pan-y" transition=swipeMotion
+          box position="relative" display="flex" max-width="100%" swipe=replyTo(message.reply != "" ? message.reply : message.id) swipe-follow="right" touch-action="pan-y" transition=swipeMotion
             row swipeIndicator=true position="absolute" left=-42 top="50%" margin-top=-16 width=32 height=32 border-radius=16 background-color="light-dark(#e9e9eb, #2c2c2e)" align-items="center" justify-content="center" opacity=0 scale=0.4 transition=indicatorMotion pointer-events="none" aria-hidden=true
               image "symbol:icon.reply" font-size=14 color="-exact-secondary-label"
             Balloon(body=message.body, labelledBy=(platform == "web" ? "" : `bubble-${message.id}-text time-text-${message.id}`), mine=message.mine, tail=tail, bodySize=bodySize, identifier=`bubble-${message.id}`, shift=0, shiftMotion="none", tailMotion=(reduced ? "none" : "clip-path -exact-spring(438.649, 41.8879, 1)"), menu=true, aim=aim(message.id, message.body), deleteGen=deleteGen, tailGrowing=tailGrowing)

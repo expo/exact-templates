@@ -26,7 +26,7 @@ export interface Conversation {
   version: 1;
   serial: number;
   messages: SavedMessage[];
-  /** The unsent draft and the id of the thread it replies in; the first saved files have neither. */
+  /** The unsent draft, and the text it replied to, which the import drops; the first saved files have neither. */
   draft?: string;
   reply?: string;
 }
@@ -41,14 +41,9 @@ export interface Contact {
   email: string;
 }
 
-/**
- * A conversation as the list shows it: its person, its unsent draft, the id of the thread the draft replies in and
- * that thread's first message's text, and its latest message's time and text.
- */
+/** A conversation as the list shows it: its person, its unsent draft, and its latest message's time and text. */
 export interface Thread extends Contact {
   draft: string;
-  reply: string;
-  quoted: string;
   /** When its latest message was sent, 0 with none */
   latestAt: number;
   latestBody: string;
@@ -315,19 +310,19 @@ export function append(rows: Message[], item: SavedMessage): Message[] {
 }
 
 /**
- * `saved` as earlier versions saved it, each reply and the draft's naming the text it quotes, with the id of the thread
- * that text begins in its place: the thread of the nearest earlier message with that text, empty where none has it.
+ * `saved` as earlier versions saved it, each reply naming the text it quotes, with the id of the thread that text
+ * begins in its place: the thread of the nearest earlier message with that text, empty where none has it.
  */
 export function linkReplies(saved: Conversation): Conversation {
   const messages: SavedMessage[] = [];
-  const threadOf = (text: string | undefined): string => {
-    const quoted = text === undefined || text === '' ? undefined : messages.findLast((earlier): boolean => earlier.body === text);
+  const threadOf = (text: string): string => {
+    const quoted = text === '' ? undefined : messages.findLast((earlier): boolean => earlier.body === text);
     return quoted === undefined ? '' : quoted.reply || quoted.id;
   };
   for (const item of saved.messages) {
     messages.push({ ...item, reply: threadOf(item.reply) });
   }
-  return { ...saved, messages, reply: threadOf(saved.reply) };
+  return { ...saved, messages };
 }
 
 export function message(id: string, body: string, mine: boolean, at: number, reply = ''): SavedMessage {
