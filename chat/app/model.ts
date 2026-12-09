@@ -5,7 +5,7 @@ export interface Message {
   at: number;
   /** The id of the message whose thread it replies in, the thread's first message; empty for none */
   reply: string;
-  /** That message's text, empty where it was deleted or for none */
+  /** That message's text, shown above the reply: empty where it was deleted, for none, or where the row above is in the same thread */
   quoted: string;
   /** Whether the time heads it: the conversation's first message, or one sent an hour or more after the one before */
   stamped: boolean;
@@ -280,7 +280,7 @@ function withSeeds(saved: Record<string, Conversation>): Record<string, Conversa
   return Object.fromEntries(contacts.map((contact): [string, Conversation] => [contact.id, saved[contact.id] ?? seedConversation(contact.id)]));
 }
 
-/** Messages `from` to `to` (exclusive) as the view reads them, each stamped and ending its run as its neighbours say, those outside the range included. */
+/** Messages `from` to `to` (exclusive) as the view reads them, each stamped, quoting and ending its run as its neighbours say, those outside the range included. */
 export function present(messages: SavedMessage[], from = 0, to = messages.length): Message[] {
   const stamped = (index: number): boolean => index === 0 || messages[index]!.at - messages[index - 1]!.at >= stampGap;
   // A run ends where the balloon below is from the other side or under a stamp: a balloon keeps its tail unless one from its side lies right below it
@@ -288,11 +288,17 @@ export function present(messages: SavedMessage[], from = 0, to = messages.length
     const next = messages[index + 1];
     return next === undefined || next.mine !== messages[index]!.mine || stamped(index + 1);
   };
+  // Quote the message a reply answers unless the row above is in its thread, as its first message or another reply
+  const quotes = (index: number): boolean => {
+    const above = messages[index - 1];
+    const { reply } = messages[index]!;
+    return reply !== '' && (above === undefined || (above.id !== reply && above.reply !== reply));
+  };
   return messages.slice(from, to).map(({ id, body, mine, at, reply, quoted, receipt, readAt }, offset): Message => {
     const index = from + offset;
     return {
       id, body, mine, at, reply, receipt,
-      quoted: quoted ?? '',
+      quoted: quotes(index) ? quoted ?? '' : '',
       readAt: readAt ?? 0,
       stamped: stamped(index),
       endsRun: endsRun(index),
