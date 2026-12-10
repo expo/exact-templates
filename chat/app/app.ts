@@ -32,11 +32,11 @@ const sources: Sources = {
   // A conversation's latest messages answer at once where they were read before, so that a conversation opened or
   // peeked at from the list has its rows in its first frame; a window the reader scrolled to, or one around a message
   // a search found, is read each time
-  loadTranscript: ([contact, start, end, message], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> =>
-    (start === '' && end === '' && message === '' ? held(storage).get(contact) : undefined)
+  loadTranscript: ([contact, start, end, found], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> =>
+    (start === '' && end === '' && found === '' ? held(storage).get(contact) : undefined)
       ?? withDatabase(storage, (db): Promise<Window> => start !== '' || end !== ''
         ? transcript(db, contact, start, end)
-        : message !== '' ? around(db, contact, message) : latest(db, storage, contact)),
+        : found !== '' ? around(db, contact, found) : latest(db, storage, contact)),
   loadReplies: ([contact, root], _store, storage): Promise<Result<'loadReplies'>> =>
     withDatabase(storage, (db): Promise<Replies> => replies(db, contact, root)),
   searchMessages: async ([query], _store, storage): Promise<Result<'searchMessages'>> =>
