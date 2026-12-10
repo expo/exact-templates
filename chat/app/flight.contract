@@ -1,0 +1,181 @@
+use Balloon, Sent from "./bubble.contract"
+
+// A send's flight: a copy of the balloon starts under the field's glass, its
+// text where the field had it, and goes to its row. The conversation's
+// composer and a reply thread's field each have one. Phases: 1 laid out but
+// not shown, 2 shown as the field, 3 narrowing, shrinking and sliding to the
+// row's side, rising from 55 ms in, 4 growing back, from 185 ms in.
+//
+// The platform's send: the copy narrows to its balloon in 200 ms and comes
+// from 0.6 to whole as it does. It slides to the row's side and, 55 ms
+// later, rises, both on one underdamped spring. It shrinks about its right
+// side on one spring, and from 185 ms grows back by the inverse on another.
+component SendFlight
+  props
+    // The id the send saves the message with, "" while none flies: a new
+    // one starts the flight again
+    flying: string
+    body: string
+    bodySize: number
+    // The zero-height box at the bottom of the box the copy is placed in,
+    // which it is measured from
+    ground: string
+    // The rows it lands among and the prefix of its landing balloon's id
+    rows: string
+    landing: string
+    // The field's glass pill, which the copy starts as
+    pill: string
+    // The rows' side margins, as CSS lengths
+    marginLeft: string
+    marginRight: string
+    // The prefix of its own ids
+    name: string
+    // The copy shows in the field's place: the field gives up its draft
+    handOff: action
+    // The copy reached its row, below the one before it
+    arrived: action
+    // The flight ended, or never started
+    ended: action
+    aim: action
+  // The id it started for: until `start` runs, the frames of one that
+  // flew before leave a new one alone
+  state current = ""
+  state phase = 0
+  state at = 0
+  state squashAt = 0
+  // When the rise first took an end, 0 before it has one, and when its end
+  // last moved
+  state riseAt = 0
+  state riseMovedAt = 0
+  state landed = false
+  // Whether what it is measured from was laid out when it started
+  state grounded = false
+  // Where the copy is laid out: across the rows, its bottom at the field's
+  state left = 0
+  state right = 0
+  state bottom = 0
+  state fieldX = 0
+  state fieldRight = 0
+  state flierBottom = 0
+  state scale = 1
+  state slide = 0
+  state reach = 0
+  state narrow = 0
+  state shift = 0
+  state rise = 0
+  // A one-line balloon's corners, and how far a balloon's frame reaches
+  // below its body (`Balloon`'s `tailDepth`)
+  derive balloonRadius = (bodySize * 1.193359 + 20) / 2
+  derive tailDepth = balloonRadius / 20.14355 * 7.20089 + 0.5
+  derive motion = phase >= 3 ? "translate -exact-spring(141.759, 17.3503, 1), scale -exact-spring(310, 38, 2), opacity 200ms ease-in" : "none"
+  derive swellMotion = phase >= 4 ? "scale -exact-spring(320, 38, 2)" : "none"
+  derive narrowMotion = phase >= 3 ? "translate 200ms cubic-bezier(0.541951, 0, 0.58, 1)" : "none"
+  derive narrowed = phase >= 3 ? narrow : 0
+  // Measured once the send's commit is laid out, the field still holding
+  // the draft; the frames end a flight that found nothing to measure
+  task launch when flying != "" key=flying
+    change(start)
+  task frames when flying != "" and current == flying and phase > 0
+    every(frame, animate)
+  action start
+    current = flying
+    let page = frame(ground)
+    let shown = frame(rows)
+    let field = frame(pill)
+    left = shown.x - page.x
+    right = page.x + page.width - shown.x - shown.width
+    bottom = page.y + page.height - field.y - field.height
+    fieldX = field.x
+    fieldRight = field.x + field.width
+    // It shrinks less from a taller field: to 0.7 from one line, to 0.9
+    // from seven
+    scale = 0.7 + 0.2 * max(0, min(1, (field.height - 40.3333) / (6 * 40.3333)))
+    at = performanceNow()
+    rise = 0
+    slide = 0
+    riseAt = 0
+    riseMovedAt = 0
+    landed = false
+    grounded = not (page.unavailable or shown.unavailable or field.unavailable)
+    phase = 1
+  action animate
+    let stamp = performanceNow()
+    if phase == 1 and not grounded
+      phase = 0
+      handOff()
+      ended()
+    else if phase == 1
+      // The copy is laid out where the row's balloon will be, unseen: it is
+      // shown as the field, which it takes the draft from in the same frame
+      let flier = frame(`${name}-balloon`)
+      if not flier.unavailable
+        flierBottom = flier.y + flier.height
+        // It starts with its right side at the field's, as far left of the
+        // row's, and its surface's left side where the field's is
+        let sliding = fieldRight - flier.x - flier.width
+        slide = sliding
+        reach = fieldX - frame(`${name}-flight`).x - sliding
+        narrow = flier.x - fieldX + sliding
+        // From where the copy's text is laid out (the middle of a narrow
+        // balloon) to where the field's was
+        let words = frame(`${name}-balloon-text`)
+        shift = fieldX + 16 - sliding - (words.unavailable ? flier.x + 14 : words.x)
+        phase = 2
+        at = stamp
+        handOff()
+      else if stamp - at > 500
+        phase = 0
+        handOff()
+        ended()
+    else if phase == 2 and stamp - at >= 16
+      shift = 0
+      slide = 0
+      phase = 3
+      squashAt = stamp
+    else if phase >= 2 and stamp - at > 2500
+      phase = 0
+      ended()
+    else if phase >= 3 and stamp - squashAt >= 995
+      // The rise settles 935 ms in, the growth back 995 ms in
+      phase = 0
+      ended()
+    else if phase >= 3
+      if phase == 3 and stamp - squashAt >= 185
+        phase = 4
+      // The copy rises to where its row comes to rest. The rows scroll the
+      // row up from below their end, so it rests no lower than a last row's
+      // balloon: above the rows' padding and the row's own (14 and 2
+      // points). Rows too short to scroll leave the row in place. Both
+      // frames reach their tail's room below the body. The balloon reaches
+      // its row once the rise has run 300 ms, where its spring first crosses
+      // an end that held, and its end, the row itself in the port, has held
+      // still 100 ms: a row a scroll moves meanwhile is one the balloon,
+      // whose spring keeps its speed as its end moves, follows and reaches
+      // soon after it stops.
+      if stamp - squashAt >= 55
+        let shown = frame(rows)
+        let row = frame(`${landing}${flying}`)
+        let end = shown.y + shown.height - 16 + tailDepth
+        let resting = row.unavailable ? end : min(row.y + row.height, end)
+        if not shown.unavailable and max(resting - flierBottom - rise, rise - resting + flierBottom) > 0.5
+          rise = resting - flierBottom
+          riseMovedAt = stamp
+          if riseAt == 0
+            riseAt = stamp
+        else if not landed and riseAt > 0 and stamp - riseAt >= 300 and stamp - riseMovedAt >= 100 and not row.unavailable and row.y + row.height <= end + 0.5
+          landed = true
+          arrived()
+  view
+    if flying != "" and current == flying and phase >= 1
+      // Laid out as a row is, from the field's bottom, under the field's
+      // glass. While it is as wide as the field, a surface reaching from the
+      // field's edge fills it out: it slides right under the balloon,
+      // clipped inside the balloon's body, so its left edge comes to the
+      // balloon's. Both shrink about the balloon's right side with the row's
+      // scale, and grow back with the one inside it.
+      row id=`${name}-flight` testId=`${name}-flight` position="absolute" left=`calc(${left}px + ${marginLeft})` right=`calc(${right}px + ${marginRight})` bottom=bottom justify-content="flex-end" opacity=(phase == 1 ? 0 : (phase == 2 ? 0.6 : 1)) translate=`${slide}px ${rise}px` scale=(phase >= 3 ? scale : 1) transform-origin="100% 50%" transition=motion pointer-events="none"
+        row position="relative" flex=1 min-width=0 justify-content="flex-end" scale=(phase >= 4 ? 1 / scale : 1) transform-origin="100% 50%" transition=swellMotion
+          box position="absolute" left=reach top=0 bottom=0 right=20 overflow="hidden"
+            box position="absolute" inset=0 border-radius=balloonRadius class=Sent translate=`${narrowed}px 0px` transition=narrowMotion
+          box max-width="min(85%, calc(100% - 89.333333px))"
+            Balloon(body=body, labelledBy="", mine=true, tail=true, bodySize=bodySize, identifier=`${name}-balloon`, shift=shift, shiftMotion=narrowMotion, tailMotion="none", menu=false, aim=aim(flying, body), deleteGen=0, tailGrowing=false)
