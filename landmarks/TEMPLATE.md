@@ -48,7 +48,7 @@ It needs only what macOS ships (`curl`, `tar` and `sips`), downloads about 168 M
 
 ## Verified
 
-With the Exact commit in `exact.json`, in an app made from this template with `new.mjs`: `bun exact.mjs test web` passes, and after `bun exact.mjs web-build`, `bun test search.test.mjs` passes in Chromium. On an iPhone Duo simulator (iOS 27.1), folded and open, `bun exact.mjs test ios` passes; on an iPhone 18 Pro simulator (iOS 27.0) it passes all but the two tests that open at `/collections` (`QUEUE.md`). On macOS, `bun exact.mjs test macos` passes all but "Done in the landmark picker returns to the collection still being edited" (`QUEUE.md`). The Linux and Android builds have not been run.
+With the Exact commit in `exact.json`, in an app made from this template with `new.mjs`: `bun exact.mjs test web` passes, and after `bun exact.mjs web-build`, `bun test search.test.mjs` passes in Chromium. On an iPhone Duo simulator (iOS 27.1), folded and open, `bun exact.mjs test ios` passes, and open, so does `bun exact.mjs test ios --touch platform duo/open.test.contract`, which presses UIKit's own bar items where they stand; on an iPhone 18 Pro simulator (iOS 27.0) it passes all but the two tests that open at `/collections` (`QUEUE.md`). On macOS, `bun exact.mjs test macos` passes all but "Done in the landmark picker returns to the collection still being edited" (`QUEUE.md`). The Linux and Android builds have not been run.
 
 ## Needs
 
