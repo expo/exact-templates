@@ -60,12 +60,13 @@ describe('conversation storage', () => {
     expect(held.thread).toMatchObject({ draft: 'Half written' });
   });
 
-  test('a thread answers its first message and its replies, the oldest first', async () => {
+  test('a thread answers its first message and its replies, the oldest first, with its conversation\'s number', async () => {
     const memory = storage();
     await answer('command', ['send', 'alex', 'On my way', 'seed-5', 1000], {}, memory.api);
     await answer('command', ['send', 'alex', 'Not this one', '', 1001], {}, memory.api);
     await answer('command', ['receive', 'alex', 'Saved us a table', 'seed-5', 1002], {}, memory.api);
-    const rows = await answer('loadReplies', ['alex', 'seed-5'], {}, memory.api);
+    const { rows, serial } = await answer('loadReplies', ['alex', 'seed-5'], {}, memory.api);
+    expect(serial).toBe(3);
     expect(rows.map((row) => [row.id, row.body, row.reply])).toEqual([
       ['seed-5', 'Perfect. The little place on the corner?', ''],
       ['sent-1', 'On my way', 'seed-5'],
@@ -75,7 +76,7 @@ describe('conversation storage', () => {
     expect(rows.map((row) => [row.endsRun, row.quoted])).toEqual([[true, ''], [true, ''], [true, '']]);
     // Once its first message is deleted, its replies remain
     await answer('command', ['delete', 'alex', 'seed-5', '', 1003], {}, memory.api);
-    expect((await answer('loadReplies', ['alex', 'seed-5'], {}, memory.api)).map((row) => row.id)).toEqual(['sent-1', 'received-3']);
+    expect((await answer('loadReplies', ['alex', 'seed-5'], {}, memory.api)).rows.map((row) => row.id)).toEqual(['sent-1', 'received-3']);
   });
 
   test('a store saved before threads links each reply to the thread of the text it quotes, and drops draft replies, once', async () => {
@@ -335,6 +336,19 @@ describe('conversation storage', () => {
     expect(await answer('command', next.args, {}, memory.api)).toEqual({ id: 'sent-2', error: '' });
     // Once an answer asked after the reply has it, the answer shows alone
     expect(overlay('loadInbox', [0, 50], await list(memory), [{ ...write, answered: true }])).toBeUndefined();
+  });
+
+  test('a reply shows in its thread before it is saved, numbered after every send in flight in its conversation', async () => {
+    const memory = storage();
+    const outside = { id: 1, mutation: 'changed', source: 'command', args: ['send', 'priya', 'Not in the thread', '', 1_792_700_000_000], answered: false, keep() {} };
+    const inside = { ...outside, id: 2, mutation: 'replied', args: ['send', 'priya', 'It fits!', 'seed-1', 1_792_700_001_000] };
+    const shown = overlay('loadReplies', ['priya', 'seed-1'], await answer('loadReplies', ['priya', 'seed-1'], {}, memory.api), [outside, inside]);
+    expect(shown.serial).toBe(2);
+    expect(shown.rows.map((row) => [row.id, row.body, row.quoted, row.last])).toEqual([['seed-1', 'Morning! Did the package arrive?', '', false], ['sent-2', 'It fits!', '', true]]);
+    // Another thread shows none, and the saves take the numbers the rows were shown under
+    expect(overlay('loadReplies', ['priya', 'seed-2'], await answer('loadReplies', ['priya', 'seed-2'], {}, memory.api), [outside, inside])).toBeUndefined();
+    expect(await answer('command', outside.args, {}, memory.api)).toEqual({ id: 'sent-1', error: '' });
+    expect(await answer('command', inside.args, {}, memory.api)).toEqual({ id: 'sent-2', error: '' });
   });
 
   test('a conversation not in the list is refused without a write', async () => {

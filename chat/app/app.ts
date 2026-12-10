@@ -2,7 +2,7 @@ import type { Answer, Database, Overlay, Result, SQLCommand, SQLValue, Sources, 
 import {
   append, contacts, earlierMessages, foundMessage, kept, latestFirst, linkReplies, loadMore, message, parseCursor,
   present, searchLimit, seedConversation, seedStore, upgrade, viewing, windowOf,
-  type Conversation, type Message, type SavedMessage, type Search, type Store, type Thread, type Window,
+  type Conversation, type Message, type Replies, type SavedMessage, type Search, type Store, type Thread, type Window,
 } from './model';
 
 export const appId = 'com.example.chat';
@@ -35,7 +35,7 @@ const sources: Sources = {
     (start === '' && end === '' ? held(storage).get(contact) : undefined)
       ?? withDatabase(storage, (db): Promise<Window> => start === '' && end === '' ? latest(db, storage, contact) : transcript(db, contact, start, end)),
   loadReplies: ([contact, root], _store, storage): Promise<Result<'loadReplies'>> =>
-    withDatabase(storage, (db): Promise<Message[]> => replies(db, contact, root)),
+    withDatabase(storage, (db): Promise<Replies> => replies(db, contact, root)),
   searchMessages: async ([query], _store, storage): Promise<Result<'searchMessages'>> =>
     query.trim() === '' ? { query: '', threads: [], found: [] } : withDatabase(storage, (db): Promise<Search> => search(db, query.trim())),
   command: ([operation, contact, body, reply, at], _store, storage): Promise<Result<'command'>> =>
@@ -113,15 +113,18 @@ export const answer: Answer = (source, args, store, storage, native): ReturnType
  * A sent or received message shows in its conversation as soon as its command is dispatched, before the store has it,
  * under the id the command saves it with, so the transcript makes room for it at once (letting a sent balloon fly to
  * its row, and letting a received message replace a typing indicator in one scroll adjustment): in a transcript's
- * window that reaches the conversation's end, and as its conversation's latest message at the top of the list. A write
- * that failed is in no answer, so it goes when the answer asked after its reply comes.
+ * window that reaches the conversation's end, in its thread's replies, and as its conversation's latest message at the
+ * top of the list. A write that failed is in no answer, so it goes when the answer asked after its reply comes.
  */
 export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overlay> => {
   // The list's first page shows a send's conversation first; a later page leaves it where the store has it till then
-  if (source !== 'loadTranscript' && (source !== 'loadInbox' || args[0] !== 0)) {
+  if (source !== 'loadTranscript' && source !== 'loadReplies' && (source !== 'loadInbox' || args[0] !== 0)) {
     return undefined;
   }
   const part = source === 'loadTranscript' ? answer as Window : undefined;
+  const thread = source === 'loadReplies' ? answer as Replies : undefined;
+  // The conversation asked about, whose sends in flight take the numbers after its newest saved message
+  const asked = part ?? (thread === undefined ? undefined : { ...thread, contact: String(args[0]) });
   const pending = new Map<string, { serial: number; sent: SavedMessage[] }>();
   for (const write of writes) {
     if (write.answered || write.source !== 'command') {
@@ -133,10 +136,10 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     }
     // Both sends and receives take the next number and render immediately in the commit that dispatches them,
     // so hiding a typing indicator and showing a received message land in one atomic scroll adjustment.
-    const shown = pending.get(contact) ?? { serial: part?.contact === contact ? part.serial : 0, sent: [] };
+    const shown = pending.get(contact) ?? { serial: asked?.contact === contact ? asked.serial : 0, sent: [] };
     shown.serial += 1;
     const mine = operation === 'send';
-    const quoted = reply === '' ? '' : part?.rows.find((row): boolean => row.id === reply)?.body ?? '';
+    const quoted = reply === '' ? '' : asked?.rows.find((row): boolean => row.id === reply)?.body ?? '';
     shown.sent.push({ ...message(`${mine ? 'sent' : 'received'}-${shown.serial}`, body, mine, at, reply), quoted });
     pending.set(contact, shown);
   }
@@ -147,6 +150,15 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
       return undefined;
     }
     return { ...part, serial: shown.serial, rows: part.hasLater ? part.rows : shown.sent.reduce(append, part.rows) } as never;
+  }
+  if (thread !== undefined) {
+    // A thread shows the sends in flight that reply in it
+    const shown = pending.get(String(args[0]));
+    const sent = shown?.sent.filter((item): boolean => item.reply === args[1]) ?? [];
+    if (shown === undefined || sent.length === 0) {
+      return undefined;
+    }
+    return { serial: shown.serial, rows: sent.reduce(append, thread.rows) } as never;
   }
   const threads = answer as Thread[];
   if (!threads.some((thread): boolean => (pending.get(thread.id)?.sent.length ?? 0) > 0)) {
@@ -435,10 +447,11 @@ function placed([position, id, body, mine, at, reply, quoted, receipt, readAt]: 
  * The thread `root` begins in `contact`'s conversation, as its replies' transcript shows it: its first message, where
  * it is kept, then its latest `kept` replies, the oldest first.
  */
-async function replies(db: Database, contact: string, root: string): Promise<Message[]> {
+async function replies(db: Database, contact: string, root: string): Promise<Replies> {
+  const found = await db.query('SELECT serial FROM conversations WHERE id = ?', [contact]);
   const first = await messages(db, contact, ' AND id = ?', [root], 'ASC', 1);
   const later = await messages(db, contact, " AND reply = ? AND reply != ''", [root], 'DESC', kept);
-  return present([...first, ...later.reverse()]);
+  return { rows: present([...first, ...later.reverse()]), serial: Number(found.rows[0]?.[0] ?? 0) };
 }
 
 /**

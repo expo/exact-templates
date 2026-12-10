@@ -83,6 +83,12 @@ export interface Window {
   laterStart: string;
 }
 
+/** A thread as its replies' transcript shows it (`loadReplies`), and its conversation's `serial`, as a `Window` holds it. */
+export interface Replies {
+  rows: Message[];
+  serial: number;
+}
+
 /** Every conversation, by its contact's `id`, as the files of earlier versions saved it, which the store imports once. */
 export interface Store {
   version: 2;

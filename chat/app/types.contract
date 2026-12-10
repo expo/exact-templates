@@ -48,6 +48,12 @@ shape Window
   later: string
   laterStart: string
 
+// A thread as its replies' transcript shows it, and the number its
+// conversation's newest message was saved under, which a send in it counts on
+shape Replies
+  rows: Message[]
+  serial: number
+
 // A message chosen to share, its text kept as it is chosen
 shape ChosenMessage
   id: string
