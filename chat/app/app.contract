@@ -7,7 +7,10 @@ use EmptyState from "exact:content"
 // The conversation is pushed over the list of conversations, so it has the
 // platform's Back. A wide window (an iPad, the iPhone Duo open) shows
 // the list beside it, its rows links so the split marks the open one selected.
-routes nav
+// A launch no link named opens in the conversation the app was left in, from
+// its first frame, as the platform's chat restores the screen it was on; a
+// web page keeps its address
+routes nav launch=(leftOpen and selected != "" ? path("thread", selected) : "")
   inbox "/"
     thread "/conversations/:id"
 
@@ -85,7 +88,7 @@ component ExactChat
   // The conversation last opened, kept across launches. Beside the list one
   // is always selected: this one, else the newest. A phone opens at the list,
   // or in this conversation when it was open as the app was last left
-  // (`leftOpen`), as the platform's chat restores the screen it was on
+  // (`leftOpen`), which `routes`' `launch=` reads before the first frame
   state selected = "" persist
   state leftOpen = false persist
   resource viewport = exactViewport() as shape Viewport
@@ -542,8 +545,9 @@ component ExactChat
     pull = 0
     dragging = false
     nav = back(nav)
-  // Beside the list, nothing selected (at launch, or as a Duo unfolds into
-  // two columns): the conversation last opened, else the newest. The app
+  // Beside the list, nothing selected (a launch left at the list, a web page
+  // at its root, or a Duo unfolding into two columns): the conversation last
+  // opened, else the newest. The app
   // opens one at 840 px on the web (where the web host splits), at 900 points
   // elsewhere (above an iPhone 18 Pro's 874-point landscape so phones stay
   // collapsed), or whenever the viewport splits across two horizontal

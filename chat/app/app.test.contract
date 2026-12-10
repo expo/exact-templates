@@ -270,14 +270,14 @@ test "a phone opens at the list"
   expect state openId == ""
   expect tree has "conversation-alex"
 
-test "a phone reopens the conversation it was left in, and the list once it went Back"
+test "a phone reopens the conversation it was left in from its first frame, and the list once it went Back"
   size 402x874
   clock data
   clock settle
   tap "conversation-jordan"
   clock settle
   reload
-  clock +1
+  expect state openId == "jordan"
   clock data
   clock settle
   expect state openId == "jordan"
@@ -285,6 +285,7 @@ test "a phone reopens the conversation it was left in, and the list once it went
   clock settle
   expect tree has "conversation-alex"
   reload
+  expect state openId == ""
   clock +1
   clock data
   clock settle
