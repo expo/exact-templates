@@ -699,11 +699,15 @@ component ExactChat
               // it, the keys' region too, and held where it was; the thread's
               // first message and its replies, the latest above the composer,
               // which writes the reply. Its rows line up with the
-              // transcript's. A tap beside them closes it. It takes the top
-              // band back, as the transcript, a scroller, reaches under the
-              // bar unasked, so the blur covers what shows through the bar.
+              // transcript's. A tap beside them closes it. It takes the bands
+              // the conversation clears: the top, as the transcript, a
+              // scroller, reaches under the bar unasked, so the blur covers
+              // what shows through the bar; and the sides (an iPhone Duo's
+              // side strip, a split's sidebar), so it reaches the screen's
+              // edges. It pads its sides by how far they reach past the
+              // conversation's, so its rows stay where the transcript's are.
               if threadRoot != ""
-                column id="reply-thread" testId="reply-thread" -exact-safe-area-ignore="container top" position="absolute" left=0 right=0 top=0 bottom=0 display="flex" flex-direction="column" background-color="light-dark(rgba(255, 255, 255, 0.6), rgba(0, 0, 0, 0.4))" backdrop-filter="blur(10px)"
+                column id="reply-thread" testId="reply-thread" -exact-safe-area-ignore="container top left right" position="absolute" left=0 right=0 top=0 bottom=0 padding-left="calc(var(--exact-safe-area-inset-left) - var(--route-safe-left))" padding-right="calc(var(--exact-safe-area-inset-right) - var(--route-safe-right))" display="flex" flex-direction="column" background-color="light-dark(rgba(255, 255, 255, 0.6), rgba(0, 0, 0, 0.4))" backdrop-filter="blur(10px)"
                   list id="thread-rows" testId="thread-rows" appearance="none" virtualized=true press=closeThread scroll-start="end" align-content="end" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A reply's row shows once its flight reaches it
                     for m in threadRows key=m.id
