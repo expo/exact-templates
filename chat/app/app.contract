@@ -1,6 +1,6 @@
-use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity, Replies from "./types.contract"
+use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
-use Composer, ThreadComposer, ChoiceBar from "./composer.contract"
+use Composer, ChoiceBar from "./composer.contract"
 use SendFlight from "./flight.contract"
 use EmptyState from "exact:content"
 
@@ -21,20 +21,16 @@ component ExactChat
   state editing = ""
   state editedDraft = ""
   state submitted = ""
-  // The thread open over the conversation, and the reply being written in it
+  // The thread open over the transcript, and the reply the composer writes
+  // in it while it is open
   state threadRoot = ""
   state threadDraft = ""
   state threadSubmitted = ""
-  state threadFocused = false
   // A reply's flight in the thread (`SendFlight`): the id it flies to, ""
   // while none flies, its text, and whether it reached its row
   state threadFlying = ""
   state threadFlightBody = ""
   state threadArrived = false
-  // How far the composer's pill docks from the bottom of the conversation,
-  // where the thread's field docks too; -1 before a thread opens or where
-  // the composer is not shown (the field then clears the safe area)
-  state threadDock = -1
   state typing = false
   // The list's search: the conversations whose name matches (`shown`), then the messages whose text does (`matches`)
   state query = ""
@@ -157,6 +153,7 @@ component ExactChat
   derive receiptId = atEnd ? match loaded.slice(answered).filter(m => m.receipt != "" or now - m.at >= 1130).at(-1) { case some(m) => m.id, case none => "" } : ""
   derive awaitingReceipt = atEnd and loaded.filter(m => m.mine and m.receipt == "" and now - m.at < 2000).length > 0
   derive sendError = match changed { case some(c) => c.error, case none => "" }
+  derive replyError = match replied { case some(c) => c.error, case none => "" }
   // While a send flies to the end of the transcript, the row before it keeps
   // its tail: a balloon's tail leaves when one from its side lies below it,
   // and the sent one lies there once it reaches its row
@@ -184,7 +181,8 @@ component ExactChat
     bodySize = height
   action began
     composerFocused = true
-    keysReveal()
+    if threadRoot == ""
+      keysReveal()
   // The newest message comes up with the keys, the latest shown again where
   // the reader had scrolled away from them. A send flying in owns the scroll
   // that shows it (`send`, `animate`): the keys' scroll waits for it to land
@@ -367,30 +365,42 @@ component ExactChat
   // which begins with the first message replied to
   action replyTo(root: string)
     openThread(root)
-    focus("thread-composer")
+    focus("composer")
   action replySelected
     replyTo(match loaded.filter(m => m.id == selectedId).at(0) { case some(m) => (m.reply != "" ? m.reply : m.id), case none => selectedId })
-  // A thread opens over the conversation, which stays where it was beneath it:
-  // a reply's quote opens it to read
+  // A thread opens over the transcript, which stays where it was beneath it:
+  // a reply's quote opens it to read. A send still flying in the
+  // conversation lands at once, beneath it.
   action openThread(root: string)
-    let page = frame("conversation")
-    let pill = frame("composer-pill")
-    threadDock = page.unavailable or pill.unavailable ? -1 : page.y + page.height - pill.y - pill.height
+    if flying != ""
+      handOff()
+      flying = ""
     threadRoot = root
     threadDraft = ""
-    showModal("reply-thread")
+  // A reply still flying lands at once as the thread closes
   action closeThread
-    close("reply-thread")
+    if threadFlying != ""
+      threadHandOff()
+      threadFlying = ""
     threadRoot = ""
-  // The person dismissed the thread (`cancel`): it is already closing
-  action threadDismissed
-    threadRoot = ""
-  action editThread(value: string)
-    threadDraft = value
-  action threadBegan
-    threadFocused = true
-  action threadEnded
-    threadFocused = false
+  // Escape closes the thread, from the composer or anywhere in the
+  // conversation
+  action conversationKey(key: string)
+    if key == "Escape" and threadRoot != ""
+      closeThread()
+      preventDefault()
+  // The composer writes the open thread's reply, or else the conversation's
+  // message
+  action composerEdited(value: string)
+    if threadRoot != ""
+      threadDraft = value
+    else
+      edit(value)
+  action composerSent
+    if threadRoot != ""
+      sendInThread()
+    else
+      send()
   // A reply flies to its row in the thread as a send does in the
   // conversation: the data module's overlay shows the row from this commit,
   // under the id the send saves it with, and the field gives up its draft as
@@ -490,6 +500,7 @@ component ExactChat
     typing = false
     flying = ""
     arrivedId = ""
+    closeThread()
     // Beside the list a row swaps the open conversation, where a push would stack it
     let was = top(nav).id
     let next = top(nav).name == "thread" and url.startsWith("/conversations/") ? replace(nav, url) : go(nav, url)
@@ -526,6 +537,7 @@ component ExactChat
       leftOpen = true
   action back
     keysEnded()
+    closeThread()
     leftOpen = false
     pull = 0
     dragging = false
@@ -589,7 +601,7 @@ component ExactChat
           // bar, which the iPhone Duo's closed screen moves into its side
           // strip: the contact, a control with its avatar, is the bar's title,
           // and Options its trailing item.
-          column id="conversation" navigationKey=`${entry.id}` -exact-safe-area-ignore="container bottom" -exact-preserves-superview-layout-margins="true" --route-safe-left="var(--exact-safe-area-inset-left)" --route-safe-right="var(--exact-safe-area-inset-right)" --route-margin-left=(platform == "ios" or platform == "macos" or platform == "tvos" ? "var(--exact-layout-margins-inset-left, calc(16px + var(--exact-safe-area-inset-left)))" : "calc(16px + var(--exact-safe-area-inset-left))") --route-margin-right=(platform == "ios" or platform == "macos" or platform == "tvos" ? "var(--exact-layout-margins-inset-right, calc(16px + var(--exact-safe-area-inset-right)))" : "calc(16px + var(--exact-safe-area-inset-right))") --route-dock-bottom=(platform == "android" ? "calc(16px + var(--exact-safe-area-inset-bottom))" : "max(16px, min(28px, calc(var(--exact-safe-area-inset-bottom) * 12)))") position="absolute" inset=0 class=Canvas
+          column id="conversation" navigationKey=`${entry.id}` key=conversationKey -exact-safe-area-ignore="container bottom" -exact-preserves-superview-layout-margins="true" --route-safe-left="var(--exact-safe-area-inset-left)" --route-safe-right="var(--exact-safe-area-inset-right)" --route-margin-left=(platform == "ios" or platform == "macos" or platform == "tvos" ? "var(--exact-layout-margins-inset-left, calc(16px + var(--exact-safe-area-inset-left)))" : "calc(16px + var(--exact-safe-area-inset-left))") --route-margin-right=(platform == "ios" or platform == "macos" or platform == "tvos" ? "var(--exact-layout-margins-inset-right, calc(16px + var(--exact-safe-area-inset-right)))" : "calc(16px + var(--exact-safe-area-inset-right))") --route-dock-bottom=(platform == "android" ? "calc(16px + var(--exact-safe-area-inset-bottom))" : "max(16px, min(28px, calc(var(--exact-safe-area-inset-bottom) * 12)))") position="absolute" inset=0 class=Canvas
             header display="flex" align-items="center" padding-top="calc(6px + var(--exact-safe-area-inset-top))" padding-bottom=6 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)"
               button press=contactPressed contextPopover="contact-menu" testId="contact" display="flex" align-items="center" gap=8
                 // Its fill written here as well as by its class: the compiler
@@ -607,49 +619,67 @@ component ExactChat
               else
                 button press=menuOpened popovertarget="conversation-menu" aria-label="Conversation options" testId="options" margin-left="auto"
                   image "symbol:more"
-            // Each conversation its own transcript: another's rows, whose ids
-            // repeat, would move from where these were
-            for open in [entry.params.id] key=open
-              // The margin above the reader is as far as a fling of 10,000
-              // points a second glides (UIKit glides about half a second of
-              // a fling's speed), so a fling goes on as older messages land;
-              // one that would reach the first loaded row stops there. A row
-              // not yet measured is laid out at a row's least height, a
-              // one-line balloon inside a run (its body and 2 points above and
-              // below) or the typing indicator's 48 points, so measuring a row
-              // only grows it: one measured smaller than its estimate cuts a
-              // smooth scroll short (`QUEUE.md`), such as the send's to a new
-              // one-line row. On iOS a drag in it takes the composer's keys
-              // down from the top of the bar under it, the field and +
-              // (`-exact-keyboard-dismiss-padding`,
-              // `barContent`), and other keys (the list's search) from their
-              // own edge
-              // Off iOS the host takes a pan before it sees its direction (the web
-              // glue, AppKit), and would cancel a mark's press while choosing: only
-              // iOS's transcript has the drag until those honour `touch-action`
-              // (the template's queue)
-              if platform != "ios"
-                list id="transcript" testId="transcript" appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
-                  // A row that leaves (a deleted message, the typing
-                  // indicator) fades; on iOS it and the rows the removal moves
-                  // ride to their places (LLP 1010 §6.12)
-                  for message in transcript key=message.id
-                    column -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
-                      if message.id == "typing"
-                        Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
-                      else
-                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
-              else
-                list id="transcript" testId="transcript" appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
-                  // A row that leaves (a deleted message, the typing
-                  // indicator) fades; on iOS it and the rows the removal moves
-                  // ride to their places (LLP 1010 §6.12)
-                  for message in transcript key=message.id
-                    column -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
-                      if message.id == "typing"
-                        Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
-                      else
-                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+            // The transcript, and a reply's thread over it
+            box position="relative" flex=1 min-height=0 display="flex" flex-direction="column"
+              // Each conversation its own transcript: another's rows, whose ids
+              // repeat, would move from where these were
+              for open in [entry.params.id] key=open
+                // The margin above the reader is as far as a fling of 10,000
+                // points a second glides (UIKit glides about half a second of
+                // a fling's speed), so a fling goes on as older messages land;
+                // one that would reach the first loaded row stops there. A row
+                // not yet measured is laid out at a row's least height, a
+                // one-line balloon inside a run (its body and 2 points above and
+                // below) or the typing indicator's 48 points, so measuring a row
+                // only grows it: one measured smaller than its estimate cuts a
+                // smooth scroll short (`QUEUE.md`), such as the send's to a new
+                // one-line row. On iOS a drag in it takes the composer's keys
+                // down from the top of the bar under it, the field and +
+                // (`-exact-keyboard-dismiss-padding`,
+                // `barContent`), and other keys (the list's search) from their
+                // own edge
+                // Off iOS the host takes a pan before it sees its direction (the web
+                // glue, AppKit), and would cancel a mark's press while choosing: only
+                // iOS's transcript has the drag until those honour `touch-action`
+                // (the template's queue)
+                if platform != "ios"
+                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                    // A row that leaves (a deleted message, the typing
+                    // indicator) fades; on iOS it and the rows the removal moves
+                    // ride to their places (LLP 1010 §6.12)
+                    for message in transcript key=message.id
+                      column -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
+                        if message.id == "typing"
+                          Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
+                        else
+                          MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+                else
+                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                    // A row that leaves (a deleted message, the typing
+                    // indicator) fades; on iOS it and the rows the removal moves
+                    // ride to their places (LLP 1010 §6.12)
+                    for message in transcript key=message.id
+                      column -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
+                        if message.id == "typing"
+                          Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
+                        else
+                          MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+              // A reply's thread, over the transcript as the platform's
+              // replies show one: the transcript blurred and washed behind
+              // it, the keys' region too, and held where it was; the thread's
+              // first message and its replies, the latest above the composer,
+              // which writes the reply. Its rows line up with the
+              // transcript's. A tap beside them closes it. It takes the top
+              // band back, as the transcript, a scroller, reaches under the
+              // bar unasked, so the blur covers what shows through the bar.
+              if threadRoot != ""
+                column id="reply-thread" testId="reply-thread" -exact-safe-area-ignore="container top" position="absolute" left=0 right=0 top=0 bottom=0 display="flex" flex-direction="column" background-color="light-dark(rgba(255, 255, 255, 0.6), rgba(0, 0, 0, 0.4))" backdrop-filter="blur(10px)"
+                  list id="thread-rows" testId="thread-rows" appearance="none" virtualized=true press=closeThread scroll-start="end" align-content="end" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                    // A reply's row shows once its flight reaches it
+                    for m in threadRows key=m.id
+                      row testId=`thread-row-${m.id}` justify-content=(m.mine ? "flex-end" : "flex-start") padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=2 padding-bottom=(m.endsRun and not m.last ? 8 : 2) box-sizing="border-box"
+                        box max-width=`min(85%, calc(100% - ${balloonRoom()}px))` opacity=(threadFlying == m.id ? 0 : 1)
+                          Balloon(body=m.body, labelledBy="", mine=m.mine, tail=(m.endsRun or m.id == threadHeldTail), bodySize=bodySize, identifier=`thread-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
             if failed(recent)
               text "The saved conversation could not be read. Use Conversation options to reset it." testId="load-error" color="-exact-system-red" font="-exact-footnote" padding=16 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)"
             // The bottom edge of the box the flight is placed in, which the
@@ -657,10 +687,11 @@ component ExactChat
             // window beside the list
             box id="flight-ground" position="absolute" left=0 right=0 bottom=0 height=0 pointer-events="none" aria-hidden=true
             SendFlight(flying=flying, body=flightBody, bodySize=bodySize, ground="flight-ground", rows="transcript", landing="bubble-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="send", handOff=handOff, arrived=flightLanded, ended=flightEnded, aim=aim)
+            SendFlight(flying=threadFlying, body=threadFlightBody, bodySize=bodySize, ground="flight-ground", rows="thread-rows", landing="thread-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="thread", handOff=threadHandOff, arrived=threadLanded, ended=threadFlightEnded, aim=aim)
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              Composer(draft=draft, busy=pending(changed), maximumHeight=composerHeight, error=sendError, edit=edit, keysUp=(viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=send, menuOpened=menuOpened)
+              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keysUp=(viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=menuOpened)
         if entry.name == "inbox"
           // Its ground is the platform's: beside the conversation, UIKit's
           // sidebar, from the first frame, before its rows have loaded
@@ -808,30 +839,6 @@ component ExactChat
           text (chosen.length == 1 ? "Delete Message" : `Delete ${chosen.length} Messages`)
         button commandfor="delete-messages" command="close" testId="cancel-delete"
           text "Cancel"
-      // A reply's thread, over the conversation as the platform's replies
-      // show one: the conversation blurred behind it, the thread's first
-      // message and its replies, the latest above a field of its own. A tap
-      // beside them closes it, and the conversation is where it was.
-      dialog id="reply-thread" testId="reply-thread" cancel=threadDismissed width="100%" height="100%" max-width="100%" max-height="100%" margin=0 padding=0 border-width=0 box-sizing="border-box" background-color="transparent" display="flex" flex-direction="column"
-        // The window beneath is blurred and washed, the keys' region too;
-        // the dialog holds only the rows and the field
-        ::backdrop
-          background-color="light-dark(rgba(255, 255, 255, 0.6), rgba(0, 0, 0, 0.4))"
-          backdrop-filter="blur(10px)"
-        // Its rows and field keep clear of the window's safe area (a side
-        // strip), which only this box reads in the top layer
-        column position="relative" flex=1 min-height=0 display="flex" flex-direction="column" padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)" padding-bottom=(threadFocused and viewport.keyboardHeight > 0 ? "0px" : (threadDock >= 0 ? `${threadDock}px` : "var(--exact-safe-area-inset-bottom)"))
-          list id="thread-rows" testId="thread-rows" appearance="none" virtualized=true press=closeThread scroll-start="end" align-content="end" flex=1 min-height=0 padding-top="calc(16px + var(--exact-safe-area-inset-top))" padding-bottom=14 scroll-padding-bottom=14
-            // A reply's row shows once its flight reaches it
-            for m in threadRows key=m.id
-              row testId=`thread-row-${m.id}` justify-content=(m.mine ? "flex-end" : "flex-start") padding-left=16 padding-right=16 padding-top=2 padding-bottom=(m.endsRun and not m.last ? 8 : 2)
-                box max-width="min(85%, calc(100% - 89.333333px))" opacity=(threadFlying == m.id ? 0 : 1)
-                  Balloon(body=m.body, labelledBy="", mine=m.mine, tail=(m.endsRun or m.id == threadHeldTail), bodySize=bodySize, identifier=`thread-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
-          // A reply flies from the field to its row as a send does in the
-          // conversation, and the thread stays open to write the next
-          box id="thread-flight-ground" position="absolute" left=0 right=0 bottom=0 height=0 pointer-events="none" aria-hidden=true
-          SendFlight(flying=threadFlying, body=threadFlightBody, bodySize=bodySize, ground="thread-flight-ground", rows="thread-rows", landing="thread-", pill="thread-composer-pill", marginLeft="16px", marginRight="16px", name="thread", handOff=threadHandOff, arrived=threadLanded, ended=threadFlightEnded, aim=aim)
-          ThreadComposer(draft=threadDraft, busy=pending(replied), maximumHeight=composerHeight, error=(match replied { case some(c) => c.error, case none => "" }), edit=editThread, keysUp=(threadFocused and viewport.keyboardHeight > 0), began=threadBegan, ended=threadEnded, send=sendInThread)
 
 // A conversation in the list. The avatar sits in the row's leading padding,
 // where a list cell's image sits, so the platform's line under the row starts
