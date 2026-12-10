@@ -1,4 +1,4 @@
-use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity from "./types.contract"
+use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity, Replies from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
 use Composer, ThreadComposer, ChoiceBar from "./composer.contract"
 use EmptyState from "exact:content"
@@ -134,9 +134,10 @@ component ExactChat
   resource peekRows = loadTranscript(peeked, "", "") when peeked != "" as shape Window else empty() transient
   // The conversations and messages a search finds, the most recent first
   resource matches = searchMessages(query.trim()) as shape Search else empty() transient
-  resource replyRows = loadReplies(openId, threadRoot) when threadRoot != "" as shape Message[] else empty() transient
-  mutation changed as shape Change queue refreshes inbox, moreThreads, recent, window, peekRows, matches, replyRows then afterChange
-  mutation replied as shape Change queue refreshes inbox, recent, window, replyRows
+  resource replies = loadReplies(openId, threadRoot) when threadRoot != "" as shape Replies else empty() transient
+  derive replyRows = replies.rows
+  mutation changed as shape Change queue refreshes inbox, moreThreads, recent, window, peekRows, matches, replies then afterChange
+  mutation replied as shape Change queue refreshes inbox, recent, window, replies
   mutation drafted as shape Change queue refreshes inbox
   derive openId = top(nav).name == "thread" ? top(nav).params.id : ""
   // How far the transcript's drag has moved its balloons, in the conversation it began in (`timeTravel`)
