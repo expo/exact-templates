@@ -128,13 +128,109 @@ test "Search finds landmarks within Home and Back from a result keeps the query"
   expect tree has "route-map"
   expect state visitDepth == 2
 
-test "The map reaches its route's edges, under the bars, the sidebar and the home indicator"
+test "Show Badges opens the earned badges above its button, and Hide Badges closes them"
+  at "/landmarks"
+  clock settle
+  expect tree missing "badge-1001"
+  tap "toggle-badges"
+  clock settle
+  expect tree has "badge-1001"
+  expect layout "badge-1001" bottom <= layout "toggle-badges" top
+  tap "toggle-badges"
+  clock settle
+  expect tree missing "badge-1001"
+
+test "The map fills its route, and its badges stand inside it"
   at "/map"
   clock settle
-  expect layout "map" top == layout "route-map" top
-  expect layout "map" right == layout "route-map" right
-  expect layout "map" bottom == layout "route-map" bottom
-  expect layout "map" left == layout "route-map" left
+  expect layout "map" top == layout "route-map" top within 1
+  expect layout "map" right == layout "route-map" right within 1
+  expect layout "map" bottom == layout "route-map" bottom within 1
+  expect layout "map" left == layout "route-map" left within 1
+  expect layout "toggle-badges" right <= layout "route-map" right - 16
+  expect layout "toggle-badges" bottom <= layout "route-map" bottom - 16
+
+// The route spans the full screen so UIKit passes safeAreaInsets to MKMapView; badges clear the home indicator
+test "On an iPhone the map route spans the screen, and its badges stand above the home indicator" on ios
+  at "/map"
+  clock settle
+  expect layout "route-map" top == layout "app" top within 1
+  expect layout "route-map" left == layout "app" left within 1
+  expect layout "route-map" right == layout "app" right within 1
+  expect layout "route-map" bottom == layout "app" bottom within 1
+  expect layout "route-map" bottom >= layout "toggle-badges" bottom + 36
+
+test "Landmarks lays out its hero, continent strips, and badges cleanly inside the route"
+  at "/landmarks"
+  clock settle
+  expect layout "featured" top == layout "landmarks-scroll" top within 1
+  expect layout "featured" left == layout "landmarks-scroll" left within 1
+  expect layout "featured" right == layout "landmarks-scroll" right within 1
+  expect layout "featured-image" top == layout "featured" top within 1
+  expect layout "featured-image" right == layout "featured" right within 1
+  expect layout "featured-image" bottom == layout "featured" bottom within 1
+  expect layout "featured-image" left == layout "featured" left within 1
+  expect layout "strip-Asia" left == layout "landmarks-scroll" left within 1
+  expect layout "strip-Asia" right == layout "landmarks-scroll" right within 1
+  expect layout "strip-Asia" top >= layout "featured" bottom
+  expect layout "card-1016" left >= layout "strip-Asia" left + 16
+  expect layout "toggle-badges" right <= layout "route-landmarks" right - 16
+  expect layout "toggle-badges" bottom <= layout "route-landmarks" bottom - 16
+
+test "Landmark detail and its inspector lay out hero, text, and info sections inside their routes"
+  at "/landmark/1016"
+  clock settle
+  expect layout "detail-hero" top == layout "detail-scroll" top within 1
+  expect layout "detail-hero" left == layout "detail-scroll" left within 1
+  expect layout "detail-hero" right == layout "detail-scroll" right within 1
+  expect layout "detail-hero" height >= 120
+  expect layout "detail-name" top >= layout "detail-hero" bottom
+  expect layout "detail-name" left >= layout "detail-scroll" left + 16
+  expect layout "detail-name" right <= layout "detail-scroll" right - 16
+  expect layout "detail-description" top >= layout "detail-name" bottom
+  expect layout "detail-description" left == layout "detail-name" left within 1
+  expect layout "detail-description" right <= layout "detail-scroll" right - 16
+  tap "info"
+  clock settle
+  expect layout "segments" left >= layout "route-info" left
+  expect layout "segments" right <= layout "route-info" right
+  expect layout "info-mapview" top >= layout "segments" bottom
+  expect layout "info-mapview" left >= layout "route-info" left
+  expect layout "info-mapview" right <= layout "route-info" right
+
+test "Collections and a collection's display view keep their strips and grids clear of the edges"
+  at "/collections"
+  clock settle
+  expect layout "strip-favorites" left == layout "collections-scroll" left within 1
+  expect layout "strip-favorites" right == layout "collections-scroll" right within 1
+  expect layout "collections-grid" top >= layout "strip-favorites" bottom
+  expect layout "collections-grid" left == layout "collections-scroll" left within 1
+  expect layout "collections-grid" right == layout "collections-scroll" right within 1
+  expect layout "toggle-badges" right <= layout "route-collections" right - 16
+  expect layout "toggle-badges" bottom <= layout "route-collections" bottom - 16
+  tap "collection-1002"
+  clock settle
+  expect layout "collection-name" left >= layout "collection-scroll" left + 16
+  expect layout "collection-name" right <= layout "collection-scroll" right - 16
+  expect layout "tile-1016" top >= layout "collection-name" bottom
+  expect layout "tile-1016" left >= layout "collection-scroll" left + 16
+  expect layout "tile-1016" right <= layout "collection-scroll" right - 16
+
+test "Collection editing keeps its fields and landmark grid clear of the edges" on ios, web
+  at "/collection/1002"
+  clock settle
+  tap "edit-collection"
+  clock settle
+  expect layout "edit-name" left >= layout "collection-scroll" left + 16
+  expect layout "edit-name" right <= layout "collection-scroll" right - 16
+  expect layout "edit-description" top >= layout "edit-name" bottom
+  expect layout "edit-description" left >= layout "collection-scroll" left + 16
+  expect layout "edit-description" right <= layout "collection-scroll" right - 16
+  expect layout "edit-landmarks" top >= layout "edit-description" bottom
+  expect layout "edit-landmarks" left >= layout "collection-scroll" left + 16
+  expect layout "edit-landmarks" right <= layout "collection-scroll" right - 16
+  expect layout "select-landmarks" top == layout "edit-landmarks" top + 20 within 1
+  expect layout "tile-1016" top == layout "select-landmarks" bottom + 20 within 1
 
 test "A search result opens over the selected page, which Back from it keeps" on web
   size 1200x800
@@ -229,12 +325,59 @@ test "A landmark dropped on a collection joins it, and one it holds is refused" 
   tap "collection-1003" drop item "x-exact/landmark" "1016" refused
   tap "collection-1003" drop text "Mount Fuji" refused
 
-test "A landmark dropped on the Favorites strip joins Favorites once" on ios, macos, web
+// At this size the strip's middle is past the first card's middle and before the second's
+test "A landmark over Favorites opens a gap where it would land, and dropped there joins Favorites there" on ios, macos, web
+  size 390x844
   at "/collections"
   clock settle
-  tap "drop-favorites" drop item "x-exact/landmark" "1018"
+  tap "drop-favorites" dragenter item "x-exact/landmark" "1018"
   clock settle
-  tap "drop-favorites" drop item "x-exact/landmark" "1018" refused
+  expect state favoriteBefore == "1021"
+  expect tree has "strip-favorites-gap"
+  tap "drop-favorites" drop item "x-exact/landmark" "1018"
+  expect state favoriteGap == -1
+  expect tree missing "strip-favorites-gap"
+  expect state cols.0 .landmarkIds.1 == "1018"
+  clock data
+  expect state cols.0 .landmarkIds.0 == "1001"
+  expect state cols.0 .landmarkIds.1 == "1018"
+  expect state cols.0 .landmarkIds.2 == "1021"
+
+test "A landmark that leaves Favorites closes its gap" on ios, macos, web
+  size 390x844
+  at "/collections"
+  clock settle
+  tap "drop-favorites" dragenter item "x-exact/landmark" "1018"
+  clock settle
+  expect tree has "strip-favorites-gap"
+  tap "collection-1003" dragenter item "x-exact/landmark" "1018"
+  clock settle
+  expect state favoriteGap == -1
+  expect tree missing "strip-favorites-gap"
+
+// From the first card's middle to the second's right half, back and there again: the gap is before the third card
+// only if the lifted card has left its place, and it follows the pointer back; the first favorite becomes the second
+test "A favorite dragged within Favorites leaves its place, and moves to the gap" on web
+  size 600x844
+  at "/collections"
+  clock settle
+  tap "card-1001" drag 284 0 mouse over 400 during "expect state favoriteBefore == \"1007\"" then -300 0 over 400 during "expect state favoriteBefore == \"1021\"" then 300 0 over 400 hold 200 during "expect state favoriteBefore == \"1007\""
+  clock data
+  expect state cols.0 .landmarkIds.0 == "1021"
+  expect state cols.0 .landmarkIds.1 == "1001"
+  expect state cols.0 .landmarkIds.2 == "1007"
+  expect state lifted == []
+
+test "A favorite dropped on Favorites moves to where it is dropped" on ios, macos, web
+  size 390x844
+  at "/collections"
+  clock settle
+  tap "drop-favorites" drop item "x-exact/landmark" "1012"
+  clock data
+  expect state cols.0 .landmarkIds.1 == "1012"
+  expect state cols.0 .landmarkIds.2 == "1021"
+  expect state cols.0 .landmarkIds.3 == "1007"
+  tap "drop-favorites" drop text "Mount Fuji" refused
 
 test "A landmark dropped on a collection's page joins it" on ios, macos, web
   at "/collection/1003"
@@ -242,3 +385,23 @@ test "A landmark dropped on a collection's page joins it" on ios, macos, web
   tap "route-collection" drop item "x-exact/landmark" "1016"
   clock settle
   expect tree has "tile-1016"
+
+test "A collection's first photo shrinks into its corner as a fourth landmark joins it" on web
+  size 390x844
+  at "/collections"
+  clock settle
+  tap "collection-1004" drop item "x-exact/landmark" "1016"
+  clock +150
+  expect layout "cover-1004" width <= layout "preview-1004" width - 10
+  expect layout "cover-1004" width >= layout "quarter-1004-0" width + 10
+  clock settle
+  expect layout "cover-1004" width == layout "quarter-1004-0" width within 1
+
+test "Under Reduce Motion a collection's first photo takes its corner at once" on web
+  size 390x844
+  prefer prefers-reduced-motion reduce
+  at "/collections"
+  clock settle
+  tap "collection-1004" drop item "x-exact/landmark" "1016"
+  clock +50
+  expect layout "cover-1004" width == layout "quarter-1004-0" width within 1

@@ -1,0 +1,21 @@
+// The open iPhone Duo (iOS 27.1), whose bars stand in the side strip at the right: UIKit's own items there, pressed
+// where UIKit draws them with a finger's touch. Run it on a Duo with
+// `bun exact.mjs test ios --touch platform duo/open.test.contract`; the default run leaves it out, as `fold` needs a
+// hinge and the agent's own taps reach no UIKit bar item.
+
+test "Back in the side strip with Info open pops the landmark and closes Info, as the sample's Back does" on ios
+  at "/landmarks"
+  fold 180
+  clock settle
+  tap "card-1016"
+  clock settle
+  tap "info"
+  clock settle
+  expect tree has "route-info"
+  expect state visitDepth == 4
+  // UIKit's Back, above Share in the side strip
+  tap "app" at 903 148
+  clock settle
+  expect tree missing "route-info"
+  expect tree has "featured"
+  expect state visitDepth == 2
