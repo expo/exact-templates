@@ -388,6 +388,36 @@ test "the search finds conversations by name, and messages by their text with th
   clock data
   expect tree has "conversation-alex"
 
+test "a message found far back opens its conversation among the messages around it"
+  tap "conversation-alex"
+  clock settle
+  tap "options"
+  tap "load-history"
+  clock data
+  back
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "lovely"
+  clock data
+  tap "found-alex-history-7"
+  clock data
+  clock settle
+  expect state openId == "alex"
+  expect state loaded.length == 50
+  expect tree has "bubble-history-0"
+  expect state window.hasLater == true
+  expect tree has "bubble-history-7"
+  expect tree missing "bubble-seed-12"
+  // The same result pressed again opens it again
+  back
+  clock settle
+  tap "found-alex-history-7"
+  clock data
+  clock settle
+  expect state foundPress == 2
+  expect tree has "bubble-history-7"
+
 test "choosing messages ends with Cancel, deleting nothing"
   tap "conversation-priya"
   clock settle

@@ -1,6 +1,6 @@
 import type { Answer, Database, Overlay, Result, SQLCommand, SQLValue, Sources, Storage } from './app.contract.d.ts';
 import {
-  append, contacts, earlierMessages, foundMessage, kept, latestFirst, linkReplies, loadMore, message, parseCursor,
+  append, contacts, cursor, earlierMessages, foundMessage, kept, latestFirst, linkReplies, loadMore, message, parseCursor,
   present, searchLimit, seedConversation, seedStore, upgrade, viewing, windowOf,
   type Conversation, type Message, type Replies, type SavedMessage, type Search, type Store, type Thread, type Window,
 } from './model';
@@ -30,10 +30,13 @@ const sources: Sources = {
       return page;
     }),
   // A conversation's latest messages answer at once where they were read before, so that a conversation opened or
-  // peeked at from the list has its rows in its first frame; a window the reader scrolled to is read each time
-  loadTranscript: ([contact, start, end], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> =>
-    (start === '' && end === '' ? held(storage).get(contact) : undefined)
-      ?? withDatabase(storage, (db): Promise<Window> => start === '' && end === '' ? latest(db, storage, contact) : transcript(db, contact, start, end)),
+  // peeked at from the list has its rows in its first frame; a window the reader scrolled to, or one around a message
+  // a search found, is read each time
+  loadTranscript: ([contact, start, end, found], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> =>
+    (start === '' && end === '' && found === '' ? held(storage).get(contact) : undefined)
+      ?? withDatabase(storage, (db): Promise<Window> => start !== '' || end !== ''
+        ? transcript(db, contact, start, end)
+        : found !== '' ? around(db, contact, found) : latest(db, storage, contact)),
   loadReplies: ([contact, root], _store, storage): Promise<Result<'loadReplies'>> =>
     withDatabase(storage, (db): Promise<Replies> => replies(db, contact, root)),
   searchMessages: async ([query], _store, storage): Promise<Result<'searchMessages'>> =>
@@ -429,6 +432,24 @@ async function transcript(db: Database, contact: string, start: string, end: str
   const before = await messages(db, contact, ' AND position < ?', [lo], 'DESC', loadMore + 1);
   const after = await messages(db, contact, ' AND position > ?', [hi], 'ASC', loadMore + 1);
   return windowOf(thread(found.rows[0]!), Number(found.rows[0]![9]), before, rows, after);
+}
+
+/**
+ * `viewing` messages of `contact`'s conversation around the message `id`, which a search found: half of them before it
+ * and the rest from it on, more before it where the conversation ends sooner, so that it shows in the middle of what
+ * loads, away from an edge where a page lands. Its latest messages where `id` is no longer there. Either names `id` as
+ * `around`, so the app knows the answer to its request from another window of the conversation.
+ */
+async function around(db: Database, contact: string, id: string): Promise<Window> {
+  const found = await db.query('SELECT position FROM messages WHERE conversation = ? AND id = ?', [contact, id]);
+  if (found.rows.length === 0) {
+    return { ...await transcript(db, contact, '', ''), around: id };
+  }
+  const position = Number(found.rows[0]![0]);
+  const before = await messages(db, contact, ' AND position < ?', [position], 'DESC', viewing);
+  const from = await messages(db, contact, ' AND position >= ?', [position], 'ASC', viewing);
+  const rows = [...before.slice(0, Math.max(viewing / 2, viewing - from.length)).reverse(), ...from].slice(0, viewing);
+  return { ...await transcript(db, contact, cursor(rows[0]!), cursor(rows.at(-1)!)), around: id };
 }
 
 async function messages(db: Database, contact: string, where: string, params: SQLValue[], order: 'ASC' | 'DESC', limit: number): Promise<Placed[]> {

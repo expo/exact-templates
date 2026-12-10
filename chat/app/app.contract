@@ -85,6 +85,11 @@ component ExactChat
   // reaches
   state windowStart = ""
   state windowEnd = ""
+  // The message a search result opened the conversation at: the window loads
+  // the messages around it, it in their middle, until the reader pages away
+  state foundMessage = ""
+  // Each press of a search result, so a press of the one shown shows it again
+  state foundPress = 0
   // The conversation last opened, kept across launches. Beside the list one
   // is always selected: this one, else the newest. A phone opens at the list,
   // or in this conversation when it was open as the app was last left
@@ -109,11 +114,11 @@ component ExactChat
   // that one from its first frame, before the store answers, and reopens it
   // (`reopen`)
   derive recentId = openId != "" ? openId : selected
-  resource recent = loadTranscript(recentId, "", "") as shape Window else empty()
-  derive windowed = windowStart != "" or windowEnd != ""
-  resource window = loadTranscript(windowed ? openId : "", windowStart, windowEnd) as shape Window else empty() transient
+  resource recent = loadTranscript(recentId, "", "", "") as shape Window else empty()
+  derive windowed = windowStart != "" or windowEnd != "" or foundMessage != ""
+  resource window = loadTranscript(windowed ? openId : "", windowStart, windowEnd, foundMessage) as shape Window else empty() transient
   // The conversation the list's long-press menu peeks at
-  resource peekRows = loadTranscript(peeked, "", "") when peeked != "" as shape Window else empty() transient
+  resource peekRows = loadTranscript(peeked, "", "", "") when peeked != "" as shape Window else empty() transient
   // The conversations and messages a search finds, the most recent first
   resource matches = searchMessages(query.trim()) as shape Search else empty() transient
   resource replies = loadReplies(openId, threadRoot) when threadRoot != "" as shape Replies else empty() transient
@@ -130,9 +135,15 @@ component ExactChat
   derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", draft="", latestAt=0, latestBody="") }
   derive latestRows = hasRecent ? recent.rows : []
   // The messages the transcript shows: the window's once it has answered,
-  // else the latest; and whether they reach the conversation's end
-  derive loaded = windowed and window.contact == openId and window.rows.length > 0 ? window.rows : latestRows
-  derive atEnd = not windowed or window.contact != openId or not window.hasLater
+  // and for a search result once it is the window around its message, which
+  // a refresh keeps; else the latest, and none while the window around a
+  // message found loads, so the transcript opens there; and whether they
+  // reach the conversation's end
+  derive windowHere = windowed and window.contact == openId and window.rows.length > 0
+  derive foundReady = foundMessage != "" and windowHere and window.around == foundMessage
+  derive useWindow = windowHere and (foundMessage == "" or foundReady)
+  derive loaded = useWindow ? window.rows : (foundMessage != "" ? [] : latestRows)
+  derive atEnd = useWindow ? not window.hasLater : foundMessage == ""
   derive draft = editing == openId ? editedDraft : conversation.draft
   derive now = wall.epochAtZero + elapsed
   derive needle = query.trim().toLowerCase()
@@ -203,23 +214,38 @@ component ExactChat
   action latest
     windowStart = ""
     windowEnd = ""
+    foundMessage = ""
   // The reader came within the transcript's `reach-margin` of the first row
   // shown: `loadMore` messages before it, the window letting go of rows
   // past `kept` at its other end
   action older
-    if windowed and window.contact == openId
+    if useWindow
       if window.hasEarlier
         windowStart = window.earlier
         windowEnd = window.earlierEnd
-    else if hasRecent and recent.hasEarlier
+        foundMessage = ""
+    else if foundMessage == "" and hasRecent and recent.hasEarlier
       windowStart = recent.earlier
       windowEnd = ""
   // The reader reached the last row shown, not the conversation's: the 50
   // after it
   action newer
-    if windowed and window.contact == openId and window.hasLater
+    if useWindow and window.hasLater
       windowEnd = window.later
       windowStart = window.laterStart
+      foundMessage = ""
+  // A search result: its conversation, opened at the message found
+  action openFound(thread: string, message: string)
+    follow(path("thread", thread))
+    foundMessage = message
+    foundPress = foundPress + 1
+  // The message found shows in the middle of the transcript in the frame its
+  // window lands in
+  action revealFound
+    if loaded.map(m => m.id).includes(foundMessage)
+      scrollIntoView("transcript", foundMessage, block="center", behavior="instant")
+  task found when foundReady key=foundPress
+    change(revealFound)
   action send
     // The id the send saves it with counts on the transcript's answer
     if draft.trim() != "" and not pending(changed) and hasRecent
@@ -735,7 +761,7 @@ component ExactChat
                       // in a balloon, trimmed around the match, which is in
                       // the label's colour (white in a sent balloon) where
                       // the rest is secondary. It opens the conversation.
-                      link href=path("thread", f.thread) testId=`found-${f.thread}-${f.message}` aria-label=`${f.name}, ${f.before}${f.match}${f.after}` display="flex" flex-direction="column" padding-top=12 padding-bottom=18 box-sizing="border-box"
+                      link href=path("thread", f.thread) press=openFound(f.thread, f.message) testId=`found-${f.thread}-${f.message}` aria-label=`${f.name}, ${f.before}${f.match}${f.after}` display="flex" flex-direction="column" padding-top=12 padding-bottom=18 box-sizing="border-box"
                         row align-items="center" gap=8
                           column width=28 height=28 border-radius=14 align-items="center" justify-content="center" aria-hidden=true class=Avatar
                             text f.initials font-size=12.4444 class=Initials
