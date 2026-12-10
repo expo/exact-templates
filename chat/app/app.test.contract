@@ -9,14 +9,14 @@ test "sending clears the draft and saves the message across a relaunch"
   expect enabled "send"
   tap "send"
   // The send names its row by the id the save gives it
-  expect state flightId == "sent-1"
+  expect state flying == "sent-1"
   clock data
   // The flight takes the draft from the field in its first frame shown
   clock +50
   expect text "composer" == ""
   expect text "outgoing-text-bubble-sent-1" == "I’m on my way!"
   clock +2000
-  expect state flightPhase == 0
+  expect state flying == ""
   expect state awaitingReceipt == false
   expect text "receipt-sent-1" == "Delivered"
   reload
@@ -73,7 +73,7 @@ test "a long transcript keeps the composer usable and the newest message accessi
   clock settle
   expect text "outgoing-text-bubble-sent-1" == "Still here after the earlier messages."
   clock +2000
-  expect state flightPhase == 0
+  expect state flying == ""
 
 test "Reply opens the message's thread to write in, and a tap beside it closes it"
   tap "conversation-alex"
@@ -88,6 +88,27 @@ test "Reply opens the message's thread to write in, and a tap beside it closes i
   clock settle
   expect state threadRoot == ""
 
+test "a reply flies from the thread's field to its row, and the thread stays open to write the next"
+  tap "conversation-alex"
+  clock settle
+  tap "bubble-seed-5" contextmenu
+  tap "reply-message"
+  clock data
+  type "thread-composer" "Corner it is"
+  tap "thread-send"
+  expect state threadFlying == "sent-1"
+  clock data
+  // The copy shows in the field's place, which gives it the draft
+  clock +50
+  expect tree has "thread-flight"
+  expect text "thread-composer" == ""
+  clock +2000
+  expect state threadFlying == ""
+  expect tree missing "thread-flight"
+  expect text "outgoing-text-thread-sent-1" == "Corner it is"
+  expect state threadRoot == "seed-5"
+  expect focused "thread-composer"
+
 test "a reply written in its thread quotes the thread's first message, whose quote opens the thread again"
   tap "conversation-alex"
   clock settle
@@ -97,6 +118,7 @@ test "a reply written in its thread quotes the thread's first message, whose quo
   type "thread-composer" "Corner it is"
   tap "thread-send"
   clock data
+  clock +2000
   expect text "outgoing-text-thread-sent-1" == "Corner it is"
   expect text "thread-composer" == ""
   // A tap beside the thread closes it; the reply is the conversation's too

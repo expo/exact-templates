@@ -1,6 +1,7 @@
 use Message, Thread, Window, ChosenMessage, Found, Search, Change, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity, Replies from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
 use Composer, ThreadComposer, ChoiceBar from "./composer.contract"
+use SendFlight from "./flight.contract"
 use EmptyState from "exact:content"
 
 // The conversation is pushed over the list of conversations, so it has the
@@ -23,7 +24,13 @@ component ExactChat
   // The thread open over the conversation, and the reply being written in it
   state threadRoot = ""
   state threadDraft = ""
+  state threadSubmitted = ""
   state threadFocused = false
+  // A reply's flight in the thread (`SendFlight`): the id it flies to, ""
+  // while none flies, its text, and whether it reached its row
+  state threadFlying = ""
+  state threadFlightBody = ""
+  state threadArrived = false
   // How far the composer's pill docks from the bottom of the conversation,
   // where the thread's field docks too; -1 before a thread opens or where
   // the composer is not shown (the field then clears the safe area)
@@ -35,20 +42,11 @@ component ExactChat
   state selectedBody = ""
   state elapsed = 0
   state bodySize = 17
-  // A send's flight: a copy of the balloon starts under the field's glass, its
-  // text where the field had it, and goes to its row. Phases: 1 laid out but
-  // not shown, 2 shown as the field, 3 narrowing, shrinking and sliding to the
-  // row's side, rising from 55 ms in, 4 growing back, from 185 ms in.
-  state flightPhase = 0
-  state flightId = ""
+  // A send's flight in the conversation (`SendFlight`): the id it flies
+  // to, "" while none flies, its text, and whether it reached its row
+  state flying = ""
   state flightBody = ""
-  state flightAt = 0
-  state squashAt = 0
-  // Whether the flying balloon has reached its row, below the one before it
   state flightArrived = false
-  // When the rise first took an end, 0 before it has one, and when its end
-  // last moved
-  state riseAt = 0
   // The composer's or the choice bar's content height (`barResized`): over
   // the keys the bar is that, its 0.67 points above and its 15 below, which
   // a drag in the transcript takes the keys down from
@@ -56,26 +54,11 @@ component ExactChat
   // The composer's field has the focus, so the keys up are its own
   // (`began`, `keysEnded`): the list's search beside it raises them too
   state composerFocused = false
-  state riseMovedAt = 0
   // The row the send's scroll last aimed at
   state revealedRow = ""
   // The keys came up while a send flew in, whose scroll they left it: theirs
   // runs once it lands
   state beganLater = false
-  // Where the copy is laid out in the conversation: across the transcript's
-  // rows, its bottom at the field's
-  state flightLeft = 0
-  state flightRight = 0
-  state flightBottom = 0
-  state fieldX = 0
-  state fieldRight = 0
-  state flierBottom = 0
-  state flightScale = 1
-  state flightSlide = 0
-  state flightReach = 0
-  state flightNarrow = 0
-  state flightShift = 0
-  state flightRise = 0
   state arrivedId = ""
   // The conversation the list's long-press menu was opened on
   state peeked = ""
@@ -137,7 +120,7 @@ component ExactChat
   resource replies = loadReplies(openId, threadRoot) when threadRoot != "" as shape Replies else empty() transient
   derive replyRows = replies.rows
   mutation changed as shape Change queue refreshes inbox, moreThreads, recent, window, peekRows, matches, replies then afterChange
-  mutation replied as shape Change queue refreshes inbox, recent, window, replies
+  mutation replied as shape Change queue refreshes inbox, recent, window, replies then afterReply
   mutation drafted as shape Change queue refreshes inbox
   derive openId = top(nav).name == "thread" ? top(nav).params.id : ""
   // How far the transcript's drag has moved its balloons, in the conversation it began in (`timeTravel`)
@@ -166,9 +149,6 @@ component ExactChat
   derive composerHeight = max(60, min(263.158, viewport.height * 0.45))
   // A one-line balloon's corners: half its height
   derive balloonRadius = (bodySize * 1.193359 + 20) / 2
-  // How far a balloon's frame reaches below its body, the room its tail
-  // draws in (`Balloon`'s `tailDepth`)
-  derive tailDepth = balloonRadius / 20.14355 * 7.20089 + 0.5
   // A receipt shows under the newest of your messages since their last one
   // that has been delivered: never under one they have answered. Read from
   // the rows shown where they reach the conversation's end: one before them
@@ -177,18 +157,15 @@ component ExactChat
   derive receiptId = atEnd ? match loaded.slice(answered).filter(m => m.receipt != "" or now - m.at >= 1130).at(-1) { case some(m) => m.id, case none => "" } : ""
   derive awaitingReceipt = atEnd and loaded.filter(m => m.mine and m.receipt == "" and now - m.at < 2000).length > 0
   derive sendError = match changed { case some(c) => c.error, case none => "" }
-  // The platform's send: the copy narrows to its balloon in 200 ms and comes
-  // from 0.6 to whole as it does. It slides to the row's side and, 55 ms
-  // later, rises, both on one underdamped spring. It shrinks about its right
-  // side on one spring, and from 185 ms grows back by the inverse on another.
-  derive flightMotion = flightPhase >= 3 ? "translate -exact-spring(141.759, 17.3503, 1), scale -exact-spring(310, 38, 2), opacity 200ms ease-in" : "none"
-  derive swellMotion = flightPhase >= 4 ? "scale -exact-spring(320, 38, 2)" : "none"
-  derive narrowMotion = flightPhase >= 3 ? "translate 200ms cubic-bezier(0.541951, 0, 0.58, 1)" : "none"
-  derive flightNarrowed = flightPhase >= 3 ? flightNarrow : 0
   // While a send flies to the end of the transcript, the row before it keeps
   // its tail: a balloon's tail leaves when one from its side lies below it,
   // and the sent one lies there once it reaches its row
-  derive heldTail = flightPhase > 0 and not flightArrived and loaded.length >= 2 and match loaded.at(loaded.length - 1) { case some(m) => m.id == flightId, case none => false } ? match loaded.at(loaded.length - 2) { case some(m) => m.id, case none => "" } : ""
+  derive heldTail = flying != "" and not flightArrived and loaded.length >= 2 and match loaded.at(loaded.length - 1) { case some(m) => m.id == flying, case none => false } ? match loaded.at(loaded.length - 2) { case some(m) => m.id, case none => "" } : ""
+  // The rows of the thread asked for: the last one's stay until its own
+  // answer comes. While a reply flies to the thread's end, the row before it
+  // keeps its tail, as in the conversation.
+  derive threadRows = replyRows.filter(m => m.id == threadRoot or m.reply == threadRoot)
+  derive threadHeldTail = threadFlying != "" and not threadArrived and threadRows.length >= 2 and match threadRows.at(threadRows.length - 1) { case some(m) => m.id == threadFlying, case none => false } ? match threadRows.at(threadRows.length - 2) { case some(m) => m.id, case none => "" } : ""
   derive transcript = loaded.concat(typing ? [Message(id="typing", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0)] : [])
 
   action edit(value: string)
@@ -214,8 +191,8 @@ component ExactChat
   // (`keysAfterFlight`), and only the field's own focus says the keys are its
   // (`began`)
   action keysReveal
-    beganLater = flightPhase > 0
-    if flightPhase == 0
+    beganLater = flying != ""
+    if flying == ""
       if not atEnd
         latest()
       let newest = match (atEnd ? transcript : latestRows).at(-1) { case some(m) => m.id, case none => "" }
@@ -247,37 +224,21 @@ component ExactChat
     if draft.trim() != "" and not pending(changed) and hasRecent
       submitted = draft
       elapsed = performanceNow()
-      flightBody = draft.trim()
       // The times go away as the send flies
       pull = 0
       dragging = false
       // The id the send saves it with: the data module's overlay shows its
-      // row from this commit, before the store has it
+      // row from this commit, before the store has it. Its flight takes the
+      // draft from the field as the copy shows (`handOff`); with reduced
+      // motion it leaves the field as the row shows.
       let id = `sent-${recent.serial + 1}`
-      flightId = id
-      flightAt = performanceNow()
-      flightRise = 0
-      flightSlide = 0
+      let flies = not viewport.prefersReducedMotion
+      flying = flies ? id : ""
+      flightBody = draft.trim()
       flightArrived = false
-      riseAt = 0
-      riseMovedAt = 0
-      // Measured from the box the flight is placed in, not the route, whose
-      // frame can span the window beside the list
-      let page = frame("flight-ground")
-      let rows = frame("transcript")
-      let pill = frame("composer-pill")
-      flightLeft = rows.x - page.x
-      flightRight = page.x + page.width - rows.x - rows.width
-      flightBottom = page.y + page.height - pill.y - pill.height
-      fieldX = pill.x
-      fieldRight = pill.x + pill.width
-      // It shrinks less from a taller field: to 0.7 from one line, to 0.9
-      // from seven
-      flightScale = 0.7 + 0.2 * max(0, min(1, (pill.height - 40.3333) / (6 * 40.3333)))
-      let flies = not (viewport.prefersReducedMotion or page.unavailable or rows.unavailable or pill.unavailable)
-      flightPhase = flies ? 1 : 0
       // Whether the conversation's end shows: its newest balloon lies in the
       // transcript's port
+      let rows = frame("transcript")
       let previous = match loaded.at(loaded.length - 1) { case some(m) => m.id, case none => "" }
       let newest = frame(`bubble-${previous}`)
       let near = atEnd and (previous == "" or (not newest.unavailable and newest.y < rows.y + rows.height and newest.y + newest.height > rows.y))
@@ -300,20 +261,24 @@ component ExactChat
         scrollIntoView("transcript", last, block="end", behavior="smooth")
       else
         scrollIntoView("transcript", last, block="end", behavior="instant")
-      // With no flight to take it, the draft leaves the field as the row shows
       if not flies
         write("")
   // The field keeps only what was typed after the send
   action handOff
     write(draft == submitted ? "" : draft)
+  // The conversation's flight reached its row, and it ended
+  action flightLanded
+    flightArrived = true
+  action flightEnded
+    flying = ""
   action afterChange
     let id = match changed { case some(c) => c.id, case none => "" }
     if sendError == "" and id.startsWith("sent-")
-      // A flight not yet shown takes the draft from the field as it shows
-      if flightPhase != 1
+      // A flight takes the draft from the field as its copy shows
+      if flying == ""
         handOff()
     if sendError != ""
-      flightPhase = 0
+      flying = ""
       arrivedId = ""
       // The flight took the draft from the field: it goes back
       if draft == ""
@@ -322,10 +287,9 @@ component ExactChat
     elapsed = performanceNow()
   task delivery when awaitingReceipt
     every(50, tick)
-  action animate
-    let stamp = performanceNow()
-    // The send's scroll follows the transcript's end while the send flies:
-    // a typing indicator that shows or goes, or a message that comes
+  // The send's scroll follows the transcript's end while the send flies:
+  // a typing indicator that shows or goes, or a message that comes
+  action followEnd
     let lastRow = match transcript.at(transcript.length - 1) { case some(m) => m.id, case none => "" }
     if lastRow != "" and lastRow != revealedRow
       revealedRow = lastRow
@@ -333,66 +297,9 @@ component ExactChat
         scrollIntoView("transcript", lastRow, block="end", behavior="instant")
       else
         scrollIntoView("transcript", lastRow, block="end", behavior="smooth")
-    if flightPhase == 1
-      // The copy is laid out where the row's balloon will be, unseen: it is
-      // shown as the field, which it takes the draft from in the same frame
-      let flier = frame("flying-balloon")
-      if not flier.unavailable
-        flierBottom = flier.y + flier.height
-        // It starts with its right side at the field's, as far left of the
-        // row's, and its surface's left side where the field's is
-        let slide = fieldRight - flier.x - flier.width
-        flightSlide = slide
-        flightReach = fieldX - frame("send-flight").x - slide
-        flightNarrow = flier.x - fieldX + slide
-        // From where the copy's text is laid out (the middle of a narrow
-        // balloon) to where the field's was
-        let words = frame("flying-balloon-text")
-        flightShift = fieldX + 16 - slide - (words.unavailable ? flier.x + 14 : words.x)
-        flightPhase = 2
-        flightAt = stamp
-        handOff()
-      else if stamp - flightAt > 500
-        flightPhase = 0
-        handOff()
-    else if flightPhase == 2 and stamp - flightAt >= 16
-      flightShift = 0
-      flightSlide = 0
-      flightPhase = 3
-      squashAt = stamp
-    else if flightPhase >= 2 and stamp - flightAt > 2500
-      flightPhase = 0
-    else if flightPhase >= 3 and stamp - squashAt >= 995
-      // The rise settles 935 ms in, the growth back 995 ms in
-      flightPhase = 0
-    else if flightPhase >= 3
-      if flightPhase == 3 and stamp - squashAt >= 185
-        flightPhase = 4
-      // The copy rises to where its row comes to rest. The transcript
-      // scrolls the row up from below its end, so it rests no lower than a
-      // last row's balloon: above the transcript's padding and the row's own
-      // (14 and 2 points). A conversation too short to scroll leaves the row
-      // in place. Both frames reach their tail's room below the body. The
-      // balloon reaches its row once the rise has run 300 ms, where its
-      // spring first crosses an end that held, and its end, the row itself
-      // in the port, has held still 100 ms: a row the send's scroll moves
-      // meanwhile is one the balloon, whose spring keeps its speed as its
-      // end moves, follows and reaches soon after it stops.
-      if stamp - squashAt >= 55
-        let rows = frame("transcript")
-        let row = frame(`bubble-${flightId}`)
-        let end = rows.y + rows.height - 16 + tailDepth
-        let bottom = row.unavailable ? end : min(row.y + row.height, end)
-        if not rows.unavailable and max(bottom - flierBottom - flightRise, flightRise - bottom + flierBottom) > 0.5
-          flightRise = bottom - flierBottom
-          riseMovedAt = stamp
-          if riseAt == 0
-            riseAt = stamp
-        else if riseAt > 0 and stamp - riseAt >= 300 and stamp - riseMovedAt >= 100 and not row.unavailable and row.y + row.height <= end + 0.5
-          flightArrived = true
-  task sending when flightPhase > 0
-    every(frame, animate)
-  task keysAfterFlight when beganLater and flightPhase == 0
+  task sending when flying != ""
+    every(frame, followEnd)
+  task keysAfterFlight when beganLater and flying == ""
     after(1, keysReveal, wait=scrollend, max=1000)
   // The field let go, or the conversation left: no scroll waits for the keys
   action keysEnded
@@ -417,9 +324,11 @@ component ExactChat
       let newest = frame(typing ? "typing-indicator" : `bubble-${previous}`)
       let near = atEnd and ((previous == "" and not typing) or (not newest.unavailable and newest.y < rows.y + rows.height and newest.y + newest.height > rows.y))
       typing = false
-      if flightPhase == 1
+      // A message that comes ends a send's flight: the field gives up the
+      // draft at once if the copy had not yet shown
+      if flying != ""
         handOff()
-      flightPhase = 0
+      flying = ""
       arrivedId = id
       elapsed = performanceNow()
       if not atEnd
@@ -482,10 +391,40 @@ component ExactChat
     threadFocused = true
   action threadEnded
     threadFocused = false
+  // A reply flies to its row in the thread as a send does in the
+  // conversation: the data module's overlay shows the row from this commit,
+  // under the id the send saves it with, and the field gives up its draft as
+  // the copy shows (`threadHandOff`); with reduced motion, at once. The send
+  // asks for the row at the thread's end.
   action sendInThread
     if threadDraft.trim() != "" and not pending(replied) and hasRecent
+      let id = `sent-${recent.serial + 1}`
+      let flies = not viewport.prefersReducedMotion
+      threadSubmitted = threadDraft
+      threadFlying = flies ? id : ""
+      threadFlightBody = threadDraft.trim()
+      threadArrived = false
       send replied = command("send", openId, threadDraft.trim(), threadRoot, wall.epochAtZero + performanceNow())
-      threadDraft = ""
+      if flies
+        scrollIntoView("thread-rows", id, block="end", behavior="smooth")
+      else
+        scrollIntoView("thread-rows", id, block="end", behavior="instant")
+        threadDraft = ""
+  // The field keeps only what was typed after the send
+  action threadHandOff
+    threadDraft = threadDraft == threadSubmitted ? "" : threadDraft
+  action threadLanded
+    threadArrived = true
+  action threadFlightEnded
+    threadFlying = ""
+  // A reply the store refused stops flying, and its text goes back to the
+  // field the flight took it from
+  action afterReply
+    let error = match replied { case some(c) => c.error, case none => "" }
+    if error != ""
+      threadFlying = ""
+      if threadDraft == ""
+        threadDraft = threadSubmitted
   // More… begins choosing, the balloon it came from chosen
   // The chosen messages' text is kept as each is chosen, as the rows shown
   // may load and let go of them before they are shared
@@ -506,7 +445,7 @@ component ExactChat
     // Choosing messages, or while a send flies (its row's balloon is the
     // flying copy's to take), the rows hold still; a drag in another
     // conversation than the last starts from rest
-    let still = choosing or flightPhase != 0
+    let still = choosing or flying != ""
     pull = still ? 0 : max(0, (dragThread == openId ? pull : 0) - dx)
     dragging = not still
     releaseVx = 0
@@ -549,7 +488,7 @@ component ExactChat
     picked = []
     latest()
     typing = false
-    flightPhase = 0
+    flying = ""
     arrivedId = ""
     // Beside the list a row swaps the open conversation, where a push would stack it
     let was = top(nav).id
@@ -699,7 +638,7 @@ component ExactChat
                       if message.id == "typing"
                         Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
                       else
-                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
               else
                 list id="transcript" testId="transcript" appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                   // A row that leaves (a deleted message, the typing
@@ -710,26 +649,14 @@ component ExactChat
                       if message.id == "typing"
                         Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
                       else
-                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flightPhase > 0 and flightId == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+                        MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
             if failed(recent)
               text "The saved conversation could not be read. Use Conversation options to reset it." testId="load-error" color="-exact-system-red" font="-exact-footnote" padding=16 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)"
             // The bottom edge of the box the flight is placed in, which the
-            // send measures it from
+            // send measures it from, not the route, whose frame can span the
+            // window beside the list
             box id="flight-ground" position="absolute" left=0 right=0 bottom=0 height=0 pointer-events="none" aria-hidden=true
-            if flightPhase >= 1
-              // Laid out as a row is, from the field's bottom, under the
-              // composer's glass. While it is as wide as the field, a surface
-              // reaching from the field's edge fills it out: it slides right
-              // under the balloon, clipped inside the balloon's body, so its
-              // left edge comes to the balloon's. Both shrink about the
-              // balloon's right side with the row's scale, and grow back with
-              // the one inside it.
-              row id="send-flight" testId="send-flight" position="absolute" left=`calc(${flightLeft}px + var(--route-margin-left))` right=`calc(${flightRight}px + var(--route-margin-right))` bottom=flightBottom justify-content="flex-end" opacity=(flightPhase == 1 ? 0 : (flightPhase == 2 ? 0.6 : 1)) translate=`${flightSlide}px ${flightRise}px` scale=(flightPhase >= 3 ? flightScale : 1) transform-origin="100% 50%" transition=flightMotion pointer-events="none"
-                row position="relative" flex=1 min-width=0 justify-content="flex-end" scale=(flightPhase >= 4 ? 1 / flightScale : 1) transform-origin="100% 50%" transition=swellMotion
-                  box position="absolute" left=flightReach top=0 bottom=0 right=20 overflow="hidden"
-                    box position="absolute" inset=0 border-radius=balloonRadius class=Sent translate=`${flightNarrowed}px 0px` transition=narrowMotion
-                  box max-width="min(85%, calc(100% - 89.333333px))"
-                    Balloon(body=flightBody, labelledBy="", mine=true, tail=true, bodySize=bodySize, identifier="flying-balloon", shift=flightShift, shiftMotion=narrowMotion, tailMotion="none", menu=false, aim=aim(flightId, flightBody), deleteGen=0, tailGrowing=false)
+            SendFlight(flying=flying, body=flightBody, bodySize=bodySize, ground="flight-ground", rows="transcript", landing="bubble-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="send", handOff=handOff, arrived=flightLanded, ended=flightEnded, aim=aim)
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
@@ -893,14 +820,17 @@ component ExactChat
           backdrop-filter="blur(10px)"
         // Its rows and field keep clear of the window's safe area (a side
         // strip), which only this box reads in the top layer
-        column flex=1 min-height=0 display="flex" flex-direction="column" padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)" padding-bottom=(threadFocused and viewport.keyboardHeight > 0 ? "0px" : (threadDock >= 0 ? `${threadDock}px` : "var(--exact-safe-area-inset-bottom)"))
-          list id="thread-rows" testId="thread-rows" appearance="none" virtualized=true press=closeThread scroll-start="end" align-content="end" flex=1 min-height=0 padding-top="calc(16px + var(--exact-safe-area-inset-top))" padding-bottom=14
-            // The rows of the thread asked for: the last one's stay until its
-            // own answer comes
-            for m in replyRows.filter(m => m.id == threadRoot or m.reply == threadRoot) key=m.id
+        column position="relative" flex=1 min-height=0 display="flex" flex-direction="column" padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)" padding-bottom=(threadFocused and viewport.keyboardHeight > 0 ? "0px" : (threadDock >= 0 ? `${threadDock}px` : "var(--exact-safe-area-inset-bottom)"))
+          list id="thread-rows" testId="thread-rows" appearance="none" virtualized=true press=closeThread scroll-start="end" align-content="end" flex=1 min-height=0 padding-top="calc(16px + var(--exact-safe-area-inset-top))" padding-bottom=14 scroll-padding-bottom=14
+            // A reply's row shows once its flight reaches it
+            for m in threadRows key=m.id
               row testId=`thread-row-${m.id}` justify-content=(m.mine ? "flex-end" : "flex-start") padding-left=16 padding-right=16 padding-top=2 padding-bottom=(m.endsRun and not m.last ? 8 : 2)
-                box max-width="min(85%, calc(100% - 89.333333px))"
-                  Balloon(body=m.body, labelledBy="", mine=m.mine, tail=m.endsRun, bodySize=bodySize, identifier=`thread-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
+                box max-width="min(85%, calc(100% - 89.333333px))" opacity=(threadFlying == m.id ? 0 : 1)
+                  Balloon(body=m.body, labelledBy="", mine=m.mine, tail=(m.endsRun or m.id == threadHeldTail), bodySize=bodySize, identifier=`thread-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
+          // A reply flies from the field to its row as a send does in the
+          // conversation, and the thread stays open to write the next
+          box id="thread-flight-ground" position="absolute" left=0 right=0 bottom=0 height=0 pointer-events="none" aria-hidden=true
+          SendFlight(flying=threadFlying, body=threadFlightBody, bodySize=bodySize, ground="thread-flight-ground", rows="thread-rows", landing="thread-", pill="thread-composer-pill", marginLeft="16px", marginRight="16px", name="thread", handOff=threadHandOff, arrived=threadLanded, ended=threadFlightEnded, aim=aim)
           ThreadComposer(draft=threadDraft, busy=pending(replied), maximumHeight=composerHeight, error=(match replied { case some(c) => c.error, case none => "" }), edit=editThread, keysUp=(threadFocused and viewport.keyboardHeight > 0), began=threadBegan, ended=threadEnded, send=sendInThread)
 
 // A conversation in the list. The avatar sits in the row's leading padding,

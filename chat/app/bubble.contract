@@ -142,7 +142,7 @@ component Balloon
   // outline keep the exact continuous curve in place with no view remount.
   derive usesClip = platform == "web" or tail or width > 0
   derive clipActive = usesClip and width > 0
-  // Balloons mounted with a tail (`not plain`, including `flying-balloon`)
+  // Balloons mounted with a tail (`not plain`, including `SendFlight`'s)
   // reserve `tailDepth` from frame 0 and stay hidden until their first
   // measurement so Web `ResizeObserver` cannot skew `flierBottom` or flash a
   // tail-less frame; plain balloons stay visible at `opacity=1` and take
