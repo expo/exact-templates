@@ -82,11 +82,39 @@ test "Reply opens the message's thread to write in, and a tap beside it closes i
   tap "reply-message"
   clock data
   expect state threadRoot == "seed-12"
-  expect focused "thread-composer"
+  expect focused "composer"
   expect text "outgoing-text-thread-seed-12" == "See you there 🙂"
   tap "thread-rows"
   clock settle
   expect state threadRoot == ""
+
+test "the composer writes a thread's reply apart from the conversation's draft, and Escape or leaving the conversation closes the thread"
+  size 402x874
+  clock data
+  clock settle
+  tap "conversation-alex"
+  clock settle
+  type "composer" "Not a reply"
+  tap "bubble-seed-12" contextmenu
+  tap "reply-message"
+  clock data
+  expect tree has "reply-thread"
+  expect text "composer" == ""
+  type "composer" "Half a reply"
+  type "composer" key "Escape"
+  expect state threadRoot == ""
+  expect tree missing "reply-thread"
+  expect text "composer" == "Not a reply"
+  tap "bubble-seed-12" contextmenu
+  tap "reply-message"
+  clock data
+  back
+  clock settle
+  expect state threadRoot == ""
+  tap "conversation-alex"
+  clock settle
+  expect tree missing "reply-thread"
+  expect text "composer" == "Not a reply"
 
 test "a reply flies from the thread's field to its row, and the thread stays open to write the next"
   tap "conversation-alex"
@@ -94,20 +122,20 @@ test "a reply flies from the thread's field to its row, and the thread stays ope
   tap "bubble-seed-5" contextmenu
   tap "reply-message"
   clock data
-  type "thread-composer" "Corner it is"
-  tap "thread-send"
+  type "composer" "Corner it is"
+  tap "send"
   expect state threadFlying == "sent-1"
   clock data
   // The copy shows in the field's place, which gives it the draft
   clock +50
   expect tree has "thread-flight"
-  expect text "thread-composer" == ""
+  expect text "composer" == ""
   clock +2000
   expect state threadFlying == ""
   expect tree missing "thread-flight"
   expect text "outgoing-text-thread-sent-1" == "Corner it is"
   expect state threadRoot == "seed-5"
-  expect focused "thread-composer"
+  expect focused "composer"
 
 test "a reply written in its thread quotes the thread's first message, whose quote opens the thread again"
   tap "conversation-alex"
@@ -115,12 +143,12 @@ test "a reply written in its thread quotes the thread's first message, whose quo
   tap "bubble-seed-5" contextmenu
   tap "reply-message"
   clock data
-  type "thread-composer" "Corner it is"
-  tap "thread-send"
+  type "composer" "Corner it is"
+  tap "send"
   clock data
   clock +2000
   expect text "outgoing-text-thread-sent-1" == "Corner it is"
-  expect text "thread-composer" == ""
+  expect text "composer" == ""
   // A tap beside the thread closes it; the reply is the conversation's too
   tap "thread-rows"
   clock settle
@@ -133,8 +161,8 @@ test "a reply written in its thread quotes the thread's first message, whose quo
   expect text "incoming-text-thread-seed-5" == "Perfect. The little place on the corner?"
   expect text "outgoing-text-thread-sent-1" == "Corner it is"
   expect tree missing "thread-row-seed-6"
-  type "thread-composer" "With pastries"
-  tap "thread-send"
+  type "composer" "With pastries"
+  tap "send"
   clock data
   expect text "outgoing-text-thread-sent-2" == "With pastries"
 
