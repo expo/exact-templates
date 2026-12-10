@@ -911,7 +911,8 @@ component CollectionEditor
       if c.id == "1001"
         text c.name font="-exact-large-title" padding=16 backgroundMaterial="chrome" border-radius=15
       else
-        input value=name input=editName aria-label="Name" placeholder="Name" border="none" padding=16 backgroundMaterial="chrome" border-radius=15 testId="edit-name"
+        // The sample's `TextField` shows Return, which puts the keys away, as Return does here
+        input value=name input=editName aria-label="Name" placeholder="Name" enterkeyhint="enter" border="none" padding=16 backgroundMaterial="chrome" border-radius=15 testId="edit-name"
       text "Description" font="-exact-title2" font-weight=600 color="-exact-secondary-label" padding-top=16
       if c.id != "1001"
         // The sample's editor is 88 high with UIKit's text insets inside it (8 above and below, 5 beside).
