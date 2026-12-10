@@ -286,8 +286,8 @@ component Landmarks
     nav = top(nav).name == "info" ? back(nav) : push(nav, path("info", id))
   action search(v: string)
     query = v
-    if v.trim() != ""
-      resultsMade = true
+    // A clear removes the list so the next search starts at the top
+    resultsMade = v.trim() != ""
   action startSearch
     searching = true
     if keyboardUp
