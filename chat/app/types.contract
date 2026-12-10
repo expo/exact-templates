@@ -47,6 +47,9 @@ shape Window
   hasLater: bool
   later: string
   laterStart: string
+  // The message a search asked for the window around, which it names even
+  // when it holds the latest instead; "" for any other window
+  around: string
 
 // A thread as its replies' transcript shows it, and the number its
 // conversation's newest message was saved under, which a send in it counts on

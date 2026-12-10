@@ -6,7 +6,7 @@ import { earlierMessages, kept, loadMore, present, seedConversation, seedStore, 
 describe('conversation storage', () => {
   const list = (memory, offset = 0, limit = 50) => answer('loadInbox', [offset, limit], {}, memory.api);
   const thread = async (memory, id) => (await list(memory)).find((item) => item.id === id);
-  const transcript = (memory, id, start = '', end = '') => answer('loadTranscript', [id, start, end], {}, memory.api);
+  const transcript = (memory, id, start = '', end = '', around = '') => answer('loadTranscript', [id, start, end, around], {}, memory.api);
 
   test('a send preserves line breaks and replies, and IDs survive deletion', async () => {
     const memory = storage();
@@ -239,6 +239,40 @@ describe('conversation storage', () => {
     expect(part.later).toBe('');
   });
 
+  test('a window around a message found holds it in its middle, more before it near the end, and pages on from there', async () => {
+    const store = seedStore();
+    const alex = store.conversations.alex;
+    store.conversations.alex = { ...alex, messages: [...earlierMessages(2 * kept), ...alex.messages] };
+    const memory = storage({ 'app:/data/conversation.json': JSON.stringify(store) });
+    const ids = (part) => part.rows.map((row) => row.id);
+    const middle = await transcript(memory, 'alex', '', '', 'history-300');
+    expect(ids(middle)).toHaveLength(viewing);
+    expect(ids(middle).indexOf('history-300')).toBe(viewing / 2);
+    expect([middle.hasEarlier, middle.hasLater, middle.around]).toEqual([true, true, 'history-300']);
+    const earlier = await transcript(memory, 'alex', middle.earlier, middle.earlierEnd);
+    expect(ids(earlier)[0]).toBe(`history-${300 - viewing / 2 - loadMore}`);
+    expect(ids(earlier)).toContain('history-300');
+    const later = await transcript(memory, 'alex', middle.laterStart, middle.later);
+    expect(ids(later).at(-1)).toBe(`history-${300 + viewing / 2 - 1 + loadMore}`);
+    expect(ids(later)).toContain('history-300');
+    // The latest messages held for the list neither answer a window around a message nor take its place
+    const latest = await transcript(memory, 'alex');
+    expect(ids(await transcript(memory, 'alex', '', '', 'history-300'))).toEqual(ids(middle));
+    expect(await transcript(memory, 'alex')).toBe(latest);
+    // Near either end it takes more from the other side, and at the conversation's end it follows new messages
+    const end = await transcript(memory, 'alex', '', '', 'seed-11');
+    expect(ids(end)).toHaveLength(viewing);
+    expect(ids(end).at(-1)).toBe('seed-12');
+    expect(end.later).toBe('');
+    const start = await transcript(memory, 'alex', '', '', 'history-1');
+    expect(ids(start).slice(0, 2)).toEqual(['history-0', 'history-1']);
+    expect(ids(start)).toHaveLength(viewing);
+    // A message no longer there opens at the latest
+    const gone = await transcript(memory, 'alex', '', '', 'deleted');
+    expect(ids(gone).at(-1)).toBe('seed-12');
+    expect([gone.hasLater, gone.around, latest.around]).toEqual([false, 'deleted', '']);
+  });
+
   test('a window whose first message was deleted begins at the one sent before it', async () => {
     const memory = storage();
     await answer('command', ['history', 'alex', '', '', 1000], {}, memory.api);
@@ -313,25 +347,25 @@ describe('conversation storage', () => {
     // A later page of the list leaves it where the store has it
     expect(overlay('loadInbox', [50, 50], await list(memory), [write])).toBeUndefined();
     // In the transcript's latest messages and a window that reaches the end, and not in one that does not
-    const latest = overlay('loadTranscript', ['priya', '', ''], await transcript(memory, 'priya'), [write]);
+    const latest = overlay('loadTranscript', ['priya', '', '', ''], await transcript(memory, 'priya'), [write]);
     expect(latest.rows.at(-1)).toMatchObject({ id: 'sent-1', body: 'On my way', mine: true, last: true });
     expect(latest.rows.at(-2).last).toBe(false);
     const part = await transcript(memory, 'priya', '0|seed-1');
-    const windowed = overlay('loadTranscript', ['priya', '0|seed-1', ''], part, [write]);
+    const windowed = overlay('loadTranscript', ['priya', '0|seed-1', '', ''], part, [write]);
     expect(windowed.rows.at(-1)).toMatchObject({ id: 'sent-1', last: true });
     // A window short of the end shows no row for it, but counts its number, as a send after it will
-    const short = overlay('loadTranscript', ['priya', '0|seed-1', ''], { ...part, hasLater: true }, [write]);
+    const short = overlay('loadTranscript', ['priya', '0|seed-1', '', ''], { ...part, hasLater: true }, [write]);
     expect([short.rows, short.serial]).toEqual([part.rows, 1]);
     // A receive in flight takes a number and shows immediately so hiding typing and adding the reply stay atomic
     const receive = { ...write, args: ['receive', 'priya', 'Hi', '', 1_792_700_000_000] };
-    const received = overlay('loadTranscript', ['priya', '', ''], await transcript(memory, 'priya'), [receive]);
+    const received = overlay('loadTranscript', ['priya', '', '', ''], await transcript(memory, 'priya'), [receive]);
     expect(received.serial).toBe(1);
     expect(received.rows.at(-1)).toMatchObject({ id: 'received-1', body: 'Hi', mine: false, last: true });
     expect(overlay('loadInbox', [0, 50], await list(memory), [receive])[0]).toMatchObject({ id: 'priya', latestBody: 'Hi' });
     expect(await answer('command', write.args, {}, memory.api)).toEqual({ id: 'sent-1', error: '' });
     // A later send counts on the saved number, as the save will
     const next = { ...write, id: 2, args: ['send', 'priya', 'Almost there', '', 1_792_700_060_000] };
-    const later = overlay('loadTranscript', ['priya', '', ''], await transcript(memory, 'priya'), [next]);
+    const later = overlay('loadTranscript', ['priya', '', '', ''], await transcript(memory, 'priya'), [next]);
     expect(later.rows.at(-1)).toMatchObject({ id: 'sent-2', body: 'Almost there' });
     expect(await answer('command', next.args, {}, memory.api)).toEqual({ id: 'sent-2', error: '' });
     // Once an answer asked after the reply has it, the answer shows alone

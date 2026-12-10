@@ -81,6 +81,8 @@ export interface Window {
   hasLater: boolean;
   later: string;
   laterStart: string;
+  /** The message a search asked for the window around (`around` in app.ts), even when it holds the latest instead; '' for any other window. */
+  around: string;
 }
 
 /** A thread as its replies' transcript shows it (`loadReplies`), and its conversation's `serial`, as a `Window` holds it. */
@@ -194,6 +196,7 @@ export function windowOf(thread: Thread, serial: number, before: SavedMessage[],
     hasLater: after.length > 0,
     later: after.length <= loadMore ? '' : cursor(ahead.at(-1)!),
     laterStart: ahead.length > 0 ? cursor(ahead[0]!) : '',
+    around: '',
   };
 }
 
