@@ -1,4 +1,4 @@
-// The data module's pure parts (`model.ts`): the parser of the agent's streamed draft, a search's snippet, and where a
+// The data module's pure parts (`model.ts`): the agent's streamed draft as `blocks.ts` reads it, a search's snippet, and where a
 // run of balloons ends. A draft is cut anywhere while it streams, so each of its cases runs in a process of its own: a
 // parse that never returns fails its case in 2 s rather than hanging the run.
 
@@ -17,7 +17,13 @@ describe('a streamed draft', () => {
     expect(parsed('> [!ti')).toEqual([['paragraph', '> [!ti']]);
     expect(parsed('> [!note] Heads up')).toEqual([['paragraph', '> [!note] Heads up']]);
     expect(parsed('```py title=x\nprint(1)\n```')).toEqual([['code', 'print(1)']]);
-    expect(parsed('Plan:\n> [!reminder|key=water|mins=15] Bring water\n> Fill them tonight')).toEqual([['paragraph', 'Plan:'], ['schedule_card', 'Bring water']]);
+    expect(parsed('Plan:\n> [!reminder|key=water|mins=15] Bring water\n> Fill them tonight')).toEqual([['paragraph', 'Plan:'], ['card', '']]);
+  });
+
+  test('shows a card once its fence closes, and none before', () => {
+    const card = '```ui\n{"title":"Pick","lines":[[{"kind":"choice","name":"day","text":"Saturday"}]]}';
+    expect(parsed(`Here:\n${card}`)).toEqual([['paragraph', 'Here:']]);
+    expect(parsed(`Here:\n${card}\n\`\`\``)).toEqual([['paragraph', 'Here:'], ['card', '']]);
   });
 });
 

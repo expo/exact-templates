@@ -1,19 +1,47 @@
+import { parseBlocks } from './blocks';
+
 export interface RichItem {
   id: string;
   text: string;
   checked: boolean;
-  sub: string;
-  badge: string;
-  actionPrompt: string;
 }
 
 export interface RichRow {
   id: string;
   key: string;
   value: string;
+}
+
+/** One part of a card's line (`blocks.ts` says what each kind reads) */
+export interface UiLeaf {
+  id: string;
+  kind: string;
+  name: string;
+  text: string;
+  sub: string;
+  value: string;
   delta: string;
-  percent: number;
   tone: string;
+  style: string;
+  align: string;
+  status: string;
+  percent: number;
+  num: number;
+  min: number;
+  max: number;
+  step: number;
+  unit: string;
+  checked: boolean;
+  language: string;
+  template: string;
+  send: string;
+  ready: boolean;
+  copy: string;
+}
+
+export interface UiLine {
+  id: string;
+  leaves: UiLeaf[];
 }
 
 export interface PollChoiceInfo {
@@ -30,13 +58,9 @@ export interface RichBlock {
   title: string;
   tone: string;
   text: string;
-  minVal: number;
-  maxVal: number;
-  step: number;
-  numVal: number;
-  unit: string;
   items: RichItem[];
   rows: RichRow[];
+  lines: UiLine[];
 }
 
 export interface CatalogItem {
@@ -440,101 +464,14 @@ export function sending(id: string, body: string, at: number, reply = ''): Saved
   };
 }
 
-/**
- * Memoized lightweight client-side Markdown → RichBlock[] parser used to render
- * live streamed tokens in rich format with zero redundant re-parsing.
- */
+/** An answer's blocks as it streams in (`parseBlocks`), read again only when its text changed */
 let lastLiveMd = '';
 let lastLiveBlocks: RichBlock[] = [];
 
 export function parseLiveBlocks(markdown: string): RichBlock[] {
-  if (markdown === lastLiveMd) return lastLiveBlocks;
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const blocks: RichBlock[] = [];
-  const push = (kind: string, fields: Partial<RichBlock>): void => {
-    blocks.push({
-      id: `b-${blocks.length}`, kind, language: '', title: '', tone: '', text: '',
-      minVal: 0, maxVal: 100, step: 1, numVal: 0, unit: '', items: [], rows: [], ...fields,
-    });
-  };
-  let i = 0;
-  while (i < lines.length) {
-    const trimmed = lines[i]!.trim();
-    if (!trimmed) { i += 1; continue; }
-    // A fence's info string may say more after its language (```js title=x)
-    const fence = /^```([a-zA-Z0-9_+-]*)(?:\s.*)?$/.exec(trimmed);
-    if (fence) {
-      const codeLines: string[] = [];
-      for (i += 1; i < lines.length && !/^```\s*$/.test(lines[i]!.trim()); i += 1) codeLines.push(lines[i]!);
-      if (i < lines.length) i += 1;
-      if (fence[1] !== 'ui') {
-        push('code', { language: fence[1] || 'text', text: codeLines.join('\n') });
-      }
-      continue;
-    }
-    const reminder = /^>\s*\[!reminder\|key=([^|\]]+)\|mins=([^\]]+)\]\s*(.*)$/i.exec(trimmed);
-    if (reminder) {
-      const notes: string[] = [];
-      for (i += 1; i < lines.length && lines[i]!.trim().startsWith('>'); i += 1) notes.push(stripInline(lines[i]!.trim().replace(/^>\s?/, '')));
-      push('schedule_card', { title: reminder[1]!.trim(), tone: `${reminder[2]!.trim()}m`, text: stripInline(reminder[3]!.trim()), language: notes.join(' ').trim() });
-      continue;
-    }
-    const callout = /^>\s*\[!(tip|info|warning|success)\]\s*(.*)$/i.exec(trimmed);
-    if (callout) {
-      const tone = callout[1]!.toLowerCase();
-      const bodyLines: string[] = [];
-      for (i += 1; i < lines.length && lines[i]!.trim().startsWith('>'); i += 1) bodyLines.push(stripInline(lines[i]!.trim().replace(/^>\s?/, '')));
-      push('callout', { tone, title: callout[2]!.trim() || tone[0]!.toUpperCase() + tone.slice(1), text: bodyLines.join('\n').trim() });
-      continue;
-    }
-    if (trimmed.startsWith('|') && i + 1 < lines.length && /^\|[\s:-]+\|/.test(lines[i + 1]!.trim())) {
-      const title = splitTable(trimmed).join(' · ');
-      const rows: RichRow[] = [];
-      for (i += 2; i < lines.length && lines[i]!.trim().startsWith('|'); i += 1) {
-        const cells = splitTable(lines[i]!);
-        if (cells.length >= 2) {
-          rows.push({ id: `r-${rows.length}`, key: stripInline(cells[0]!), value: stripInline(cells.slice(1).join(' · ')), delta: '', percent: 0, tone: '' });
-        }
-      }
-      push('table', { title, rows });
-      continue;
-    }
-    const heading = /^#{1,3}\s+(.+)$/.exec(trimmed);
-    if (heading) { push('heading', { text: stripInline(heading[1]!.trim()) }); i += 1; continue; }
-    if (/^[-*]\s+\[[ xX]\]\s+/.test(trimmed)) {
-      const items: RichItem[] = [];
-      while (i < lines.length && /^[-*]\s+\[[ xX]\]\s+/.test(lines[i]!.trim())) {
-        const m = /^[-*]\s+\[([ xX])\]\s+(.+)$/.exec(lines[i]!.trim())!;
-        items.push({ id: `i-${items.length}`, text: stripInline(m[2]!.trim()), checked: m[1]!.toLowerCase() === 'x', sub: '', badge: '', actionPrompt: '' });
-        i += 1;
-      }
-      push('checklist', { items });
-      continue;
-    }
-    if (/^(?:[-*•]|\d+[.)])\s+/.test(trimmed)) {
-      const ordered = /^\d+[.)]\s+/.test(trimmed);
-      const items: RichItem[] = [];
-      while (i < lines.length && /^(?:[-*•]|\d+[.)])\s+/.test(lines[i]!.trim())) {
-        items.push({ id: `i-${items.length}`, text: stripInline(lines[i]!.trim().replace(/^(?:[-*•]|\d+[.)])\s+/, '')), checked: false, sub: '', badge: '', actionPrompt: '' });
-        i += 1;
-      }
-      push(ordered ? 'ordered' : 'list', { items });
-      continue;
-    }
-    // A paragraph takes its first line whatever it is, so that a line no block above took (a draft cut in the middle of
-    // `> [!tip]`) cannot stop the parse, and runs until a line that starts another block
-    const para = [stripInline(trimmed)];
-    for (i += 1; i < lines.length; i += 1) {
-      const cur = lines[i]!.trim();
-      if (!cur || cur.startsWith('```') || cur.startsWith('> [!') || /^#{1,3}\s+/.test(cur) || /^(?:[-*•]|\d+[.)])\s+/.test(cur)) break;
-      para.push(stripInline(cur));
-    }
-    push('paragraph', { text: para.join(' ') });
+  if (markdown !== lastLiveMd) {
+    lastLiveMd = markdown;
+    lastLiveBlocks = parseBlocks(markdown);
   }
-  lastLiveMd = markdown;
-  lastLiveBlocks = blocks;
-  return blocks;
+  return lastLiveBlocks;
 }
-
-const splitTable = (line: string): string[] => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c): string => c.trim());
-const stripInline = (text: string): string => text.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1').replace(/`([^`]+)`/g, '$1');

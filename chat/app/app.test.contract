@@ -582,7 +582,7 @@ test "Nova runs interactive Agentic UI end-to-end: Context share, interactive Ch
   expect state recent.rows.length == 8
   expect state recent.rows.6.pollQuestion == "Which trail for Saturday?"
 
-test "12-Example Agentic UI Gallery filters domains, searches, launches interactive Slider + Timeline, and persists local-first adjustments"
+test "the examples filter by area and search, and a card's number sets its button's message, which sends as mine"
   tap "conversation-nova"
   clock settle
   tap "open-catalog"
@@ -605,17 +605,21 @@ test "12-Example Agentic UI Gallery filters domains, searches, launches interact
   clock data
   clock settle
   expect state recent.rows.length == 3
-  expect tree has "rich-slider-card"
-  expect tree has "rich-timeline"
-  // Step slider locally (zero network round-trip) and confirm SQLite updates numVal 25 -> 30
-  tap "slider-inc-b-1"
+  expect tree has "rich-card-b-1"
+  // The focus card: a number, the session's stages, and Start, which sends
+  // the number as the person set it; the step shows before the server has it
+  tap "ui-inc-b-1.0.0"
+  expect state recent.rows.2.blocks.1.lines.0.leaves.0.num == 30
   clock data
-  expect state recent.rows.2.blocks.1.numVal == 30
+  expect state recent.rows.2.blocks.1.lines.4.leaves.0.send == "Start a 30 min focus session and remind me when it ends"
+  tap "ui-b-1.4.0"
+  clock data
+  expect state recent.rows.3.body == "Start a 30 min focus session and remind me when it ends"
 
-test "Agentic UI Gallery launches KPI Grid + Bar Chart, Diff Card, and Choice Cards end-to-end through Snapback"
+test "examples compose cards from parts: figures and bars, a rewrite to copy, and choices whose pick a button books"
   tap "conversation-nova"
   clock settle
-  // 1. Engineering KPI + Bar Chart (ex-004)
+  // Figures and bars (ex-004)
   tap "open-catalog"
   tap "catalog-domain-Engineering"
   clock data
@@ -625,9 +629,10 @@ test "Agentic UI Gallery launches KPI Grid + Bar Chart, Diff Card, and Choice Ca
   clock +1
   clock data
   clock settle
-  expect tree has "rich-kpi-grid"
-  expect tree has "rich-bar-chart"
-  // 2. Work Diff Card (ex-002)
+  expect tree has "rich-card-b-1"
+  expect state recent.rows.2.blocks.1.lines.0.leaves.0.kind == "metric"
+  expect state recent.rows.2.blocks.1.lines.3.leaves.0.kind == "meter"
+  // A rewrite, its removed and added lines and Copy Revised (ex-002)
   tap "open-catalog"
   tap "catalog-domain-Work"
   clock data
@@ -637,8 +642,9 @@ test "Agentic UI Gallery launches KPI Grid + Bar Chart, Diff Card, and Choice Ca
   clock +1
   clock data
   clock settle
-  expect tree has "rich-diff-card"
-  // 3. Work Choice Cards + Action Bar (ex-001) + local-first selection switch
+  expect state recent.rows.4.blocks.1.lines.0.leaves.0.status == "removed"
+  expect state recent.rows.4.blocks.1.lines.2.leaves.0.copy == "Launch: Friday 10:00 AM PT. All tests pass; the last blocker is the folded iPhone Duo layout sign-off, due Thursday 4:00 PM."
+  // Times to pick and a length, and Book It, which sends what was picked (ex-001)
   tap "open-catalog"
   tap "catalog-domain-Work"
   clock data
@@ -648,12 +654,11 @@ test "Agentic UI Gallery launches KPI Grid + Bar Chart, Diff Card, and Choice Ca
   clock +1
   clock data
   clock settle
-  expect tree has "rich-choice-cards"
-  expect tree has "rich-action-bar"
-  tap "choice-i-1-1"
+  tap "ui-b-1.1.0"
+  expect state recent.rows.6.blocks.1.lines.1.leaves.0.checked == true
+  expect state recent.rows.6.blocks.1.lines.0.leaves.0.checked == false
   clock data
-  expect state recent.rows.6.blocks.1.items.1.checked == true
-  expect state recent.rows.6.blocks.1.items.0.checked == false
+  expect state recent.rows.6.blocks.1.lines.4.leaves.0.send == "Book Tomorrow, 2:30 PM for 30 min with Alex and Priya"
 
 test "a non-tailed balloon replies from its menu and gains a tail when the message below it is deleted"
   tap "conversation-alex"

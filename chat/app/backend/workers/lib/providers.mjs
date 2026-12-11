@@ -5,6 +5,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import process from 'node:process';
+import { leafKinds } from '../../../blocks.ts';
 import { TOOL_DEFS } from './tools.mjs';
 
 // Mock GPT on its default port (`bun run mock-openai`), and its model
@@ -42,9 +43,18 @@ export function resolveEffectiveModel(config, ctx) {
   return asked ? asked[1] : config.model;
 }
 
-/** The system prompt: the agent's own, the conversation's instructions, its people, title and memory */
+// How an answer is laid out, which the app draws (`blocks.ts`): Markdown for what is read, and cards the model composes
+// from parts for what a person sets or presses. The parts are the app's own list, so the two cannot disagree.
+const ANSWER_FORMAT = [
+  'Answer in Markdown: headings, short paragraphs, lists, `- [ ]` checklists a person can tick, tables, fenced code, and callouts (`> [!tip]`, `[!info]`, `[!warning]` or `[!success]` with a title, then `>` lines).',
+  'When the person would act on your answer (choose, set a number, tick things, press), add a card: a ```ui fence holding JSON {"title": "…", "tone": "neutral|info|success|warning", "lines": [[part, part], [part]]}. A line lays its parts side by side, sharing its width; give each input its own line. Mix parts as the task needs, and keep a card to what the person will use. Each part is {"kind": …} with its words in "text" and:',
+  ...Object.entries(leafKinds).map(([kind, reads]) => `- ${kind}: ${reads}`),
+  'A button’s `{name}` is what the person set: a choice’s text, a number with its unit, a check’s text when ticked, and `{checked}` every ticked check. A button stays off until each value it names is set. What it sends shows as the person’s own message, so word it as they would.',
+].join('\n');
+
+/** The system prompt: the agent's own, how to lay out an answer, the conversation's instructions, its people, title and memory */
 export function buildSystemPrompt(ctx) {
-  const parts = [ctx.agent?.systemPrompt ?? 'You are Nova, a concise, helpful AI assistant inside Chat.'];
+  const parts = [ctx.agent?.systemPrompt ?? 'You are Nova, a concise, helpful AI assistant inside Chat.', ANSWER_FORMAT];
   if (ctx.config?.instructions) {
     parts.push(`Conversation instructions: ${ctx.config.instructions}`);
   }

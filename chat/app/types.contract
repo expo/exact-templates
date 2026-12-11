@@ -1,20 +1,51 @@
-// A checklist, list, choice-card, timeline, diff, or action item inside a rich block
+// An item of a Markdown list or checklist in an answer
 shape RichItem
   id: string
   text: string
   checked: bool
-  sub: string
-  badge: string
-  actionPrompt: string
 
-// A key/value, KPI metric, bar-chart, table, or citation row inside a rich block
+// A row of a Markdown table, or a source an answer cites
 shape RichRow
   id: string
   key: string
   value: string
+
+// One part of a line in a card an agent composes (`blocks.ts`): what it shows
+// (text, badge, metric, meter, mark, code, divider), what a person sets
+// (check, choice, number) or what they press (button). Each kind reads the
+// fields it needs and leaves the rest at their defaults.
+shape UiLeaf
+  id: string
+  kind: string
+  // What a button's `{name}` reads: a check's or number's own, a choice's group
+  name: string
+  text: string
+  sub: string
+  value: string
   delta: string
-  percent: number
   tone: string
+  style: string
+  align: string
+  status: string
+  percent: number
+  num: number
+  min: number
+  max: number
+  step: number
+  unit: string
+  checked: bool
+  language: string
+  // A button's message with `{name}`s, the message with them filled in, and
+  // whether each has a value; or the text it copies
+  template: string
+  send: string
+  ready: bool
+  copy: string
+
+// A line of a card: its parts side by side, sharing its width
+shape UiLine
+  id: string
+  leaves: UiLeaf[]
 
 // One choice inside an interactive poll message
 shape PollChoiceInfo
@@ -23,10 +54,9 @@ shape PollChoiceInfo
   votes: number
   voted: bool
 
-// One structured block inside a rich agent message (heading, paragraph, code,
-// callout, checklist, list, ordered, table, citations, schedule_card, kpi_grid,
-// bar_chart, timeline, choice_cards, action_bar, diff_card, kv_card, slider_card,
-// or form_card)
+// One block of an answer: Markdown's (heading, paragraph, code, callout,
+// checklist, list, ordered, table), its sources (citations), or a card an
+// agent composes from parts (card)
 shape RichBlock
   id: string
   kind: string
@@ -34,13 +64,9 @@ shape RichBlock
   title: string
   tone: string
   text: string
-  minVal: number
-  maxVal: number
-  step: number
-  numVal: number
-  unit: string
   items: RichItem[]
   rows: RichRow[]
+  lines: UiLine[]
 
 // One runnable entry in the distilled 12-example Agentic UI catalog
 shape CatalogItem

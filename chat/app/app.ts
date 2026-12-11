@@ -1,7 +1,8 @@
 import { SnapbackClient, SnapbackHttpError, applyStreamFrame, matchesWordsPrefix, beginStreamReconnect, createStreamSessionState, getPartitionStreams, type ActionOutcome, type StreamFrame, type StreamSessionState } from '@expo/snapback6';
 import type { Answer, Database, Overlay, Result, Sources, Storage } from './app.contract.d.ts';
 import { filterCatalog } from './catalog';
-import { applyWidgetState, parseFormatting } from './formatting';
+import { applyCardState } from './blocks';
+import { parseFormatting } from './formatting';
 import {
   append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, parseLiveBlocks, present, searchLimit, sending, viewing,
   windowOf, type AgentInfo, type AgentMemoryInfo, type AgentRunInfo, type AgentState, type Found, type Person, type PollChoiceInfo,
@@ -477,7 +478,7 @@ const rowPresses = new Set(['react', 'votePoll', 'widget']);
 
 /**
  * The row as the presses in flight leave it, in order: a like (its kind in `reply`), a vote (the poll's message, the
- * choice in `reply`, `replyKey` "0" to take it back) and a card's choice (its card key `<kind>:<message>:<item>` in
+ * choice in `reply`, `replyKey` "0" to take it back) and what is set in a card (its key `<kind>:<message>:<part>` in
  * `body`, the value in `reply`)
  */
 function pressed(row: Message, presses: Press[]): Message {
@@ -494,7 +495,7 @@ function pressed(row: Message, presses: Press[]): Message {
       next = voted(next, Number(reply), replyKey !== '0');
     }
   }
-  return cards.size > 0 && next.blocks.length > 0 ? { ...next, blocks: applyWidgetState(next.blocks, row.id, cards) } : next;
+  return cards.size > 0 && next.blocks.length > 0 ? { ...next, blocks: applyCardState(next.blocks, row.id, cards) } : next;
 }
 
 /** The poll with the person's vote for `choice` given or taken back: in a single-choice poll a vote replaces theirs */
@@ -791,7 +792,7 @@ function messagesOf(session: Session, room: string): SavedMessage[] {
       receipt: mine ? (readers.length > 0 ? 'Read' : delivered ? 'Delivered' : '') : '',
       readAt: mine ? Math.max(0, ...readers.map((state): number => state.seen_at ?? 0)) : 0,
       agentRun: row.agent_run ?? '',
-      blocks: cards.size > 0 && formatting.blocks.length > 0 ? applyWidgetState(formatting.blocks, row._key, cards) : formatting.blocks,
+      blocks: cards.size > 0 && formatting.blocks.length > 0 ? applyCardState(formatting.blocks, row._key, cards) : formatting.blocks,
       thinking: formatting.thinking, thinkingMs: formatting.thinkingMs, model: formatting.model, steps: formatting.steps,
       followups: formatting.followups,
       liked: reactions.some((item): boolean => item.message === row._key && item.account === session.me && (item.kind === 'love' || item.kind === 'like')),

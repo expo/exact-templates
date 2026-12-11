@@ -2,7 +2,7 @@
 // or a rich Markdown reply (from `catalog.mjs` for the catalog's examples). `server.mjs` serves it.
 
 import { TOOL_DEFS, phrases } from '../workers/lib/tools.mjs';
-import { matchCatalogExample } from './catalog.mjs';
+import { button, card, check, choice, code, divider, mark, matchCatalogExample, meter, metric, number } from './catalog.mjs';
 
 export const DEFAULT_MODEL = 'mock-gpt-5-thinking';
 
@@ -276,6 +276,12 @@ function composeDirectReply({ senderName, prompt, lower }) {
     };
   }
 
+  // A request for several kinds of part composes one card from just those, as a model told the card grammar would
+  const composed = composeCard(prompt, lower);
+  if (composed) {
+    return composed;
+  }
+
   // Keyword-matched Agentic UI example from the 100-example server catalog
   const catalogHit = matchCatalogExample(prompt);
   if (catalogHit) {
@@ -370,6 +376,71 @@ function composeDirectReply({ senderName, prompt, lower }) {
       '> [!tip] Go deeper',
       '> Ask for a **code example**, a **plan checklist** or a **comparison table**, or ask me to search, summarize, remember something or make a poll.',
     ].join('\n'),
+  };
+}
+
+/** The parts a request names, by the words that ask for each */
+const PART_WORDS = {
+  choice: /\b(options?|choices?|choose|pick one|which one)\b/,
+  number: /\b(how (?:many|much|long)|budget|amount|minutes|hours|people|guests|servings|quantity|stepper|slider)\b/,
+  check: /\b(checklist|to-?dos?|tasks?)\b/,
+  metric: /\b(metrics?|kpis?|stats|figures)\b/,
+  meter: /\b(chart|breakdown|progress)\b/,
+  mark: /\b(timeline|stages?|status)\b/,
+  code: /\b(code|snippet|command)\b/,
+  button: /\b(buttons?|actions?)\b/,
+};
+
+/**
+ * A card mixing the parts a request asks for (two kinds or more: "options and a budget for dinner, with a checklist"),
+ * about what it is for, with a button that sends what the person set in it
+ */
+function composeCard(prompt, lower) {
+  const kinds = Object.keys(PART_WORDS).filter((kind) => PART_WORDS[kind].test(lower));
+  if (kinds.length < 2) {
+    return null;
+  }
+  const about = /\b(?:for|about|to plan|to)\s+([^.?!,]{3,40})/i.exec(prompt)?.[1]?.trim() ?? 'this';
+  const title = about[0].toUpperCase() + about.slice(1);
+  const lines = [];
+  const asks = [];
+  if (kinds.includes('metric')) {
+    lines.push([metric('Done', '3 of 5', 'On track', 'good'), metric('Left', '2', 'This week')]);
+  }
+  if (kinds.includes('meter')) {
+    lines.push([meter('Planning', '60%', 60)], [meter('Doing', '30%', 30, 'warn')], [meter('Checking', '10%', 10, 'good')]);
+  }
+  if (kinds.includes('mark')) {
+    lines.push([mark('done', 'Decide', 'Everyone agreed')], [mark('next', 'Do it', 'Under way')], [mark('info', 'Check', 'Last')]);
+  }
+  if (kinds.includes('choice')) {
+    lines.push([choice('pick', 'The first option', 'Quickest', 'Best')], [choice('pick', 'The second option', 'Cheapest')], [choice('pick', 'The third option', 'Most fun')]);
+    asks.push('{pick}');
+  }
+  if (kinds.includes('number')) {
+    const [name, label, num, min, max, step, unit] = /people|guests|servings/.test(lower) ? ['people', 'People', 4, 1, 20, 1, 'people']
+      : (/minutes/.test(lower) ? ['minutes', 'Minutes', 30, 5, 120, 5, 'min']
+        : (/hours|how long/.test(lower) ? ['hours', 'Hours', 2, 1, 12, 1, 'h']
+          : (/budget|amount|how much/.test(lower) ? ['budget', 'Budget', 50, 10, 500, 10, 'dollars'] : ['count', 'How many', 3, 1, 10, 1, ''])));
+    lines.push([number(name, label, num, min, max, step, unit)]);
+    asks.push(`{${name}}`);
+  }
+  if (kinds.includes('check')) {
+    lines.push([check('first', 'Decide what matters most', '', true)], [check('second', 'Ask who can help')], [check('third', 'Set a date')]);
+    asks.push('{checked}');
+  }
+  if (kinds.includes('code')) {
+    lines.push([code('const next = steps.find((step) => !step.done);', 'ts')]);
+  }
+  if (lines.length > 0) {
+    lines.push([divider]);
+  }
+  lines.push(asks.length > 0
+    ? [button('Go Ahead', `For ${about}: ${asks.join(', ')}`), button('Start Over', `Start over on ${about}`, 'secondary')]
+    : [button('Next Step', `What is the next step for ${about}?`)]);
+  return {
+    reasoning: `Composing one card from the parts the request asks for: ${kinds.join(', ')}.`,
+    content: [`### ${title}`, '', 'Here’s a card to work it out; set what you need, then go ahead.', '', card('', 'neutral', lines)].join('\n'),
   };
 }
 

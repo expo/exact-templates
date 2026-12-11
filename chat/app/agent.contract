@@ -11,7 +11,16 @@ fn networkFact(t: string): string = t == "wifi" ? "on Wi-Fi" : (t == "cellular" 
 fn thoughtFor(ms: number): string = ms >= 1500 ? `Thought for ${round(ms / 1000)} ${round(ms / 1000) == 1 ? "second" : "seconds"}` : "Thought for a moment"
 fn votePercent(votes: number, total: number): number = total > 0 ? round(votes * 100 / total) : 0
 fn clampPct(p: number): number = max(0, min(100, round(p)))
-fn sliderPct(val: number, lo: number, hi: number): number = hi > lo ? clampPct((val - lo) * 100 / (hi - lo)) : 0
+// A card part's ink, fill and bar by its tone (neutral, good, bad, warn, accent)
+fn toneInk(t: string): string = t == "good" ? "light-dark(#157347, #34d399)" : (t == "bad" ? "light-dark(#b42318, #f87171)" : (t == "warn" ? "light-dark(#b45309, #fbbf24)" : (t == "accent" ? "-exact-system-blue" : "-exact-secondary-label")))
+fn toneFill(t: string): string = t == "good" ? "light-dark(#e7f8ee, #152b1e)" : (t == "bad" ? "light-dark(#fdeced, #31171a)" : (t == "warn" ? "light-dark(#fff3e0, #2f2210)" : (t == "accent" ? "light-dark(#eaf2ff, #172742)" : "light-dark(#f0f2f7, #232732)")))
+fn toneBar(t: string): string = t == "good" ? "-exact-system-green" : (t == "bad" ? "-exact-system-red" : (t == "warn" ? "-exact-system-orange" : "-exact-system-blue"))
+// A card's ground and edge by its tone (neutral, info, success, warning)
+fn cardFill(t: string): string = t == "info" ? "light-dark(#eef4ff, #162238)" : (t == "success" ? "light-dark(#e9f8ef, #162a1f)" : (t == "warning" ? "light-dark(#fff4e5, #2e2212)" : "light-dark(#ffffff, #171920)"))
+fn cardEdge(t: string): string = t == "info" ? "light-dark(#c7dcff, #2a3f66)" : (t == "success" ? "light-dark(#bfe0cd, #254534)" : (t == "warning" ? "light-dark(#f2cf8d, #5e4722)" : "-exact-separator"))
+// A mark's symbol and ink by its status
+fn markSymbol(s: string): string = s == "done" ? "symbol:select-fill" : (s == "next" ? "symbol:circle" : (s == "failed" ? "symbol:alert" : (s == "added" ? "symbol:add" : (s == "removed" ? "symbol:minus" : (s == "time" ? "symbol:timer" : "symbol:info")))))
+fn markInk(s: string): string = s == "done" or s == "added" ? "-exact-system-green" : (s == "failed" or s == "removed" ? "-exact-system-red" : (s == "next" or s == "time" ? "-exact-system-blue" : "-exact-secondary-label"))
 fn stepDown(val: number, lo: number, step: number): number = max(lo, round((val - step) * 100) / 100)
 fn stepUp(val: number, hi: number, step: number): number = min(hi, round((val + step) * 100) / 100)
 
@@ -56,11 +65,12 @@ style AgentSecondaryBtn
 style CardSurface
   border-radius=12 background-color="light-dark(#ffffff, #171920)" border="1px solid -exact-separator"
 
-// 18 composable, capability-safe generative UI primitives rendered natively with
-// stable geometry (zero CLS) and local-first SQLite widget persistence:
-// heading, paragraph, code, callout, schedule_card, checklist, list, ordered,
-// table, citations, kpi_grid, bar_chart, timeline, choice_cards, diff_card,
-// kv_card, slider_card, form_card, and action_bar.
+// An answer's blocks (`blocks.ts`): Markdown's, drawn as the platform draws
+// text, lists, tables and code, and cards the agent composes from parts,
+// mixed as the answer needs. A part a person sets (a check, a choice, a
+// number) is kept for them under the message, and a button sends a message
+// filled in from the card, so the agent decides what a card asks and does.
+// While the answer streams in (`messageId` empty) nothing in it can be set.
 component RichContent
   props
     messageId: string
@@ -76,15 +86,21 @@ component RichContent
   action toggleCheck(itemId: string, wasChecked: bool)
     if messageId != ""
       widgetUpdate(`chk:${messageId}:${itemId}`, wasChecked ? "0" : "1")
-  action toggleForm(itemId: string, wasChecked: bool)
+  action setCheck(partId: string, wasChecked: bool)
     if messageId != ""
-      widgetUpdate(`frm:${messageId}:${itemId}`, wasChecked ? "0" : "1")
-  action pickChoice(blockId: string, itemId: string)
+      widgetUpdate(`ui:${messageId}:${partId}`, wasChecked ? "0" : "1")
+  // A choice is kept under its group (`<block>.<name>`), its value the part picked
+  action pick(group: string, partId: string)
     if messageId != ""
-      widgetUpdate(`pick:${messageId}:${blockId}`, itemId)
-  action adjustSlider(blockId: string, nextVal: number)
+      widgetUpdate(`ui:${messageId}:${group}`, partId)
+  action setNumber(partId: string, value: number)
     if messageId != ""
-      widgetUpdate(`num:${messageId}:${blockId}`, `${nextVal}`)
+      widgetUpdate(`ui:${messageId}:${partId}`, `${value}`)
+  action pressPart(partId: string, copy: string, send: string)
+    if copy != ""
+      copyBlock(partId, copy)
+    else if messageId != "" and send != ""
+      sendPrompt(send)
   view
     column gap=10 min-width=0
       for block in blocks key=block.id
@@ -96,23 +112,11 @@ component RichContent
           column testId="rich-code" border-radius=12 overflow="hidden" background-color="light-dark(#1b1e24, #121418)" border="1px solid light-dark(#2c313b, #282c34)"
             row align-items="center" justify-content="space-between" padding="6px 10px" background-color="light-dark(#242832, #1a1d24)"
               text (block.language != "" ? block.language : "code") font="-exact-caption1" font-weight=600 color="light-dark(#b9c2d0, #9da7b8)"
-              button appearance="none" press=copyBlock(block.id, block.text) testId="copy-code" aria-label="Copy code" display="flex" align-items="center" gap=4 padding="2px 6px" border-radius=6
+              button appearance="none" press=copyBlock(block.id, block.text) testId="copy-code" aria-label="Copy code" display="flex" align-items="center" gap=4 padding="2px 6px" border-radius=6 -exact-hit-slop="10px 4px"
                 box class=IconSlot font-size="0.75rem"
                   image (copiedBlockId == block.id ? "symbol:checkmark" : "symbol:copy") aria-hidden=true color=(copiedBlockId == block.id ? "-exact-system-green" : "light-dark(#d8dee9, #c8d0dc)")
                 Swap(on=(copiedBlockId == block.id), onText="Copied", offText="Copy", onColor="-exact-system-green", offColor="light-dark(#d8dee9, #c8d0dc)", font="-exact-caption1", weight=400)
             text block.text font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="0.823529rem" line-height="1.235rem" color="light-dark(#eef2f7, #e6ebf2)" padding="10px 12px" white-space="pre-wrap" overflow-wrap="break-word"
-        else if block.kind == "schedule_card"
-          row testId="rich-schedule-card" gap=10 align-items="center" padding="10px 12px" border-radius=12 background-color="light-dark(#eef4ff, #162238)" border="1px solid light-dark(#c7dcff, #2a3f66)"
-            column width=32 height=32 border-radius=16 align-items="center" justify-content="center" background-color="-exact-system-blue" flex-shrink=0
-              image "symbol:timer" aria-hidden=true font-size="0.941176rem" color="light-dark(#ffffff, #ffffff)"
-            column gap=2 flex=1 min-width=0
-              row align-items="center" justify-content="space-between" gap=8
-                text "Scheduled Reminder" font="-exact-caption1" font-weight=600 color="-exact-system-blue"
-                if block.tone != ""
-                  text `In ${block.tone}` font="-exact-caption1" font-weight=600 color="-exact-system-blue" padding="1px 6px" border-radius=6 background-color="light-dark(#dbe9ff, #1f3356)"
-              text block.text font="-exact-subheadline" font-weight=600 class=Ink white-space="pre-wrap"
-              if block.language != ""
-                text block.language font="-exact-caption1" class=Secondary
         else if block.kind == "callout"
           row testId="rich-callout" gap=8 align-items="flex-start" padding="10px 12px" border-radius=12 background-color=(block.tone == "success" ? "light-dark(#e9f8ef, #162a1f)" : (block.tone == "warning" ? "light-dark(#fff4e5, #2e2212)" : (block.tone == "tip" ? "light-dark(#eaf4ff, #132438)" : "light-dark(#ffffff, #171920)")))
             box width=3 border-radius=1.5 flex-shrink=0 align-self="stretch" background-color=(block.tone == "success" ? "-exact-system-green" : (block.tone == "warning" ? "-exact-system-orange" : (block.tone == "tip" ? "-exact-system-blue" : "-exact-secondary-label")))
@@ -122,163 +126,116 @@ component RichContent
                 text block.title font="-exact-footnote" font-weight=600 class=Ink
               if block.text != ""
                 text block.text font="-exact-footnote" class=Secondary white-space="pre-wrap" overflow-wrap="break-word"
-        else if block.kind == "kpi_grid"
-          column testId="rich-kpi-grid" gap=6
-            if block.title != ""
-              text block.title font="-exact-caption1" font-weight=600 class=Secondary
-            row gap=8 flex-wrap="wrap"
-              for r in block.rows key=r.id
-                column flex=1 min-width=116 gap=3 padding="9px 11px" class=CardSurface
-                  text r.key font="-exact-caption1" class=Secondary line-clamp=1
-                  text r.value font="-exact-headline" class=Ink line-clamp=1
-                  if r.delta != ""
-                    row align-items="center"
-                      text r.delta font="-exact-caption1" font-weight=600 padding="1px 6px" border-radius=6 color=(r.tone == "up" ? "light-dark(#157347, #34d399)" : (r.tone == "down" ? "light-dark(#b42318, #f87171)" : (r.tone == "warn" ? "light-dark(#b45309, #fbbf24)" : "-exact-secondary-label"))) background-color=(r.tone == "up" ? "light-dark(#e7f8ee, #152b1e)" : (r.tone == "down" ? "light-dark(#fdeced, #31171a)" : (r.tone == "warn" ? "light-dark(#fff3e0, #2f2210)" : "light-dark(#f0f2f7, #232732)"))) line-clamp=1
-        else if block.kind == "bar_chart"
-          column testId="rich-bar-chart" gap=8 padding="10px 12px" class=CardSurface
+        else if block.kind == "card"
+          // Its lines one under another; a line's parts side by side, each
+          // an equal share of at least 6rem, wrapping below that, a badge
+          // only as wide as its words
+          column testId=`rich-card-${block.id}` gap=10 padding="10px 12px" border-radius=12 background-color=cardFill(block.tone) border-width=1 border-style="solid" border-color=cardEdge(block.tone)
             if block.title != ""
               text block.title font="-exact-footnote" font-weight=600 class=Ink
-            for r in block.rows key=r.id
-              column gap=4
-                row align-items="baseline" justify-content="space-between" gap=8
-                  text r.key font="-exact-caption1" class=Ink flex=1 min-width=0 line-clamp=1
-                  text r.value font="-exact-caption1" font-weight=600 class=Secondary flex-shrink=0
-                row height=6 border-radius=3 overflow="hidden" background-color="light-dark(#e8ecf4, #252a36)"
-                  box height=6 border-radius=3 width=`${clampPct(r.percent)}%` background-color=(r.tone == "up" ? "-exact-system-green" : (r.tone == "down" ? "-exact-system-red" : (r.tone == "warn" ? "-exact-system-orange" : "-exact-system-blue")))
-        else if block.kind == "timeline"
-          column testId="rich-timeline" gap=8 padding="10px 12px" class=CardSurface
-            if block.title != ""
-              text block.title font="-exact-footnote" font-weight=600 class=Ink
-            for item in block.items key=item.id
-              row gap=10 align-items="flex-start"
-                column width=18 align-items="center" padding-top=3 flex-shrink=0
-                  image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.823529rem" color=(item.checked ? "-exact-system-green" : "-exact-system-blue")
-                column gap=2 flex=1 min-width=0
-                  row align-items="center" gap=6 flex-wrap="wrap"
-                    if item.badge != ""
-                      text item.badge font="-exact-caption1" font-weight=600 color="-exact-system-blue" padding="1px 6px" border-radius=6 background-color="light-dark(#eaf2ff, #172742)"
-                    text item.text font="-exact-subheadline" font-weight=600 class=Ink flex=1 min-width=0
-                  if item.sub != ""
-                    text item.sub font="-exact-caption1" class=Secondary white-space="pre-wrap"
-        else if block.kind == "choice_cards"
-          column testId="rich-choice-cards" gap=6
-            if block.title != ""
-              text block.title font="-exact-caption1" font-weight=600 class=Secondary
-            for item in block.items key=item.id
-              row align-items="center" gap=8 padding="9px 11px" border-radius=12 background-color=(item.checked ? "light-dark(#eaf2ff, #162642)" : "light-dark(#ffffff, #171920)") border=(item.checked ? "1px solid -exact-system-blue" : "1px solid -exact-separator")
-                button appearance="none" press=pickChoice(block.id, item.id) testId=`choice-${item.id}` display="flex" flex-direction="row" align-items="flex-start" gap=8 text-align="left" flex=1 min-width=0 background-color="transparent"
-                  image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(item.checked ? "-exact-system-blue" : "-exact-secondary-label") margin-top=2 flex-shrink=0
-                  column gap=2 flex=1 min-width=0
-                    row align-items="center" justify-content="space-between" gap=6
-                      text item.text font="-exact-subheadline" font-weight=600 class=Ink flex=1 min-width=0
-                      if item.badge != ""
-                        text item.badge font="-exact-caption1" font-weight=600 padding="1px 6px" border-radius=6 color=(item.checked ? "light-dark(#0055b3, #70b5ff)" : "-exact-secondary-label") background-color=(item.checked ? "light-dark(#d8e8ff, #20375e)" : "light-dark(#f0f2f7, #232732)") flex-shrink=0
-                    if item.sub != ""
-                      text item.sub font="-exact-caption1" class=Secondary white-space="pre-wrap"
-                if item.checked and item.actionPrompt != ""
-                  button appearance="none" press=sendPrompt(item.actionPrompt) testId=`choice-confirm-${item.id}` display="flex" flex-direction="row" align-items="center" gap=4 padding="5px 10px" min-height=26 border-radius=10 background-color="light-dark(#0066cc, #0b6bcb)" flex-shrink=0
-                    image "symbol:checkmark" aria-hidden=true font-size="0.705882rem" color="light-dark(#ffffff, #ffffff)"
-                    text "Confirm" font="-exact-caption1" font-weight=600 color="light-dark(#ffffff, #ffffff)"
-        else if block.kind == "diff_card"
-          column testId="rich-diff-card" border-radius=12 overflow="hidden" class=CardSurface
-            row align-items="center" justify-content="space-between" gap=8 padding="7px 10px" background-color="light-dark(#f4f5f9, #20232b)" border-bottom="1px solid -exact-separator"
-              row align-items="center" gap=6 flex=1 min-width=0
-                text (block.title != "" ? block.title : "Suggested Diff") font="-exact-caption1" font-weight=600 class=Ink line-clamp=1
-                if block.language != ""
-                  text block.language font="-exact-caption1" class=Secondary
-              if block.text != ""
-                button appearance="none" press=copyBlock(block.id, block.text) testId=`copy-diff-${block.id}` display="flex" flex-direction="row" align-items="center" gap=4 padding="2px 7px" border-radius=6 background-color="light-dark(#e8ecf6, #2b3040)"
-                  box class=IconSlot font-size="0.705882rem"
-                    image (copiedBlockId == block.id ? "symbol:checkmark" : "symbol:copy") aria-hidden=true color=(copiedBlockId == block.id ? "-exact-system-green" : "-exact-system-blue")
-                  Swap(on=(copiedBlockId == block.id), onText="Copied", offText="Copy Revised", onColor="-exact-system-green", offColor="-exact-system-blue", font="-exact-caption1", weight=600)
-            column gap=4 padding="8px 10px"
-              for item in block.items key=item.id
-                row gap=6 align-items="flex-start" padding="5px 8px" border-radius=8 background-color=(item.badge == "+" ? "light-dark(#e9f8ef, #152b1e)" : (item.badge == "-" ? "light-dark(#fdeced, #31171a)" : "light-dark(#f5f6fa, #1f222b)"))
-                  text (item.badge != "" ? item.badge : "·") font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="0.823529rem" font-weight=700 color=(item.badge == "+" ? "light-dark(#157347, #34d399)" : (item.badge == "-" ? "light-dark(#b42318, #f87171)" : "-exact-secondary-label")) width="0.9rem" flex-shrink=0
-                  text item.text font="-exact-footnote" class=Ink flex=1 min-width=0 white-space="pre-wrap" overflow-wrap="break-word"
-        else if block.kind == "kv_card"
-          column testId="rich-kv-card" gap=8 padding="10px 12px" class=CardSurface
-            row align-items="center" justify-content="space-between" gap=8
-              text (block.title != "" ? block.title : "Details") font="-exact-caption1" font-weight=600 class=Secondary
-              if block.tone != ""
-                text block.tone font="-exact-caption1" font-weight=600 color="-exact-system-blue" padding="2px 7px" border-radius=6 background-color="light-dark(#eaf2ff, #172742)"
-            if block.text != ""
-              text block.text font="-exact-headline" class=Ink white-space="pre-wrap"
-            column gap=5
-              for r in block.rows key=r.id
-                row align-items="baseline" justify-content="space-between" gap=10 padding-top=5 border-top="1px solid -exact-separator"
-                  text r.key font="-exact-footnote" font-weight=600 class=Secondary
-                  row align-items="baseline" gap=6 flex=1 min-width=0 justify-content="flex-end"
-                    text r.value font="-exact-footnote" class=Ink text-align="right"
-                    if r.delta != ""
-                      text r.delta font="-exact-caption1" color="-exact-system-blue" flex-shrink=0
-        else if block.kind == "slider_card"
-          column testId="rich-slider-card" gap=8 padding="10px 12px" class=CardSurface
-            row align-items="center" justify-content="space-between" gap=8
-              column gap=1 flex=1 min-width=0
-                text (block.title != "" ? block.title : "Adjust Value") font="-exact-footnote" font-weight=600 class=Ink
-                if block.text != ""
-                  text block.text font="-exact-caption1" class=Secondary line-clamp=2
-              text `${block.numVal}${block.unit != "" ? ` ${block.unit}` : ""}` testId=`slider-val-${block.id}` font="-exact-headline" color="-exact-system-blue" flex-shrink=0
-            row align-items="center" gap=10
-              button appearance="none" disabled=(block.numVal <= block.minVal) press=adjustSlider(block.id, stepDown(block.numVal, block.minVal, block.step)) testId=`slider-dec-${block.id}` aria-label="Decrease value" width="2rem" height="2rem" border-radius="1rem" display="flex" align-items="center" justify-content="center" background-color="light-dark(#eef1f7, #242833)" flex-shrink=0
-                text "−" font="-exact-headline" class=Ink
-              column flex=1 min-width=0 gap=4
-                row height=6 border-radius=3 overflow="hidden" background-color="light-dark(#e5e9f2, #252a36)"
-                  box height=6 border-radius=3 width=`${sliderPct(block.numVal, block.minVal, block.maxVal)}%` background-color="-exact-system-blue" -exact-layout-transition="-exact-spring(157.914, 25.1327, 1)"
-                row justify-content="space-between"
-                  text `${block.minVal}${block.unit != "" ? ` ${block.unit}` : ""}` font="-exact-caption1" class=Secondary
-                  text `${block.maxVal}${block.unit != "" ? ` ${block.unit}` : ""}` font="-exact-caption1" class=Secondary
-              button appearance="none" disabled=(block.numVal >= block.maxVal) press=adjustSlider(block.id, stepUp(block.numVal, block.maxVal, block.step)) testId=`slider-inc-${block.id}` aria-label="Increase value" width="2rem" height="2rem" border-radius="1rem" display="flex" align-items="center" justify-content="center" background-color="light-dark(#0066cc, #0b6bcb)" flex-shrink=0
-                text "+" font="-exact-headline" color="light-dark(#ffffff, #ffffff)"
-        else if block.kind == "form_card"
-          column testId="rich-form-card" gap=8 padding="10px 12px" class=CardSurface
-            column gap=2
-              if block.title != ""
-                text block.title font="-exact-footnote" font-weight=600 class=Ink
-              if block.text != ""
-                text block.text font="-exact-caption1" class=Secondary
-            column gap=6
-              for item in block.items key=item.id
-                button appearance="none" press=toggleForm(item.id, item.checked) testId=`form-item-${item.id}` display="flex" flex-direction="row" align-items="flex-start" gap=8 padding="12px 8px" min-height="2.75rem" box-sizing="border-box" border-radius=10 background-color=(item.checked ? "light-dark(#eef4ff, #17253e)" : "light-dark(#f6f7fb, #1e212a)") text-align="left" width="100%"
-                  image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(item.checked ? "-exact-system-blue" : "-exact-secondary-label") margin-top=2 flex-shrink=0
-                  column gap=1 flex=1 min-width=0
-                    text item.text font="-exact-subheadline" font-weight=600 class=Ink
-                    if item.sub != ""
-                      text item.sub font="-exact-caption1" class=Secondary
-            if block.language != ""
-              row justify-content="flex-end"
-                button appearance="none" press=sendPrompt(block.language) testId=`form-submit-${block.id}` display="flex" flex-direction="row" align-items="center" gap=5 padding="6px 12px" border-radius=12 background-color="light-dark(#0066cc, #0b6bcb)"
-                  image "symbol:sparkles" aria-hidden=true font-size="0.75rem" color="light-dark(#ffffff, #ffffff)"
-                  text "Apply Selection" font="-exact-caption1" font-weight=600 color="light-dark(#ffffff, #ffffff)"
-        else if block.kind == "action_bar"
-          column testId="rich-action-bar" gap=6
-            if block.title != ""
-              text block.title font="-exact-caption1" font-weight=600 class=Secondary
-            row gap=6 flex-wrap="wrap"
-              for item in block.items key=item.id
-                button appearance="none" press=sendPrompt(item.actionPrompt != "" ? item.actionPrompt : item.text) testId=`action-btn-${item.id}` display="flex" flex-direction="row" align-items="center" gap=5 padding="6px 10px" border-radius=12 background-color="light-dark(#eaf2ff, #182742)" border="1px solid light-dark(#c7dcff, #2c436e)"
-                  text item.text font="-exact-caption1" font-weight=600 color="-exact-system-blue"
-                  if item.badge != ""
-                    text item.badge font="-exact-caption1" class=Secondary padding="1px 5px" border-radius=5 background-color="light-dark(#ffffffcc, #10192bcc)"
+            for line in block.lines key=line.id
+              row gap=8 flex-wrap="wrap" align-items="center"
+                for part in line.leaves key=part.id
+                  box display="flex" flex-direction="column" flex=(part.kind == "badge" ? "0 0 auto" : "1 1 0") min-width=(part.kind == "badge" ? "0px" : "6rem")
+                    if part.kind == "text"
+                      if part.style == "mono"
+                        text part.text font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="0.823529rem" line-height="1.235rem" class=Ink text-align=part.align white-space="pre-wrap" overflow-wrap="break-word"
+                      else
+                        text part.text font=(part.style == "title" ? "-exact-headline" : (part.style == "caption" or part.style == "secondary" ? "-exact-footnote" : "-exact-subheadline")) class=(part.style == "caption" or part.style == "secondary" ? Secondary : Ink) text-align=part.align white-space="pre-wrap" overflow-wrap="break-word"
+                    else if part.kind == "badge"
+                      text part.text font="-exact-caption1" font-weight=600 padding="2px 7px" border-radius=6 color=toneInk(part.tone) background-color=toneFill(part.tone)
+                    else if part.kind == "metric"
+                      column gap=3 padding="9px 11px" border-radius=12 background-color="light-dark(#f4f6fb, #1b1e26)"
+                        text part.text font="-exact-caption1" class=Secondary line-clamp=1
+                        text part.value font="-exact-headline" font-variant-numeric="tabular-nums" class=Ink line-clamp=1
+                        if part.delta != ""
+                          row
+                            text part.delta font="-exact-caption1" font-weight=600 font-variant-numeric="tabular-nums" padding="1px 6px" border-radius=6 color=toneInk(part.tone) background-color=toneFill(part.tone)
+                    else if part.kind == "meter"
+                      column gap=4
+                        row align-items="baseline" justify-content="space-between" gap=8
+                          text part.text font="-exact-caption1" class=Ink flex=1 min-width=0 line-clamp=1
+                          text (part.value != "" ? part.value : `${clampPct(part.percent)}%`) font="-exact-caption1" font-weight=600 font-variant-numeric="tabular-nums" class=Secondary flex-shrink=0
+                        row height=6 border-radius=3 overflow="hidden" background-color="light-dark(#e8ecf4, #252a36)"
+                          box height=6 border-radius=3 width=`${clampPct(part.percent)}%` background-color=toneBar(part.tone) -exact-layout-transition="-exact-spring(157.914, 25.1327, 1)"
+                    else if part.kind == "mark"
+                      row gap=8 align-items="flex-start" padding=(part.status == "added" or part.status == "removed" ? "5px 8px" : "0px") border-radius=8 background-color=(part.status == "added" ? "light-dark(#e9f8ef, #152b1e)" : (part.status == "removed" ? "light-dark(#fdeced, #31171a)" : "transparent"))
+                        box class=IconSlot font-size="0.882353rem" margin-top=1
+                          image markSymbol(part.status) aria-hidden=true color=markInk(part.status)
+                        column gap=1 flex=1 min-width=0
+                          text part.text font="-exact-subheadline" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+                          if part.sub != ""
+                            text part.sub font="-exact-caption1" class=Secondary white-space="pre-wrap"
+                    else if part.kind == "code"
+                      column border-radius=10 overflow="hidden" background-color="light-dark(#1b1e24, #121418)"
+                        row align-items="center" justify-content="space-between" padding="5px 10px" background-color="light-dark(#242832, #1a1d24)"
+                          text (part.language != "" ? part.language : "code") font="-exact-caption1" font-weight=600 color="light-dark(#b9c2d0, #9da7b8)"
+                          button appearance="none" press=copyBlock(part.id, part.text) testId=`ui-copy-${part.id}` aria-label="Copy code" display="flex" align-items="center" gap=4 padding="2px 6px" border-radius=6 -exact-hit-slop="10px 4px"
+                            box class=IconSlot font-size="0.75rem"
+                              image (copiedBlockId == part.id ? "symbol:checkmark" : "symbol:copy") aria-hidden=true color=(copiedBlockId == part.id ? "-exact-system-green" : "light-dark(#d8dee9, #c8d0dc)")
+                            Swap(on=(copiedBlockId == part.id), onText="Copied", offText="Copy", onColor="-exact-system-green", offColor="light-dark(#d8dee9, #c8d0dc)", font="-exact-caption1", weight=400)
+                        text part.text font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="0.823529rem" line-height="1.235rem" color="light-dark(#eef2f7, #e6ebf2)" padding="8px 10px" white-space="pre-wrap" overflow-wrap="break-word"
+                    else if part.kind == "divider"
+                      box height=1 background-color="-exact-separator"
+                    else if part.kind == "check"
+                      button appearance="none" press=setCheck(part.id, part.checked) testId=`ui-${part.id}` aria-pressed=part.checked display="flex" flex-direction="row" gap=8 align-items="flex-start" text-align="left" padding="12px 0px" min-height="2.75rem" box-sizing="border-box" width="100%"
+                        box class=IconSlot font-size="0.941176rem" margin-top=1
+                          image (part.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true color=(part.checked ? "-exact-system-blue" : "-exact-secondary-label")
+                        column gap=1 flex=1 min-width=0
+                          text part.text font="-exact-subheadline" class=(part.checked ? Secondary : Ink) white-space="pre-wrap"
+                          if part.sub != ""
+                            text part.sub font="-exact-caption1" class=Secondary white-space="pre-wrap"
+                    else if part.kind == "choice"
+                      button appearance="none" press=pick(`${block.id}.${part.name}`, part.id) testId=`ui-${part.id}` aria-pressed=part.checked display="flex" flex-direction="row" align-items="flex-start" gap=8 text-align="left" padding="11px" min-height="2.75rem" box-sizing="border-box" width="100%" border-radius=12 background-color=(part.checked ? "light-dark(#eaf2ff, #162642)" : "light-dark(#ffffff, #171920)") border=(part.checked ? "1px solid -exact-system-blue" : "1px solid -exact-separator")
+                        box class=IconSlot font-size="0.941176rem" margin-top=1
+                          image (part.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true color=(part.checked ? "-exact-system-blue" : "-exact-secondary-label")
+                        column gap=2 flex=1 min-width=0
+                          row align-items="center" justify-content="space-between" gap=6
+                            text part.text font="-exact-subheadline" font-weight=600 class=Ink flex=1 min-width=0
+                            if part.value != ""
+                              text part.value font="-exact-caption1" font-weight=600 padding="1px 6px" border-radius=6 color=(part.checked ? "light-dark(#0055b3, #70b5ff)" : "-exact-secondary-label") background-color=(part.checked ? "light-dark(#d8e8ff, #20375e)" : "light-dark(#f0f2f7, #232732)") flex-shrink=0
+                          if part.sub != ""
+                            text part.sub font="-exact-caption1" class=Secondary white-space="pre-wrap"
+                    else if part.kind == "number"
+                      // Its value keeps a place as wide as most values, in
+                      // digits of one width, so stepping moves neither button
+                      row align-items="center" gap=10 min-height="2.75rem"
+                        column gap=1 flex=1 min-width=0
+                          text part.text font="-exact-footnote" font-weight=600 class=Ink
+                          if part.sub != ""
+                            text part.sub font="-exact-caption1" class=Secondary line-clamp=2
+                        button appearance="none" disabled=(messageId == "" or part.num <= part.min) press=setNumber(part.id, stepDown(part.num, part.min, part.step)) testId=`ui-dec-${part.id}` aria-label=`Less ${part.text}` width="2rem" height="2rem" border-radius="1rem" display="flex" align-items="center" justify-content="center" background-color="light-dark(#eef1f7, #242833)" flex-shrink=0 -exact-hit-slop="6px"
+                          text "−" font="-exact-headline" class=Ink
+                        text (part.unit != "" ? `${part.num} ${part.unit}` : `${part.num}`) testId=`ui-val-${part.id}` font="-exact-headline" font-variant-numeric="tabular-nums" color="-exact-system-blue" min-width="3.5rem" text-align="center" flex-shrink=0
+                        button appearance="none" disabled=(messageId == "" or part.num >= part.max) press=setNumber(part.id, stepUp(part.num, part.max, part.step)) testId=`ui-inc-${part.id}` aria-label=`More ${part.text}` width="2rem" height="2rem" border-radius="1rem" display="flex" align-items="center" justify-content="center" background-color="light-dark(#0066cc, #0b6bcb)" flex-shrink=0 -exact-hit-slop="6px"
+                          text "+" font="-exact-headline" color="light-dark(#ffffff, #ffffff)"
+                    else if part.kind == "button"
+                      // Off, and faded, until every value its message names is set
+                      button appearance="none" press=pressPart(part.id, part.copy, part.send) disabled=(not part.ready or (messageId == "" and part.copy == "")) testId=`ui-${part.id}` display="flex" flex-direction="row" align-items="center" justify-content="center" gap=5 min-height="2.25rem" box-sizing="border-box" width="100%" padding="6px 12px" border-radius=12 opacity=(part.ready ? 1 : 0.45) background-color=(part.style == "secondary" ? "light-dark(#eaf2ff, #182742)" : "-exact-system-blue") -exact-hit-slop="4px 0px"
+                        if part.copy != ""
+                          box class=IconSlot font-size="0.75rem"
+                            image (copiedBlockId == part.id ? "symbol:checkmark" : "symbol:copy") aria-hidden=true color=(part.style == "secondary" ? "-exact-system-blue" : "light-dark(#ffffff, #ffffff)")
+                          Swap(on=(copiedBlockId == part.id), onText="Copied", offText=part.text, onColor=(part.style == "secondary" ? "-exact-system-blue" : "light-dark(#ffffff, #ffffff)"), offColor=(part.style == "secondary" ? "-exact-system-blue" : "light-dark(#ffffff, #ffffff)"), font="-exact-footnote", weight=600)
+                        else
+                          text part.text font="-exact-footnote" font-weight=600 text-align="center" color=(part.style == "secondary" ? "-exact-system-blue" : "light-dark(#ffffff, #ffffff)")
         else if block.kind == "checklist"
           column testId="rich-checklist" gap=0 padding="9px 11px 0px" class=CardSurface
             row align-items="center" justify-content="space-between" gap=8
               text "Checklist" font="-exact-caption1" font-weight=600 class=Secondary
-              text `${block.items.filter(it => it.checked).length}/${block.items.length} done` testId=`checklist-progress-${block.id}` font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+              text `${block.items.filter(it => it.checked).length}/${block.items.length} done` testId=`checklist-progress-${block.id}` font="-exact-caption1" font-weight=600 font-variant-numeric="tabular-nums" color="-exact-system-blue"
             row height=4 border-radius=2 overflow="hidden" margin-top=6 margin-bottom=2 background-color="light-dark(#e8ecf4, #252a36)"
               box height=4 border-radius=2 width=`${votePercent(block.items.filter(it => it.checked).length, block.items.length)}%` background-color="-exact-system-green" -exact-layout-transition="-exact-spring(157.914, 25.1327, 1)"
             // Each item a row at least 44 points tall, touching the next, so a tap
             // anywhere on it is its own
             for item in block.items key=item.id
-              button appearance="none" press=toggleCheck(item.id, item.checked) testId=`check-${item.id}` display="flex" flex-direction="row" gap=8 align-items="flex-start" text-align="left" padding="12px 0px" min-height="2.75rem" box-sizing="border-box"
+              button appearance="none" press=toggleCheck(item.id, item.checked) testId=`check-${item.id}` aria-pressed=item.checked display="flex" flex-direction="row" gap=8 align-items="flex-start" text-align="left" padding="12px 0px" min-height="2.75rem" box-sizing="border-box"
                 image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(item.checked ? "-exact-system-blue" : "-exact-secondary-label") margin-top=2 flex-shrink=0
                 text item.text font="-exact-subheadline" class=(item.checked ? Secondary : Ink) flex=1 min-width=0 white-space="pre-wrap"
         else if block.kind == "list" or block.kind == "ordered"
           column testId="rich-list" gap=4
-            for item in block.items key=item.id
+            for item, i in block.items key=item.id
               row gap=8 align-items="flex-start"
-                text "•" font="-exact-subheadline" class=Secondary aria-hidden=true
+                text (block.kind == "ordered" ? `${i + 1}.` : "•") font="-exact-subheadline" font-variant-numeric="tabular-nums" class=Secondary aria-hidden=true
                 text item.text font="-exact-subheadline" class=Ink flex=1 min-width=0 white-space="pre-wrap"
         else if block.kind == "table"
           column testId="rich-table" overflow="hidden" class=CardSurface

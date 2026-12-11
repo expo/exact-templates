@@ -2,6 +2,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { parseRichBlocks, buildFormattingPayload } from '../workers/lib/rich.mjs';
+import { leafKinds } from '../../blocks.ts';
 import { AGENT_CATALOG, CATALOG_DOMAINS, matchCatalogExample } from './catalog.mjs';
 import { DEFAULT_MODEL, planCompletion } from './planner.mjs';
 import { startMockOpenAI } from './server.mjs';
@@ -44,7 +45,18 @@ describe('the planner', () => {
     expect(plan.content).not.toMatch(/create_poll|search_messages|`remember`/);
   });
 
-  test('the catalog\'s 12 examples, in 4 domains, are found by their prompts and together use every kind of block within the reply budget', () => {
+  test('a request naming several kinds of part gets one card mixing just those, its button waiting on the choice', () => {
+    const plan = planCompletion({ messages: [{ role: 'user', content: 'Sam: Give me options, a budget and a checklist for dinner on Friday' }] });
+    const card = parseRichBlocks(plan.content).find(block => block.kind === 'card')!;
+    const parts = card.lines.flatMap(line => line.leaves);
+    expect([...new Set(parts.map((part: { kind: string }) => part.kind))]).toEqual(['choice', 'number', 'check', 'divider', 'button']);
+    const go = parts.find((part: { kind: string; text: string }) => part.kind === 'button' && part.text === 'Go Ahead')!;
+    expect([go.template, go.ready]).toEqual(['For dinner on Friday: {pick}, {budget}, {checked}', false]);
+    // One kind of part alone is not a card of its own
+    expect(parseRichBlocks(planCompletion({ messages: [{ role: 'user', content: 'Sam: Draft a weekend plan checklist' }] }).content).some(block => block.kind === 'card')).toBe(false);
+  });
+
+  test('the catalog\'s 12 examples, in 4 domains, are found by their prompts and together use every kind of block and card part within the reply budget', () => {
     expect([AGENT_CATALOG.length, CATALOG_DOMAINS.length, new Set(AGENT_CATALOG.map(e => e.id)).size]).toEqual([12, 4, 12]);
     const kinds = new Set<string>();
     for (const example of AGENT_CATALOG) {
@@ -57,13 +69,13 @@ describe('the planner', () => {
       }
       const blocks = parseRichBlocks(plan.content);
       blocks.forEach(block => kinds.add(block.kind));
+      blocks.flatMap(block => block.lines).forEach(line => line.leaves.forEach((part: { kind: string }) => kinds.add(`card: ${part.kind}`)));
       const payload = buildFormattingPayload({ blocks, thinking: plan.reasoning, thinkingMs: 500, model: DEFAULT_MODEL });
       expect([example.id, payload.blocks.length, JSON.stringify(payload).length <= 7800]).toEqual([example.id, blocks.length, true]);
     }
     expect(matchCatalogExample('Hello there', { exactOnly: true })).toBeFalsy();
     expect([...kinds].sort()).toEqual([
-      'action_bar', 'bar_chart', 'callout', 'checklist', 'choice_cards', 'citations', 'code', 'diff_card', 'form_card', 'heading',
-      'kpi_grid', 'kv_card', 'list', 'ordered', 'paragraph', 'poll_card', 'schedule_card', 'slider_card', 'table', 'timeline',
+      'callout', 'card', ...Object.keys(leafKinds).map(kind => `card: ${kind}`).sort(), 'checklist', 'heading', 'list', 'ordered', 'paragraph', 'poll_card', 'table',
     ]);
   });
 });

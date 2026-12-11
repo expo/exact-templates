@@ -1,4 +1,4 @@
-// The agent's libraries (`workers/lib/`): the parser of its rich replies and its model client, which these tests run
+// The agent's libraries (`workers/lib/`): its rich replies (read by the app's `blocks.ts`) and its model client, which these tests run
 // against Mock GPT (`mock-openai/server.mjs`) on a free port. Mock GPT's own tests are in `mock-openai/`.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
@@ -7,13 +7,14 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
+import { leafKinds } from '../blocks.ts';
 import { startMockOpenAI } from './mock-openai/server.mjs';
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './workers/lib/providers.mjs';
 import { buildFormattingPayload, parseRichBlocks, suggestFollowups, toPlainText } from './workers/lib/rich.mjs';
 import { APPROVALS, TOOL_DEFS } from './workers/lib/tools.mjs';
 
 describe('rich replies', () => {
-  test('Markdown, callouts, reminders, tables and ui blocks become typed blocks, and what does not parse is dropped', () => {
+  test('Markdown, callouts, reminders, tables and cards become typed blocks, and what does not parse is dropped', () => {
     const markdown = [
       '## Plan',
       'First **bold**',
@@ -34,23 +35,27 @@ describe('rich replies', () => {
       '',
       '> [!reminder|key=water|mins=15] Bring water',
       '```ui',
-      '{"kind":"kpi_grid","title":"Week","rows":[{"key":"Miles","value":"12","percent":250}]}',
+      '{"title":"Week","lines":[[{"kind":"metric","text":"Miles","value":"12"},{"kind":"meter","text":"Goal","percent":250}],[{"kind":"not_a_kind"}]]}',
       '```',
       '```ui',
-      '{"kind":"not_a_kind"}',
+      '{"kind":"kpi_grid","rows":[{"key":"Miles","value":"12"}]}',
       '```',
       '```ui',
       '{broken',
       '```',
     ].join('\n');
     const blocks = parseRichBlocks(markdown, [{ senderName: 'Alex', body: 'Pack the tent' }]);
-    expect(blocks.map(b => b.kind)).toEqual(['heading', 'paragraph', 'list', 'ordered', 'checklist', 'code', 'table', 'callout', 'schedule_card', 'kpi_grid', 'citations']);
+    expect(blocks.map(b => b.kind)).toEqual(['heading', 'paragraph', 'list', 'ordered', 'checklist', 'code', 'table', 'callout', 'card', 'card', 'citations']);
     expect(blocks[1]!.text).toBe('First bold words.');
     expect(blocks[4]!.items.map((i: { checked: boolean }) => i.checked)).toEqual([true, false]);
     expect([blocks[6]!.title, blocks[6]!.rows[0].key, blocks[6]!.rows[0].value]).toEqual(['Item · Cost', 'Tent', '120']);
     expect([blocks[7]!.tone, blocks[7]!.title, blocks[7]!.text]).toEqual(['warning', 'Heads up', 'Rain at noon']);
-    expect([blocks[8]!.title, blocks[8]!.tone, blocks[8]!.text]).toEqual(['water', '15m', 'Bring water']);
-    expect(blocks[9]!.rows[0].percent).toBe(100);
+    // The reminder is a card: a mark with its time, and a badge
+    expect(blocks[8]!.lines[0].leaves.map((p: { kind: string; text: string }) => [p.kind, p.text])).toEqual([['mark', 'Bring water'], ['badge', 'In 15 min']]);
+    // A card keeps its parts, the bar's percent within 0 to 100; a part of no known kind is left out, and a line left
+    // with none goes; a fixed widget of old (`kind` and no lines) is no card at all
+    expect([blocks[9]!.title, blocks[9]!.lines.length, blocks[9]!.lines[0].leaves.map((p: { kind: string }) => p.kind), blocks[9]!.lines[0].leaves[1].percent]).toEqual(['Week', 1, ['metric', 'meter'], 100]);
+    expect([blocks[10]!.rows[0].key, blocks[10]!.rows[0].value]).toEqual(['Alex', 'Pack the tent']);
   });
 
   test('a reply holding a line no block takes, or cut anywhere, still parses; a fence may say more after its language', () => {
@@ -60,7 +65,7 @@ describe('rich replies', () => {
   });
 
   test('each kind of block reads as plain text, for search, previews and reading aloud', () => {
-    const ui = (block: Record<string, unknown>): string => ['```ui', JSON.stringify(block), '```'].join('\n');
+    const card = (lines: unknown[][]): string => ['```ui', JSON.stringify({ title: 'Trip', lines }), '```'].join('\n');
     const markdown = [
       '## Plan',
       '- [x] packed',
@@ -70,15 +75,17 @@ describe('rich replies', () => {
       '> Go early',
       '',
       '> [!reminder|key=w|mins=5] Drink',
-      ui({ kind: 'kpi_grid', title: 'Week', rows: [{ key: 'Miles', value: '12', delta: '+2' }] }),
-      ui({ kind: 'timeline', title: 'Trip', items: [{ text: 'Start', badge: 'Day 1', sub: 'Trailhead' }] }),
-      ui({ kind: 'slider_card', title: 'Pace', numVal: 3, unit: 'mph', text: 'Easy' }),
-      ui({ kind: 'form_card', items: [{ text: 'Tent', checked: true }] }),
-      ui({ kind: 'citations', items: [{ text: 'Alex: tent' }] }),
+      card([
+        [{ kind: 'metric', text: 'Miles', value: '12', delta: '+2' }, { kind: 'badge', text: 'Easy' }],
+        [{ kind: 'mark', status: 'added', text: 'Start', sub: 'Trailhead' }],
+        [{ kind: 'number', name: 'pace', text: 'Pace', num: 3, unit: 'mph' }],
+        [{ kind: 'check', text: 'Tent', checked: true }, { kind: 'choice', name: 'day', text: 'Saturday' }],
+        [{ kind: 'button', text: 'Go', send: 'Go at {pace}' }],
+      ]),
     ].join('\n');
     expect(toPlainText(markdown).split('\n\n')).toEqual([
-      'Plan', '[x] packed', '1. first', '• one', 'Hint: Go early', 'Reminder scheduled (5m): Drink',
-      'Week\nMiles: 12 (+2)', 'Trip\n[Day 1] Start — Trailhead', 'Pace: 3 mph — Easy', '[x] Tent',
+      'Plan', '[x] packed', '1. first', '• one', 'Hint: Go early', 'Drink · In 5 min',
+      'Trip\nMiles: 12 (+2) · Easy\n+ Start — Trailhead\nPace: 3 mph\n[x] Tent · ( ) Saturday',
     ]);
     expect(toPlainText('Plain words')).toBe('Plain words');
     expect(toPlainText('   ')).toBe('');
@@ -89,8 +96,14 @@ describe('rich replies', () => {
     expect(suggestFollowups([], [{ name: 'search_messages' }])).toEqual(['Summarize this conversation', 'Remember the key point']);
     expect(suggestFollowups([], [{ name: 'summarize_thread' }])).toEqual(['Draft an action checklist', 'What do you remember?']);
     expect(suggestFollowups([], [{ name: 'remember' }])).toEqual(['What do you remember?', 'Share a code example']);
-    for (const [kind, first] of [['diff_card', 'Share a TypeScript code example'], ['slider_card', 'Show monthly spending breakdown'], ['choice_cards', 'Make a poll: Which option wins? Option A, Option B or Option C'], ['code', 'Compare sync options in a table'], ['checklist', 'Make a poll: Which time works? 9am, 10am or noon'], ['table', 'Share a TypeScript code example']] as const) {
-      expect([kind, suggestFollowups([{ kind }], [])[0]]).toEqual([kind, first]);
+    // By the parts its cards hold, then by its blocks
+    const holding = (part: string): unknown[] => [{ kind: 'card', lines: [{ leaves: [{ kind: part }] }] }];
+    for (const [blocks, first] of [
+      [holding('choice'), 'Make a poll: Which option wins? Option A, Option B or Option C'], [holding('number'), 'Show monthly spending breakdown'],
+      [holding('meter'), 'Share a TypeScript code example'], [holding('code'), 'Compare sync options in a table'],
+      [[{ kind: 'checklist' }], 'Make a poll: Which time works? 9am, 10am or noon'], [[{ kind: 'table' }], 'Share a TypeScript code example'],
+    ] as const) {
+      expect([JSON.stringify(blocks), suggestFollowups(blocks, [])[0]]).toEqual([JSON.stringify(blocks), first]);
     }
     expect(suggestFollowups([], []).length).toBe(3);
     const blocks = Array.from({ length: 24 }, (_, i) => ({ kind: 'paragraph', text: 'x'.repeat(400), id: `b-${i}` }));
@@ -219,7 +232,7 @@ describe('the model client', () => {
     expect([resolveEffectiveModel({ model: 'x' }, asking), resolveEffectiveModel({ model: 'x' }, {})]).toEqual(['mock-gpt-5-mini', 'x']);
   });
 
-  test('the system prompt carries the agent\'s instructions, the conversation\'s, its people, title and memory', () => {
+  test('the system prompt carries the agent\'s instructions, how to lay out an answer, the conversation\'s, its people, title and memory', () => {
     const prompt = buildSystemPrompt({
       agent: { systemPrompt: 'You are Nova.' },
       config: { instructions: 'Be brief.' },
@@ -227,14 +240,17 @@ describe('the model client', () => {
       chat: { title: 'Hikers' },
       memory: [{ key: 'diet', value: 'vegetarian' }],
     });
-    expect(prompt.split('\n\n')).toEqual([
+    const [own, format, ...rest] = prompt.split('\n\n');
+    expect([own, ...rest]).toEqual([
       'You are Nova.',
       'Conversation instructions: Be brief.',
       'Participants: Sam Rivera (@sam), alex (@alex).',
       'Conversation title: Hikers.',
       'Remembered facts:\n- diet: vegetarian',
     ]);
-    expect(buildSystemPrompt({})).toBe('You are Nova, a concise, helpful AI assistant inside Chat.');
+    // How to lay out an answer, naming every part a card may hold
+    expect(Object.keys(leafKinds).filter(kind => !format!.includes(`- ${kind}: `))).toEqual([]);
+    expect(buildSystemPrompt({}).split('\n\n')[0]).toBe('You are Nova, a concise, helpful AI assistant inside Chat.');
   });
 });
 
