@@ -58,8 +58,9 @@ component Composer
     // nothing. On iOS 27.1 and later a docked bar lies on UIKit's bar layout
     // region (`region`), which reaches into the home indicator's band (the
     // pill 24 points from the bottom of the closed iPhone Duo); before it,
-    // the bar lies above that band.
-    column id="composer-bar" testId="composer-bar" -exact-safe-area-bar=(platform == "ios" ? "bottom edge-effect region" : "none") resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667 padding-left=(keysUp ? "var(--route-margin-left)" : "calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))") padding-right=(keysUp ? "var(--route-margin-right)" : "calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))") padding-bottom=(keysUp ? "15px" : (platform == "ios" ? "0px" : "var(--route-dock-bottom)"))
+    // the bar lies above that band. Its sides are `--composer-side-*`, which
+    // what sits above the field reads to reach the bar's edges.
+    column id="composer-bar" testId="composer-bar" -exact-safe-area-bar=(platform == "ios" ? "bottom edge-effect region" : "none") resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667 --composer-side-left=(keysUp ? "var(--route-margin-left)" : "calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))") padding-left="var(--composer-side-left)" --composer-side-right=(keysUp ? "var(--route-margin-right)" : "calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))") padding-right="var(--composer-side-right)" padding-bottom=(keysUp ? "15px" : (platform == "ios" ? "0px" : "var(--route-dock-bottom)"))
       children
       if error != ""
         text error testId="send-error" position="relative" color="-exact-system-red" font="-exact-footnote" margin-left=52 margin-bottom=8

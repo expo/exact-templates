@@ -707,7 +707,9 @@ component AgentToolbar
     sendPrompt: action
   derive isFast = model == "mock-gpt-5-mini"
   view
-    row testId="agent-starter-strip" gap=8 padding-bottom=8 overflow-x="auto"
+    // It runs to the bar's edges, its chips resting in line with the field
+    // and scrolling out to the screen's edges, with no scroll bar
+    row testId="agent-starter-strip" gap=8 padding-bottom=8 overflow-x="auto" scrollbar-width="none" margin-left="calc(0px - var(--composer-side-left))" margin-right="calc(0px - var(--composer-side-right))" padding-left="var(--composer-side-left)" padding-right="var(--composer-side-right)"
       button appearance="none" press=openCatalog testId="open-catalog" class=AgentChip background-color="light-dark(#f1edff, #211c36)" border="1px solid light-dark(#cfc4f7, #3a3161)"
         image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="light-dark(#4338ca, #a5b4fc)"
         text "Examples" font="-exact-footnote" font-weight=600 color="light-dark(#4338ca, #a5b4fc)"
