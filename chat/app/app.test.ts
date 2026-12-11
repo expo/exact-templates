@@ -184,11 +184,29 @@ describe('a conversation', () => {
     expect(await ask('command', press.args)).toEqual({ id: 'seed-2', error: '' });
     await dev.serviceApi(createServiceApi).ops.agentPoll('weekend', { key: 'poll-1', question: 'Which trail?', choices: ['Ridge', 'Lake'], multiple: false, run: null });
     await ask('changes', ['sam', 0]);
-    expect(await ask('command', ['sam', 'votePoll', 'weekend', 'poll-1', '1', '1', 2, ''])).toEqual({ id: 'poll-1', error: '' });
+    // A vote shows from its press too, counted
+    const vote = { ...press, id: 2, args: ['sam', 'votePoll', 'weekend', 'poll-1', '1', '1', 2, ''] };
+    const voting = app.overlay('loadTranscript' as never, ['sam', 'weekend', '', '', '', 0] as never, await ask('loadTranscript', ['sam', 'weekend', '', '', '', 0]), [vote] as never) as any;
+    expect(voting.rows.find((m: any) => m.id === 'poll-1').pollChoices.map((c: any) => [c.votes, c.voted])).toEqual([[0, false], [1, true]]);
+    expect(await ask('command', vote.args)).toEqual({ id: 'poll-1', error: '' });
     const rows = (await ask('loadTranscript', ['sam', 'weekend', '', '', '', 0])).rows;
     expect(rows.find((m: any) => m.id === 'seed-2').liked).toBe(true);
     expect(rows.find((m: any) => m.id === 'poll-1')).toMatchObject({ pollQuestion: 'Which trail?', pollTotalVotes: 1 });
     expect(rows.find((m: any) => m.id === 'poll-1').pollChoices.map((c: any) => [c.text, c.votes, c.voted])).toEqual([['Ridge', 0, false], ['Lake', 1, true]]);
+  });
+
+  test('a fact forgotten, Nova\'s question answered and asking first show in its state from the press', async () => {
+    const { app, ask } = await launch();
+    const base = await ask('loadAgentState', ['sam', 'nova', 0]);
+    const state = { ...base, memory: [{ key: 'trail', value: 'starts at 8', updatedBy: 'Sam', updatedAt: 0 }], pendingStepId: 'step-1', pendingTool: 'create_poll', pendingLabel: 'Create a poll', requireApproval: false };
+    const at = (id: number, args: unknown[]) => ({ id, mutation: 'agentActed', source: 'command', args, answered: false, keep() {} });
+    const shown = app.overlay('loadAgentState' as never, ['sam', 'nova', 0] as never, state, [
+      at(1, ['sam', 'forget', 'nova', '', '', '', 1, 'trail']),
+      at(2, ['sam', 'configureAgent', 'nova', '{"enabled":true,"mode":"mention","requireApproval":true}', '', '', 2, '']),
+      at(3, ['sam', 'approveStep', 'nova', 'step-1', '', '', 3, '']),
+    ] as never) as any;
+    expect([shown.memory, shown.requireApproval, shown.pendingStepId]).toEqual([[], true, '']);
+    expect(app.overlay('loadAgentState' as never, ['sam', 'nova', 0] as never, state, [] as never)).toBeUndefined();
   });
 
   test('a search finds conversations by name and messages by the start of each word, the newest first', async () => {

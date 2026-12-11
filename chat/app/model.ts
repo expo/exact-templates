@@ -83,6 +83,8 @@ export interface Message {
   /** Interactive poll metadata (empty for non-poll messages) */
   pollQuestion: string;
   pollClosed: boolean;
+  /** A vote for another choice adds to the person's, rather than replacing it */
+  pollMultiple: boolean;
   pollTotalVotes: number;
   pollChoices: PollChoiceInfo[];
 }
@@ -394,7 +396,7 @@ export function present(messages: SavedMessage[], from = 0, to = messages.length
     const { reply } = messages[index]!;
     return reply !== '' && (above === undefined || (above.id !== reply && above.reply !== reply));
   };
-  return messages.slice(from, to).map(({ id, body, mine, at, reply, quoted, receipt, readAt, agentRun, blocks, thinking, thinkingMs, model, steps, followups, liked, pollQuestion, pollClosed, pollTotalVotes, pollChoices }, offset): Message => {
+  return messages.slice(from, to).map(({ id, body, mine, at, reply, quoted, receipt, readAt, agentRun, blocks, thinking, thinkingMs, model, steps, followups, liked, pollQuestion, pollClosed, pollMultiple, pollTotalVotes, pollChoices }, offset): Message => {
     const index = from + offset;
     return {
       id, body, mine, at, reply, receipt, readAt,
@@ -409,6 +411,7 @@ export function present(messages: SavedMessage[], from = 0, to = messages.length
       liked: Boolean(liked),
       pollQuestion: pollQuestion ?? '',
       pollClosed: Boolean(pollClosed),
+      pollMultiple: Boolean(pollMultiple),
       pollTotalVotes: pollTotalVotes ?? 0,
       pollChoices: pollChoices ?? [],
       stamped: stamped(index),
@@ -433,7 +436,7 @@ export function sending(id: string, body: string, at: number, reply = ''): Saved
   return {
     id, body, mine: true, at, reply, receipt: '', readAt: 0, ordinal: 0,
     agentRun: '', blocks: [], thinking: '', thinkingMs: 0, model: '', steps: [], followups: [], liked: false,
-    pollQuestion: '', pollClosed: false, pollTotalVotes: 0, pollChoices: [],
+    pollQuestion: '', pollClosed: false, pollMultiple: false, pollTotalVotes: 0, pollChoices: [],
   };
 }
 

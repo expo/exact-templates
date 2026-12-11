@@ -85,6 +85,8 @@ shape Message
   // Interactive poll fields (populated when this message is a poll)
   pollQuestion: string
   pollClosed: bool
+  // A vote for another choice adds to the person's, rather than replacing it
+  pollMultiple: bool
   pollTotalVotes: number
   pollChoices: PollChoiceInfo[]
 

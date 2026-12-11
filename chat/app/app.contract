@@ -119,11 +119,6 @@ component ExactChat
   state catalogQuery = ""
   state autoSpeak = true
   state copiedKey = ""
-  // A question to Nova and the room left under it for the answer, in the
-  // conversation it was asked in (`asking`)
-  state askedKey = ""
-  state askedIn = ""
-  state answerRoom = 0
   state speakingId = ""
   state lastSpokenId = ""
   state agentModel = "mock-gpt-5-thinking"
@@ -247,16 +242,15 @@ component ExactChat
   derive liveKey = agentState.contact == openId ? agentState.streamKey : ""
   // What Nova is doing, on its answer's status line while it answers
   derive agentStatus = agentState.streamLabel != "" ? agentState.streamLabel : (agentState.activeSummary != "" ? agentState.activeSummary : (agentState.streamBody != "" ? "Writing" : "Thinking"))
-  derive streamShown = liveKey != "" and not loaded.map(m => m.id).includes(liveKey)
-  derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollTotalVotes=0, pollChoices=[])] : []
-  derive typingRow = typing and streamRow.length == 0 ? [Message(id="typing", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollTotalVotes=0, pollChoices=[])] : []
-  // A question to Nova goes to the top of the transcript and its answer
-  // fills the room below it, which shrinks as the answer grows (`fitRoom`):
-  // the transcript keeps its height, so nothing on screen moves while Nova
-  // answers, and the list does not follow its end meanwhile
-  derive asking = askedKey != "" and askedIn == openId and conversation.isAgent and threadRoot == ""
-  derive roomRow = asking ? [Message(id="answer-room", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollTotalVotes=0, pollChoices=[])] : []
-  derive transcript = loaded.concat(streamRow).concat(typingRow).concat(roomRow)
+  derive streamShown = liveKey != "" and flying == "" and not loaded.map(m => m.id).includes(liveKey)
+  derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
+  derive typingRow = typing and streamRow.length == 0 ? [Message(id="typing", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
+  // While a send flies, what came after it waits until the flight ends, its
+  // copy gone, so the flight lands on a row that holds still and the copy is
+  // never drawn over what comes; then the rows come in below it as any
+  // message does, the list scrolling to them (Nova's answer among them)
+  derive flyingAt = flying == "" ? -1 : loaded.map(m => m.id).indexOf(flying)
+  derive transcript = (flyingAt < 0 ? loaded : loaded.slice(0, flyingAt + 1)).concat(streamRow).concat(typingRow)
 
   action edit(value: string)
     write(value)
@@ -370,17 +364,7 @@ component ExactChat
       // it (`animate`).
       let last = typing ? "typing" : id
       revealedRow = last
-      if conversation.isAgent and threadRoot == ""
-        // A question to Nova goes to the top, with the transcript's height of
-        // room below it for the answer (`fitRoom`)
-        askedKey = id
-        askedIn = openId
-        answerRoom = rows.height
-        if near and not viewport.prefersReducedMotion
-          scrollIntoView("transcript", id, block="start", behavior="smooth")
-        else
-          scrollIntoView("transcript", id, block="start", behavior="instant")
-      else if near and not viewport.prefersReducedMotion
+      if near and not viewport.prefersReducedMotion
         scrollIntoView("transcript", last, block="end", behavior="smooth")
       else
         scrollIntoView("transcript", last, block="end", behavior="instant")
@@ -396,6 +380,16 @@ component ExactChat
     flightArrived = true
   action flightEnded
     flying = ""
+    // What waited for the flight comes in below it, the list scrolling to it
+    // smoothly as for a message that comes
+    let waited = flyingAt >= 0 and flyingAt < loaded.length - 1
+    let answering = liveKey != "" and not loaded.map(m => m.id).includes(liveKey)
+    if waited or answering
+      let tail = answering ? liveKey : (match loaded.at(-1) { case some(m) => m.id, case none => "" })
+      if viewport.prefersReducedMotion
+        scrollIntoView("transcript", tail, block="end", behavior="instant")
+      else
+        scrollIntoView("transcript", tail, block="end", behavior="smooth")
   action afterChange
     let id = match changed { case some(c) => c.id, case none => "" }
     if sendError == "" and id.startsWith("sent-")
@@ -454,18 +448,8 @@ component ExactChat
         scrollIntoView("transcript", lastRow, block="end", behavior="instant")
       else
         scrollIntoView("transcript", lastRow, block="end", behavior="smooth")
-  task sending when flying != "" and not asking
+  task sending when flying != ""
     every(frame, followEnd)
-  // While Nova answers, the room under the question gives up what the answer
-  // takes: the distance from the question's top to the room is the answer
-  action fitRoom
-    let port = frame("transcript")
-    let asked = frame(`bubble-${askedKey}`)
-    let room = frame("answer-room")
-    if not port.unavailable and not asked.unavailable and not room.unavailable
-      answerRoom = max(0, port.height - (room.y - asked.y))
-  task roomFits when asking and answerRoom > 0 and (agentActive or streamShown)
-    every(frame, fitRoom)
   task keysAfterFlight when beganLater and flying == ""
     after(1, keysReveal, wait=scrollend, max=1000)
   // The field let go, or the conversation left: no scroll waits for the keys
@@ -788,7 +772,6 @@ component ExactChat
     share(text=sortBy(picked, p => p.at).map(p => p.body).join("\n"))
   action follow(url: string)
     leaveTyping()
-    askedKey = ""
     beganLater = false
     // A drag in the transcript it leaves ends there: a host sends no release for a list that goes
     pull = 0
@@ -944,15 +927,13 @@ component ExactChat
                 // iOS's transcript has the drag until those honour `touch-action`
                 // (the template's queue)
                 if platform != "ios"
-                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=(atEnd and not asking) reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A row that leaves (a deleted message, the typing
                     // indicator) fades; on iOS it and the rows the removal moves
                     // ride to their places (LLP 1010 §6.12)
                     for message in transcript key=message.id
                       column -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
-                        if message.id == "answer-room"
-                          box id="answer-room" height=answerRoom aria-hidden=true
-                        else if message.id == "typing"
+                        if message.id == "typing"
                           Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
                         else if message.pollQuestion != ""
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
@@ -962,15 +943,13 @@ component ExactChat
                         else
                           MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
                 else
-                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=(atEnd and not asking) reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A row that leaves (a deleted message, the typing
                     // indicator) fades; on iOS it and the rows the removal moves
                     // ride to their places (LLP 1010 §6.12)
                     for message in transcript key=message.id
                       column -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
-                        if message.id == "answer-room"
-                          box id="answer-room" height=answerRoom aria-hidden=true
-                        else if message.id == "typing"
+                        if message.id == "typing"
                           Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
                         else if message.pollQuestion != ""
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)

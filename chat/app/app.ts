@@ -5,7 +5,7 @@ import { applyWidgetState, parseFormatting } from './formatting';
 import {
   append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, parseLiveBlocks, present, searchLimit, sending, viewing,
   windowOf, type AgentInfo, type AgentMemoryInfo, type AgentRunInfo, type AgentState, type Found, type Person, type PollChoiceInfo,
-  type Replies, type SavedMessage, type Thread, type Window,
+  type Message, type Replies, type SavedMessage, type Thread, type Window,
 } from './model';
 import { ExactPort, portSchema } from './port';
 import { COMPILED_MANIFEST, createTypedApi, partitions } from './server.generated';
@@ -402,39 +402,39 @@ export const answer: Answer = (source, args, store, storage, native): ReturnType
   sources[source](args, store, storage, native);
 
 /**
- * A sent message shows in its conversation from the send, before the store has it, under the key the send gives
- * it, so the transcript makes room for it at once and its balloon flies to its row: in a transcript's window that
- * reaches the conversation's end, in its thread's replies, and as its conversation's latest message at the top of the
- * list's first page. A like shows from its press too, on its message in any window.
+ * What a person does shows from the moment they do it, before the server has it, and the server's answer then agrees.
+ * A sent message shows in its conversation under the key the send gives it, so the transcript makes room for it at
+ * once and its balloon flies to its row: in a transcript's window that reaches the conversation's end, in its thread's
+ * replies, and as its conversation's latest message at the top of the list's first page. A like, a poll vote and a
+ * card's choice show on their message in any window; a fact forgotten, an answer to Nova's question and whether Nova
+ * asks first show in Nova's state. A press the server refuses is in no answer, so it goes when the answer asked after
+ * it comes.
  */
 export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overlay> => {
-  if (source !== 'loadTranscript' && source !== 'loadReplies' && (source !== 'loadInbox' || args[1] !== 0)) {
+  if (source !== 'loadTranscript' && source !== 'loadReplies' && source !== 'loadAgentState' && (source !== 'loadInbox' || args[1] !== 0)) {
     return undefined;
   }
   const persona = String(args[0]);
+  // The person's presses in flight, in the order they made them
+  const presses = writes
+    .filter((write): boolean => !write.answered && write.source === 'command' && write.args[0] === persona)
+    .map((write): Press => write.args as Press);
+  if (presses.length === 0) {
+    return undefined;
+  }
+  if (source === 'loadAgentState') {
+    const state = answer as AgentState;
+    return agentPressed(state, presses.filter((press): boolean => press[2] === state.contact && state.contact === args[1])) as never;
+  }
   const pending = new Map<string, SavedMessage[]>();
-  // Each message's like as the latest press in flight leaves it, by conversation
-  const likes = new Map<string, Map<string, boolean>>();
-  for (const write of writes) {
-    if (write.answered || write.source !== 'command') {
-      continue;
-    }
-    const [from, operation, contact, body, , replyKey, at, key] = write.args;
-    if (from === persona && operation === 'react') {
-      const kind = String(write.args[4]);
-      likes.set(contact, (likes.get(contact) ?? new Map()).set(body, kind === 'love' || kind === 'like'));
-      continue;
-    }
-    if (from !== persona || (operation !== 'send' && operation !== 'askAgent' && operation !== 'receive') || body.trim() === '') {
+  for (const [, operation, contact, body, , replyKey, at, key] of presses) {
+    if ((operation !== 'send' && operation !== 'askAgent' && operation !== 'receive') || body.trim() === '') {
       continue;
     }
     // The other person's message, while developing, shows as soon as it is asked for too, so that it takes the typing
     // indicator's place in one scroll adjustment
     const row = sending(key, body, at, replyKey);
     pending.set(contact, [...pending.get(contact) ?? [], operation === 'receive' ? { ...row, mine: false } : row]);
-  }
-  if (pending.size === 0 && likes.size === 0) {
-    return undefined;
   }
   const unsaved = (contact: string, rows: { id: string }[]): SavedMessage[] =>
     (pending.get(contact) ?? []).filter((item): boolean => !rows.some((row): boolean => row.id === item.id));
@@ -443,12 +443,12 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     if (part.contact !== args[1]) {
       return undefined;
     }
-    const liked = likes.get(part.contact);
-    const rows = liked === undefined ? part.rows : part.rows.map((row): typeof row => liked.has(row.id) ? { ...row, liked: liked.get(row.id)! } : row);
+    const onRows = presses.filter((press): boolean => press[2] === part.contact && rowPresses.has(press[1]));
+    const rows = onRows.length === 0 ? part.rows : part.rows.map((row): Message => pressed(row, onRows));
     // A reply quotes its thread's first message; sends show where the window reaches the conversation's end
     const shown = part.hasLater ? [] : unsaved(part.contact, part.rows).map((item): SavedMessage =>
       item.reply === '' ? item : { ...item, quoted: part.rows.find((row): boolean => row.id === item.reply)?.body ?? '' });
-    if (shown.length === 0 && liked === undefined) {
+    if (shown.length === 0 && onRows.length === 0) {
       return undefined;
     }
     return { ...part, rows: shown.reduce(append, rows) } as never;
@@ -468,6 +468,64 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     return latest === undefined ? item : { ...item, latestAt: latest.at, latestBody: latest.body };
   })) as never;
 };
+
+/** A command's arguments: who, the operation, the conversation, then the operation's own */
+type Press = Parameters<Sources['command']>[0];
+
+/** The presses that change a message's row: a like (`react`), a vote, a card's choice (`widget`) */
+const rowPresses = new Set(['react', 'votePoll', 'widget']);
+
+/**
+ * The row as the presses in flight leave it, in order: a like (its kind in `reply`), a vote (the poll's message, the
+ * choice in `reply`, `replyKey` "0" to take it back) and a card's choice (its card key `<kind>:<message>:<item>` in
+ * `body`, the value in `reply`)
+ */
+function pressed(row: Message, presses: Press[]): Message {
+  let next = row;
+  const cards = new Map<string, string>();
+  for (const [, operation, , body, reply, replyKey] of presses) {
+    if (operation === 'widget' && body.split(':')[1] === row.id) {
+      cards.set(body, reply);
+    } else if (body !== row.id) {
+      continue;
+    } else if (operation === 'react') {
+      next = { ...next, liked: reply === 'love' || reply === 'like' };
+    } else if (operation === 'votePoll') {
+      next = voted(next, Number(reply), replyKey !== '0');
+    }
+  }
+  return cards.size > 0 && next.blocks.length > 0 ? { ...next, blocks: applyWidgetState(next.blocks, row.id, cards) } : next;
+}
+
+/** The poll with the person's vote for `choice` given or taken back: in a single-choice poll a vote replaces theirs */
+function voted(row: Message, choice: number, on: boolean): Message {
+  const choices = row.pollChoices.map((item): PollChoiceInfo => {
+    if (item.position === choice) {
+      return item.voted === on ? item : { ...item, voted: on, votes: item.votes + (on ? 1 : -1) };
+    }
+    return on && !row.pollMultiple && item.voted ? { ...item, voted: false, votes: item.votes - 1 } : item;
+  });
+  return { ...row, pollChoices: choices, pollTotalVotes: choices.reduce((total, item): number => total + item.votes, 0) };
+}
+
+/**
+ * Nova's state as the presses in flight leave it: a fact forgotten (its key in `key`), whether Nova asks first (the
+ * settings in `body`), and its question answered (the step in `body`); unchanged, none
+ */
+function agentPressed(state: AgentState, presses: Press[]): AgentState | undefined {
+  let next = state;
+  for (const [, operation, , body, , , , key] of presses) {
+    if (operation === 'forget') {
+      next = { ...next, memory: next.memory.filter((fact): boolean => fact.key !== key) };
+    } else if (operation === 'configureAgent') {
+      const settings = JSON.parse(body) as { enabled?: boolean; mode?: string; requireApproval?: boolean };
+      next = { ...next, enabled: settings.enabled ?? next.enabled, mode: settings.mode ?? next.mode, requireApproval: settings.requireApproval ?? next.requireApproval };
+    } else if ((operation === 'approveStep' || operation === 'denyStep') && body === next.pendingStepId) {
+      next = { ...next, pendingStepId: '', pendingTool: '', pendingLabel: '' };
+    }
+  }
+  return next === state ? undefined : next;
+}
 
 // ---------------------------------------------------------------------------
 // Sessions: one Snapback 6 client for each person signed in on this device
@@ -737,7 +795,7 @@ function messagesOf(session: Session, room: string): SavedMessage[] {
       thinking: formatting.thinking, thinkingMs: formatting.thinkingMs, model: formatting.model, steps: formatting.steps,
       followups: formatting.followups,
       liked: reactions.some((item): boolean => item.message === row._key && item.account === session.me && (item.kind === 'love' || item.kind === 'like')),
-      pollQuestion: poll?.question ?? formatting.pollQuestion, pollClosed: poll?.closed ?? formatting.pollClosed,
+      pollQuestion: poll?.question ?? formatting.pollQuestion, pollClosed: poll?.closed ?? formatting.pollClosed, pollMultiple: poll?.multiple ?? false,
       pollTotalVotes: poll === undefined ? formatting.pollTotalVotes : pollVotes.length, pollChoices,
     };
   });
