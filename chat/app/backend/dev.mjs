@@ -1,8 +1,10 @@
 // Runs Chat's backend for development on port 4400: `snapback6 dev` of the pinned Snapback 6 with its store in
 // `data/snapback6/`, seeded (`seed.mjs`) when it is empty, beside Mock GPT on port 4410 and the agent, notify and
 // unfurl workers. `--fresh` starts from an empty store, seeded again, as a change to `schema.ts` or `seed.mjs` does,
-// since the store and its seed's snapshot keep the schema they were made with; `--memory` keeps the store in a temporary
-// directory, gone when it stops, with Mock GPT on a free port, as a test that runs a server of its own wants.
+// since the store and its seed's snapshot keep the schema they were made with. The store it replaces is set aside in
+// `data/snapback6.previous`, beside its `.made`, so what someone was testing with can be moved back by hand.
+// `--memory` keeps the store in a temporary directory, gone when it stops, with Mock GPT on a free port, as a test
+// that runs a server of its own wants.
 //
 // The app's tests begin each test with `fresh`, which Exact's test runner does through a development server's
 // `GET /dev/status` and `POST /dev/reset`, as `snapback4 dev` answers them. This answers those two here, putting the
@@ -12,7 +14,7 @@
 
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
@@ -34,7 +36,16 @@ const seeded = 'seeded';
 const made = `${store}.made`;
 const making = createHash('sha256').update(readFileSync(`${backend}/schema.ts`)).update(readFileSync(`${backend}/seed.mjs`)).digest('hex');
 if (options.fresh || (!options.memory && readFileSync(made, { encoding: 'utf8', flag: 'a+' }) !== making)) {
-  rmSync(store, { recursive: true, force: true });
+  const previous = `${store}.previous`;
+  rmSync(previous, { recursive: true, force: true });
+  rmSync(`${previous}.made`, { force: true });
+  if (existsSync(store)) {
+    renameSync(store, previous);
+    if (existsSync(made)) {
+      renameSync(made, `${previous}.made`);
+    }
+    console.log(`Set the old store aside in ${previous} (${options.fresh ? '--fresh' : 'schema.ts or seed.mjs changed'}); stop the server and move it and its .made back to use it again.`);
+  }
 }
 
 const serviceToken = randomBytes(16).toString('hex');
