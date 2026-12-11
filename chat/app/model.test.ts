@@ -1,0 +1,75 @@
+// The data module's pure parts (`model.ts`): the parser of the agent's streamed draft, a search's snippet, and where a
+// run of balloons ends. A draft is cut anywhere while it streams, so each of its cases runs in a process of its own: a
+// parse that never returns fails its case in 2 s rather than hanging the run.
+
+import { describe, expect, test } from 'bun:test';
+import { append, matched, present, snippet, type SavedMessage } from './model.ts';
+
+const model = new URL('./model.ts', import.meta.url).pathname;
+
+describe('a streamed draft', () => {
+  test('becomes typed blocks, an open code fence included', () => {
+    expect(parsed(['### Streaming Preview', '', 'Working through the steps:', '', '- [x] Plan schema', '- [ ] Stream tokens', '', '```ts', 'const x = 42;'].join('\n')))
+      .toEqual([['heading', 'Streaming Preview'], ['paragraph', 'Working through the steps:'], ['checklist', ''], ['code', 'const x = 42;']]);
+  });
+
+  test('cut anywhere, or holding a line no block takes, still parses, and a reminder becomes its card', () => {
+    expect(parsed('> [!ti')).toEqual([['paragraph', '> [!ti']]);
+    expect(parsed('> [!note] Heads up')).toEqual([['paragraph', '> [!note] Heads up']]);
+    expect(parsed('```py title=x\nprint(1)\n```')).toEqual([['code', 'print(1)']]);
+    expect(parsed('Plan:\n> [!reminder|key=water|mins=15] Bring water\n> Fill them tonight')).toEqual([['paragraph', 'Plan:'], ['schedule_card', 'Bring water']]);
+  });
+});
+
+describe('a search\'s snippet', () => {
+  test('is the match with the words around it, trimmed where the message is long', () => {
+    expect(snippet('Great, I’ll bring snacks.', 'SNACKS')).toEqual({ before: 'Great, I’ll bring ', match: 'snacks', after: '.' });
+    expect(snippet('Great, I’ll bring snacks.', 'chips')).toBeNull();
+    expect(matched('The one with the really good pastries?', 'pastr really')).toEqual({ before: 'The one with the really good ', match: 'pastr', after: 'ies?' });
+    const words = Array.from({ length: 80 }, (_, index) => `word${index}`);
+    words[40] = 'needle';
+    const part = snippet(words.join(' '), 'needle')!;
+    expect([part.before.startsWith('…'), part.after.endsWith('…')]).toEqual([true, true]);
+  });
+});
+
+describe('runs and stamps', () => {
+  const at = (minutes: number, mine: boolean, id = `m${minutes}`): SavedMessage => ({
+    id, body: id, mine, at: minutes * 60_000, reply: '', receipt: '', readAt: 0, ordinal: minutes,
+    agentRun: '', blocks: [], thinking: '', thinkingMs: 0, model: '', steps: [], followups: [], liked: false,
+    pollQuestion: '', pollClosed: false, pollTotalVotes: 0, pollChoices: [],
+  });
+
+  test('a run of one side\'s balloons ends where the other side\'s, or a stamp, begins', () => {
+    const rows = present([at(0, true), at(1, true), at(2, false), at(62, false), at(63, false)]);
+    expect(rows.map((row) => [row.endsRun, row.stamped, row.last])).toEqual([[false, true, false], [true, false, false], [true, false, false], [false, true, false], [true, false, true]]);
+  });
+
+  test('a range of messages reads its neighbours outside it', () => {
+    const rows = present([at(0, true), at(1, true), at(2, true)], 1, 2);
+    expect(rows.map((row) => [row.id, row.stamped, row.endsRun, row.last])).toEqual([['m1', false, false, false]]);
+  });
+
+  test('a reply quotes the message it answers only where the row above is not in its thread', () => {
+    const reply = (minutes: number, root: string): SavedMessage => ({ ...at(minutes, true), reply: root, quoted: `quote of ${root}` });
+    const rows = present([at(0, false), reply(1, 'm0'), reply(2, 'm0'), at(3, false), reply(4, 'm3'), reply(5, 'm0'), reply(6, 'm0')], 1);
+    expect(rows.map((row) => [row.id, row.quoted])).toEqual([['m1', ''], ['m2', ''], ['m3', ''], ['m4', ''], ['m5', 'quote of m0'], ['m6', '']]);
+  });
+
+  test('a message sent after the rows changes only where the row above ends its run', () => {
+    const shown = present([at(0, false), { ...at(1, false), reply: 'm0', quoted: 'm0' }, at(2, false), { ...at(3, true), reply: 'm0', quoted: 'm0' }]);
+    const rows = append(shown, { ...at(4, true), reply: 'm0', quoted: 'm0' });
+    expect(rows.slice(0, 3)).toEqual(shown.slice(0, 3));
+    expect(rows.slice(3).map((row) => [row.id, row.quoted, row.stamped, row.endsRun, row.last])).toEqual([['m3', 'm0', false, false, false], ['m4', '', false, true, true]]);
+  });
+});
+
+// The kind and text of each block `parseLiveBlocks` makes of `markdown`, in a process of its own
+function parsed(markdown: string): Array<[string, string]> {
+  const code = `const { parseLiveBlocks } = await import(${JSON.stringify(model)}); console.log(JSON.stringify(parseLiveBlocks(${JSON.stringify(markdown)}).map(b => [b.kind, b.text])));`;
+  const ran = Bun.spawnSync(['bun', '-e', code], { timeout: 2000 });
+  if (ran.exitCode !== 0) {
+    throw new Error(`parseLiveBlocks did not return within 2 s for ${JSON.stringify(markdown)} (${ran.stderr.toString().trim() || `signal ${ran.signalCode}`})`);
+  }
+  return JSON.parse(ran.stdout.toString());
+}

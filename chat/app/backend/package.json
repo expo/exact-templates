@@ -1,0 +1,17 @@
+{
+  "name": "chat-backend",
+  "private": true,
+  "description": "The chat's backend: its Snapback 6 server, seed, workers and development launcher.",
+  "scripts": {
+    "setup": "bun snapback6.mjs",
+    "codegen": ".snapback6/checkout/target/release/snapback6 codegen --schema schema.ts --out generated.ts && cp generated.ts ../server.generated.ts",
+    "dev": "bun dev.mjs",
+    "test": "bun run codegen && bun test schema.test.ts seed.test.ts agent.test.ts workers.test.ts lib.test.ts mock-openai/mock.test.ts",
+    "coverage": "bun coverage.mjs",
+    "verify": ".snapback6/checkout/target/release/snapback6 verify --schema schema.ts --strict --seeds 100 --steps 200",
+    "mock-openai": "bun mock-openai/server.mjs"
+  },
+  "dependencies": {
+    "@expo/snapback6": "file:.snapback6/checkout/packages/snapback6"
+  }
+}

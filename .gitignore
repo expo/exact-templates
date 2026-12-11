@@ -10,6 +10,7 @@
 */app/Cargo.toml
 */app/app.contract.d.ts
 */app/apple/
+*/app/bun.lock
 */app/dist*
 */app/exact.mjs
 */app/linux/
@@ -23,6 +24,9 @@
 # Apple's photos and icon, which landmarks/app/scripts/fetch-images.sh fetches: the sample's
 # license does not cover the photos
 landmarks/app/assets/apple/
+
+# Chat's API for its Snapback 6 server, which `bun run codegen` in chat/app/backend generates
+chat/app/server.generated.ts
 
 # Softwear's local API database and per-machine API address
 softwear/app/data.db*

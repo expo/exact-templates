@@ -1,244 +1,546 @@
-import type { Answer, Database, Overlay, Result, SQLCommand, SQLValue, Sources, Storage } from './app.contract.d.ts';
+import { SnapbackClient, SnapbackHttpError, applyStreamFrame, matchesWordsPrefix, beginStreamReconnect, createStreamSessionState, getPartitionStreams, type ActionOutcome, type StreamFrame, type StreamSessionState } from '@expo/snapback6';
+import type { Answer, Database, Overlay, Result, Sources, Storage } from './app.contract.d.ts';
+import { filterCatalog } from './catalog';
+import { applyWidgetState, parseFormatting } from './formatting';
 import {
-  append, contacts, cursor, earlierMessages, foundMessage, kept, latestFirst, linkReplies, loadMore, message, parseCursor,
-  present, searchLimit, seedConversation, seedStore, upgrade, viewing, windowOf,
-  type Conversation, type Message, type Replies, type SavedMessage, type Search, type Store, type Thread, type Window,
+  append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, parseLiveBlocks, present, searchLimit, sending, viewing,
+  windowOf, type AgentInfo, type AgentMemoryInfo, type AgentRunInfo, type AgentState, type Found, type Person, type PollChoiceInfo,
+  type Replies, type SavedMessage, type Thread, type Window,
 } from './model';
+import { ExactPort, portSchema } from './port';
+import { COMPILED_MANIFEST, createTypedApi, partitions } from './server.generated';
 
 export const appId = 'com.example.chat';
-export const grants = [
-  'sqlite.open app:/data/chat.db',
-  // The files earlier versions saved the conversations in, which the store imports once and then removes
-  'fs.read app:/data/conversation.json', 'fs.write app:/data/conversation.json',
-  'fs.read app:/data/drafts.json', 'fs.write app:/data/drafts.json',
-].join('\n');
 /**
- * The conversations, a row each, and their messages, a row each, as the platform's chat keeps them: a change writes
- * only what it changes, and the list, a transcript's window and a search read only their rows, so a launch reads no
- * conversation's history.
+ * The chat's backend: Snapback 6 as `bun dev.mjs` runs it in `backend/`. A build for another server sets
+ * `EXACT_BACKEND_ORIGIN`, which replaces this origin and its grant at bake time.
  */
+export const origin = 'http://127.0.0.1:4400';
+export const grants = [
+  `net.fetch ${origin}`,
+  'sqlite.open app:/data/chat.db',
+  'device.microphone purpose.microphone',
+  'device.speech-recognition purpose.recognition',
+].join('\n');
+
+/** Each person's Snapback 6 store on this device (`port.ts`) */
 const database = 'app:/data/chat.db';
-const legacyFile = 'app:/data/conversation.json';
-const legacyDrafts = 'app:/data/drafts.json';
+
+/** The agent's account, the sender of its messages */
+const AGENT = 'service:agent';
+
+type Api = ReturnType<typeof createTypedApi>;
+type MessageRow = ReturnType<Api['read']['messages']>[number];
+type ProfileRow = ReturnType<Api['read']['profiles']>[number];
+
+/** A person signed in on this device: their client, their account, and their rooms' members as last read */
+interface Session {
+  persona: string;
+  api: Api;
+  me: string;
+  members: Map<string, { at: number; accounts: string[] }>;
+  storage: Storage;
+}
+
+const sessions = new Map<string, Promise<Session>>();
+/** Sessions once open, so that an answer that needs nothing from the server answers at once */
+const opened = new Map<string, Session>();
 
 const sources: Sources = {
-  loadInbox: ([offset, limit], _store, storage): Promise<Result<'loadInbox'>> =>
-    withDatabase(storage, (db): Promise<Thread[]> => threads(db, offset, limit)).then((page): Thread[] => {
-      if (offset === 0) {
-        readAhead(storage, page.slice(0, readAheadMost).map((item): string => item.id));
+  loadPeople: async ([persona, durable], _store, storage): Promise<Result<'loadPeople'>> => {
+    const session = await fresh(persona, durable, storage);
+    return session.api.read.profiles().map(personOf);
+  },
+
+  loadAgents: async ([persona, durable], _store, storage): Promise<Result<'loadAgents'>> => {
+    const session = await fresh(persona, durable, storage);
+    const profiles = session.api.read.profiles();
+    return session.api.read.agents().map((row): AgentInfo => {
+      const profile = profiles.find((item): boolean => item._key === row.account);
+      return {
+        principal: row.account, handle: row._key, name: profile?.name ?? row._key, short: profile?.short ?? row._key,
+        initials: profile?.initials ?? '', bio: profile?.bio ?? '', model: row.model, tools: row.tools ?? [],
+        defaultMode: row.default_mode, requireApproval: row.require_approval,
+      };
+    });
+  },
+
+  loadCatalog: ([domain, query]): Result<'loadCatalog'> => filterCatalog(domain, query),
+
+  loadInbox: async ([persona, offset, limit, durable], _store, storage): Promise<Result<'loadInbox'>> => {
+    const session = await fresh(persona, durable, storage);
+    await everyRoom(session);
+    return latestFirst(rooms(session).map((room): Thread => threadOf(session, room))).slice(offset, offset + limit);
+  },
+
+  // A conversation's messages answer at once once its person's store is open and synced as far as the change poll
+  // has heard, so that a conversation opened or peeked at from the list has its rows in its first frame. `found`, a
+  // message a search found, asks for the messages around it.
+  loadTranscript: ([persona, contact, start, end, found, durable], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> => {
+    const ready = opened.get(persona);
+    const room = ready === undefined || behind(ready, durable) ? undefined : roomOf(ready, contact);
+    if (ready !== undefined && room !== undefined && ready.members.has(room)) {
+      // The receipt runs on after the answer, where a native host refuses its network request: it then waits in the
+      // client's outbox for the change poll's next sync
+      void deliver(ready, room);
+      return transcript(ready, room, contact, start, end, found);
+    }
+    return (async (): Promise<Window> => {
+      if (contact === '') {
+        return windowOf(emptyThread(), [], [], []);
       }
-      return page;
-    }),
-  // A conversation's latest messages answer at once where they were read before, so that a conversation opened or
-  // peeked at from the list has its rows in its first frame; a window the reader scrolled to, or one around a message
-  // a search found, is read each time
-  loadTranscript: ([contact, start, end, found], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> =>
-    (start === '' && end === '' && found === '' ? held(storage).get(contact) : undefined)
-      ?? withDatabase(storage, (db): Promise<Window> => start !== '' || end !== ''
-        ? transcript(db, contact, start, end)
-        : found !== '' ? around(db, contact, found) : latest(db, storage, contact)),
-  loadReplies: ([contact, root], _store, storage): Promise<Result<'loadReplies'>> =>
-    withDatabase(storage, (db): Promise<Replies> => replies(db, contact, root)),
-  searchMessages: async ([query], _store, storage): Promise<Result<'searchMessages'>> =>
-    query.trim() === '' ? { query: '', threads: [], found: [] } : withDatabase(storage, (db): Promise<Search> => search(db, query.trim())),
-  command: ([operation, contact, body, reply, at], _store, storage): Promise<Result<'command'>> =>
-    withDatabase(storage, async (db): Promise<Result<'command'>> => {
-      // Its latest messages are read again after any change to them; a draft changes only its row's draft, below
-      const windows = held(storage);
-      const heldBefore = windows.get(contact);
-      windows.delete(contact);
-      const found = await db.query('SELECT serial FROM conversations WHERE id = ?', [contact]);
-      if (found.rows.length === 0) {
-        return { id: '', error: 'This conversation is no longer in the list. Go back to the list and choose another.' };
+      const session = await fresh(persona, durable, storage);
+      const asked = await required(session, contact);
+      await deliver(session, asked);
+      return transcript(session, asked, contact, start, end, found);
+    })();
+  },
+
+  // A thread: its first message, then its latest replies, the oldest first
+  loadReplies: async ([persona, contact, root], _store, storage): Promise<Result<'loadReplies'>> => {
+    const session = await connect(persona, storage);
+    const room = await required(session, contact);
+    const all = messagesOf(session, room).filter((item): boolean => item.id === root || item.reply === root);
+    return { rows: present(all[0]?.id === root ? [all[0], ...all.slice(1).slice(-kept)] : all.slice(-kept)) };
+  },
+
+  searchMessages: async ([persona, query, durable], _store, storage): Promise<Result<'searchMessages'>> => {
+    const q = query.trim().slice(0, 100);
+    if (q === '') {
+      return { query: '', threads: [], found: [] };
+    }
+    const session = await fresh(persona, durable, storage);
+    await everyRoom(session);
+    const all = rooms(session).map((room): { thread: Thread; messages: SavedMessage[] } => ({ thread: threadOf(session, room), messages: messagesOf(session, room) }));
+    const needle = q.toLowerCase();
+    const threads = latestFirst(all.map((item): Thread => item.thread)).filter((item): boolean => item.name.toLowerCase().includes(needle)).slice(0, searchLimit);
+    const found = all
+      .flatMap(({ thread, messages }): Found[] => messages.flatMap((item): Found[] => {
+        // A message matches when each word of the query begins a word of it, as the server's search does
+        const part = matchesWordsPrefix(item.body, q) ? matched(item.body, q) : null;
+        return part === null ? [] : [{ key: `${thread.id}/${item.id}`, thread: thread.id, name: thread.name, initials: thread.initials, message: item.id, at: item.at, mine: item.mine, ...part }];
+      }))
+      .sort((a, b): number => b.at - a.at)
+      .slice(0, searchLimit);
+    return { query: query.trim(), threads, found };
+  },
+
+  // The open conversation's live stream: the agent's drafts and who is present, while the conversation is open
+  watchRoom: async ([persona, contact], _store, storage): Promise<Result<'watchRoom'>> => {
+    const session = await connect(persona, storage);
+    const partition = partitionKey(await required(session, contact));
+    const state = liveState(persona, partition);
+    beginStreamReconnect(state.streams);
+    return fetch(`${origin}/v1/stream?watch=${encodeURIComponent(partition)}&include_presence=1`, {
+      headers: { authorization: `Bearer ${session.api.client.getAuthState().bearerToken ?? ''}` },
+      exactStream: (event): Result<'watchRoom'> => {
+        if (event.type === 'message' && typeof event.data === 'string' && event.data !== '') {
+          const frame = JSON.parse(event.data) as StreamFrame | { kind: 'presence' };
+          if (frame.kind === 'presence') {
+            state.presence += 1;
+          } else if (applyStreamFrame(state.streams, frame).changed) {
+            state.drafts += 1;
+          }
+        }
+        return { presence: state.presence, streams: state.drafts };
+      },
+    });
+  },
+
+  loadTyping: async ([persona, contact], _store, storage): Promise<Result<'loadTyping'>> => {
+    typingAnswers += 1;
+    if (contact === '') {
+      return { people: [], answer: typingAnswers };
+    }
+    const session = await connect(persona, storage);
+    const room = await required(session, contact);
+    const now = Date.now();
+    const { entries } = await session.api.client.getPresence(partitions.chats(room), { topic: 'typing' });
+    const typists = entries.filter((entry): boolean => entry.account_id !== session.me && entry.expires_at_ms > now && (entry.payload as { typing?: boolean } | null)?.typing === true);
+    return { people: typists.map((entry): string => contactName(session, entry.account_id)), answer: typingAnswers };
+  },
+
+  loadAgentState: async ([persona, contact, durable], _store, storage): Promise<Result<'loadAgentState'>> => {
+    if (contact === '') {
+      return emptyAgentState();
+    }
+    const session = await fresh(persona, durable, storage);
+    const room = await required(session, contact);
+    const { read } = session.api;
+    const steps = read.agentSteps(room);
+    const runs = read.agentRuns(room)
+      .map((row): AgentRunInfo => ({
+        id: row._key, agent: 'nova', triggerMessage: row.trigger_message, requestedBy: contactName(session, row.requested_by), status: row.status,
+        model: row.model ?? '', summary: row.summary ?? '', thinking: row.thinking ?? '', thinkingMs: row.thinking_ms ?? 0,
+        replyMessage: row.reply_message ?? '', error: row.error ?? '', promptTokens: row.prompt_tokens ?? 0,
+        completionTokens: row.completion_tokens ?? 0, reasoningTokens: row.reasoning_tokens ?? 0, startedAt: row.started_at,
+        finishedAt: row.finished_at ?? 0,
+        steps: steps.filter((step): boolean => step.run === row._key).sort((a, b): number => a.position - b.position).map((step) => ({
+          id: step._key, position: step.position, kind: step.kind, tool: step.tool ?? '', label: step.label ?? '', status: step.status,
+          at: step.at, finishedAt: step.finished_at ?? 0,
+        })),
+      }))
+      .sort((a, b): number => b.startedAt - a.startedAt);
+    const config = read.agentConfig(room)[0];
+    const memory = read.agentMemory(room).map((row): AgentMemoryInfo => ({ key: row._key, value: row.value, updatedBy: contactName(session, row.updated_by), updatedAt: row.updated_at }));
+    const finished = (status: string): boolean => status === 'completed' || status === 'cancelled' || status === 'failed';
+    // The draft of a run still going: a finished run's reply has its own row
+    const partition = partitionKey(room);
+    const draft = Object.values(getPartitionStreams<Draft>(liveState(persona, partition).streams, partition))
+      .find((entry): boolean => !entry.done && !finished(runs.find((run): boolean => run.id === entry.key)?.status ?? ''))?.payload;
+    const active = runs.find((run): boolean => !finished(run.status)) ?? runs[0];
+    const waiting = runs.flatMap((run) => run.steps).find((step): boolean => step.kind === 'approval' && step.status === 'waiting');
+    const state: AgentState = {
+      contact,
+      streaming: draft !== undefined,
+      streamStatus: draft?.status ?? '',
+      streamLabel: draft?.label ?? '',
+      streamThinking: draft?.thinking ?? '',
+      streamBody: draft?.body ?? '',
+      streamStartedAt: draft?.startedAt ?? 0,
+      streamBlocks: draft?.body ? parseLiveBlocks(draft.body) : [],
+      activeRunId: active?.id ?? '',
+      activeStatus: active?.status ?? '',
+      activeSummary: active?.summary ?? '',
+      pendingStepId: waiting?.id ?? '',
+      pendingTool: waiting?.tool ?? '',
+      pendingLabel: waiting?.label ?? '',
+      enabled: config?.enabled ?? true,
+      mode: config?.mode ?? 'mention',
+      instructions: config?.instructions ?? '',
+      requireApproval: config?.require_approval ?? false,
+      canAdd: config === undefined && read.chats(room)[0]?.kind === 'group',
+      runs,
+      memory,
+    };
+    return state;
+  },
+
+  // Waits for the server to have changes past what the device has synced (`GET /v1/hint`), syncs them, and answers
+  // with the position synced to; the contract asks again as each answer comes, and later after a failure. The first
+  // answers at once. A later one is held, up to 25 s, so no clock waits on it (`exactHeld`), and goes beside the app's
+  // ordered requests (`exactIndependentHttp`), since a native host sends a write only after those before it settle.
+  changes: async ([persona], _store, storage): Promise<Result<'changes'>> => {
+    feedAnswers += 1;
+    let session: Session | undefined;
+    try {
+      session = await connect(persona, storage);
+      const { client } = session.api;
+      const after = client.getPosition();
+      const held = polled.has(persona) && failures === 0;
+      polled.add(persona);
+      const hint = await fetch(`${origin}/v1/hint?after=${after}&timeout_ms=${held ? 25000 : 0}`, {
+        headers: { authorization: `Bearer ${client.getAuthState().bearerToken ?? ''}` },
+        exactHeld: held,
+        exactIndependentHttp: { maxResponseBytes: 4096 },
+      });
+      if (!hint.ok && hint.status !== 401) {
+        throw new Error(`HTTP ${hint.status}`);
       }
-      const serial = Number(found.rows[0]![0]);
+      // A wait that ends with nothing new answers with no body
+      const text = hint.ok ? await hint.text() : '';
+      const { position } = (text === '' ? {} : JSON.parse(text)) as { position?: number | string };
+      if (!held || hint.status === 401 || (position !== undefined && BigInt(position) > after) || client.getOfflineStatus().pendingActions > 0) {
+        await synced(session);
+      }
+      failures = 0;
+      return { ok: true, error: '', answer: feedAnswers, durable: Number(client.getPosition()), queued: client.getOfflineStatus().pendingActions, backoffMs: 0 };
+    } catch (e) {
+      failures += 1;
+      return {
+        ok: false,
+        error: `The chat's server could not be reached (${e instanceof Error ? e.message : String(e)}). The app shows what it has and tries again.`,
+        answer: feedAnswers,
+        durable: Number(session?.api.client.getPosition() ?? 0),
+        queued: session?.api.client.getOfflineStatus().pendingActions ?? 0,
+        backoffMs: Math.min(5000, 1000 * 2 ** (failures - 1)),
+      };
+    }
+  },
+
+  // A command the server refuses for an unknown session (a development server put back) signs in again and sends
+  // what the client kept to send; one that kept nothing runs again
+  command: async (args, _store, storage): Promise<Result<'command'>> => {
+    try {
+      return await perform(args, storage);
+    } catch (e) {
+      if (!(e instanceof SnapbackHttpError && e.status === 401)) {
+        return { id: '', error: e instanceof Error ? e.message : String(e) };
+      }
+      try {
+        const session = await connect(args[0], storage);
+        const kept = session.api.client.getOfflineStatus().pendingActions > 0;
+        await signIn(session);
+        await synced(session);
+        return kept ? { id: args[7] !== '' ? args[7] : args[3], error: '' } : await perform(args, storage);
+      } catch (again) {
+        return { id: '', error: again instanceof Error ? again.message : String(again) };
+      }
+    }
+  },
+};
+
+/** What a command does; it throws what the server refused */
+async function perform([persona, operation, contact, body, reply, replyKey, at, key]: Parameters<Sources['command']>[0], storage: Storage): Promise<Result<'command'>> {
+  {
+    {
+      const session = await connect(persona, storage);
+      const { ops } = session.api;
+      if (operation === 'openAgent') {
+        const room = `nova-${session.me}`;
+        if (!rooms(session).includes(room)) {
+          settle(await ops.openAgentChat({ rootId: room }), 'open a conversation with Nova');
+          await synced(session);
+        }
+        return { id: 'nova', error: '' };
+      }
+      const room = await required(session, contact);
       switch (operation) {
+        case 'draft':
+          settle(await ops.saveDraft({ chat: room, body: body === '' ? null : body, replyKey: null }), 'save the draft');
+          return { id: '', error: '' };
+        case 'widget':
+          settle(await ops.saveCardState({ key: `${room}/${body}`, value: reply }), 'keep what you chose');
+          return { id: body, error: '' };
         case 'send':
-        case 'receive': {
+        case 'askAgent': {
           if (body.trim() === '') {
             return { id: '', error: 'Write a message before sending.' };
           }
-          const id = `${operation === 'send' ? 'sent' : 'received'}-${serial + 1}`;
-          await db.transaction([
-            { sql: 'UPDATE conversations SET serial = ? WHERE id = ?', params: [serial + 1, contact] },
-            ...inserts(contact, [message(id, body, operation === 'send', at, reply)], await edge(db, contact, 'max') + 1),
-          ]);
-          return { id, error: '' };
+          await typing(session, room, false).catch((): void => {});
+          const sent = settle(await send(session, room, key, body.trim(), replyKey, operation === 'askAgent'), 'send the message');
+          return sent.pending
+            ? { id: '', error: 'The chat\'s server could not be reached. Queued locally and will send automatically on reconnect.' }
+            : { id: key, error: '' };
         }
-        case 'history': {
-          const loaded = await db.query("SELECT 1 FROM messages WHERE conversation = ? AND id LIKE 'history-%' LIMIT 1", [contact]);
-          if (loaded.rows.length === 0) {
-            const earlier = earlierMessages();
-            await save(db, contact, earlier, await edge(db, contact, 'min') - earlier.length);
+        case 'receive': {
+          // While developing, the other person sends: their app received and read what came before, and answers it
+          const them = await connect(otherPersona(session, room), storage);
+          await required(them, contactName(them, session.me));
+          await typing(them, room, false).catch((): void => {});
+          const last = lastOrdinal(them, room);
+          if (last > 0) {
+            settle(await them.api.ops.markSeen(room, { through: last }), 'mark the conversation read');
+          }
+          settle(await send(them, room, key || `received-${Math.round(at * 1000)}`, body, '', false), 'send their message');
+          await synced(session);
+          return { id: key, error: '' };
+        }
+        case 'typing':
+          await typing(session, room, body !== '');
+          return { id: '', error: '' };
+        case 'theirTyping':
+          // While developing, the other person types: renewed by the app each second while the + menu's toggle is on
+          await typing(await connect(otherPersona(session, room), storage), room, body !== '');
+          return { id: '', error: '' };
+        case 'delete':
+          for (const message of body.split('\n').filter((item): boolean => item !== '')) {
+            settle(await ops.hideMessage({ chat: room, message }), 'delete the message');
+          }
+          return { id: '', error: '' };
+        case 'clear':
+          settle(await ops.deleteConversation({ chat: room, upTo: lastOrdinal(session, room) }), 'delete the conversation');
+          return { id: '', error: '' };
+        case 'read': {
+          const through = lastOrdinal(session, room);
+          if (through > 0) {
+            settle(await ops.markSeen(room, { through }), 'mark the conversation read');
+            settle(await ops.markRead({ chat: room, through }), 'mark the conversation read');
           }
           return { id: '', error: '' };
         }
-        case 'draft': {
-          await db.execute('UPDATE conversations SET draft = ? WHERE id = ?', [body, contact]);
-          if (heldBefore !== undefined) {
-            windows.set(contact, { ...heldBefore, thread: { ...heldBefore.thread, draft: body } });
-          }
+        case 'approveStep':
+        case 'denyStep':
+          settle(await ops.decideAgentStep(room, { step: body, approved: operation === 'approveStep', reason: reply === '' ? null : reply }), 'answer Nova');
+          return { id: body, error: '' };
+        case 'cancelAgent':
+          settle(await ops.cancelAgentRun(room, { run: body }), 'stop Nova');
+          return { id: body, error: '' };
+        case 'configureAgent': {
+          const asked = JSON.parse(body) as { enabled?: boolean; mode?: 'mention' | 'always' | 'off'; instructions?: string | null; requireApproval?: boolean };
+          settle(await ops.configureAgent(room, { enabled: asked.enabled ?? true, mode: asked.mode ?? 'mention', instructions: asked.instructions ?? null, requireApproval: asked.requireApproval ?? false }), 'change Nova\'s settings');
           return { id: '', error: '' };
         }
-        case 'delete': {
-          // The chosen messages' ids, one a line, a statement for each few hundred
-          const chosen = body.split('\n');
-          const deletes: SQLCommand[] = [];
-          for (let from = 0; from < chosen.length; from += 500) {
-            const some = chosen.slice(from, from + 500);
-            deletes.push({ sql: `DELETE FROM messages WHERE conversation = ? AND id IN (${some.map((): string => '?').join(', ')})`, params: [contact, ...some] });
-          }
-          await db.transaction(deletes);
-          return { id: '', error: '' };
+        case 'setAgentModel': {
+          const config = session.api.read.agentConfig(room)[0];
+          const rest = String(config?.instructions ?? '').replace(/\s*\[model:[^\]]+\]\s*/g, ' ').trim();
+          const instructions = body !== '' ? `${rest ? `${rest} ` : ''}[model:${body}]` : (rest || null);
+          settle(await ops.configureAgent(room, { enabled: config?.enabled ?? true, mode: config?.mode ?? 'always', instructions, requireApproval: config?.require_approval ?? false }), 'change Nova\'s model');
+          return { id: body, error: '' };
         }
-        case 'reset': {
-          const seeded = seedConversation(contact);
-          await db.transaction([
-            { sql: 'DELETE FROM messages WHERE conversation = ?', params: [contact] },
-            { sql: "UPDATE conversations SET serial = ?, draft = '' WHERE id = ?", params: [seeded.serial, contact] },
-            ...inserts(contact, seeded.messages, 1),
-          ]);
-          return { id: '', error: '' };
-        }
+        case 'remember':
+          settle(await ops.rememberFact(room, { key, value: body }), 'save the fact');
+          return { id: key, error: '' };
+        case 'forget':
+          settle(await ops.forgetFact(room, { key }), 'forget the fact');
+          return { id: key, error: '' };
+        case 'addAgent':
+          settle(await ops.addAgent(room, { key: key || `event-agent-${Math.round(at * 1000)}` }), 'add Nova');
+          return { id: 'nova', error: '' };
+        case 'react':
+          settle(reply === 'clear'
+            ? await ops.unreact(room, { message: body })
+            : await ops.react(room, { message: body, kind: (reply || 'love') as 'love', emoji: null }), 'react to the message');
+          return { id: body, error: '' };
+        case 'votePoll':
+          settle(await ops.vote(room, { message: body, choice: Number(reply), on: replyKey !== '0' }), 'vote');
+          return { id: body, error: '' };
         default:
-          return { id: '', error: 'This conversation action is unavailable. Choose another action.' };
+          return { id: '', error: `This conversation action (${operation}) is unavailable. Choose another action.` };
       }
-    }, operation === 'reset').catch((e: unknown): Result<'command'> => {
-      const detail = e instanceof Error ? e.message : String(e);
-      return { id: '', error: `The conversation could not be saved: ${detail}. Your draft is kept; try again.` };
-    }),
-};
+    }
+  }
+}
 
 export const answer: Answer = (source, args, store, storage, native): ReturnType<Answer> =>
   sources[source](args, store, storage, native);
 
 /**
- * A sent or received message shows in its conversation as soon as its command is dispatched, before the store has it,
- * under the id the command saves it with, so the transcript makes room for it at once (letting a sent balloon fly to
- * its row, and letting a received message replace a typing indicator in one scroll adjustment): in a transcript's
- * window that reaches the conversation's end, in its thread's replies, and as its conversation's latest message at the
- * top of the list. A write that failed is in no answer, so it goes when the answer asked after its reply comes.
+ * A sent message shows in its conversation from the send, before the store has it, under the key the send gives
+ * it, so the transcript makes room for it at once and its balloon flies to its row: in a transcript's window that
+ * reaches the conversation's end, in its thread's replies, and as its conversation's latest message at the top of the
+ * list's first page.
  */
 export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overlay> => {
-  // The list's first page shows a send's conversation first; a later page leaves it where the store has it till then
-  if (source !== 'loadTranscript' && source !== 'loadReplies' && (source !== 'loadInbox' || args[0] !== 0)) {
+  if (source !== 'loadTranscript' && source !== 'loadReplies' && (source !== 'loadInbox' || args[1] !== 0)) {
     return undefined;
   }
-  const part = source === 'loadTranscript' ? answer as Window : undefined;
-  const thread = source === 'loadReplies' ? answer as Replies : undefined;
-  // The conversation asked about, whose sends in flight take the numbers after its newest saved message
-  const asked = part ?? (thread === undefined ? undefined : { ...thread, contact: String(args[0]) });
-  const pending = new Map<string, { serial: number; sent: SavedMessage[] }>();
+  const persona = String(args[0]);
+  const pending = new Map<string, SavedMessage[]>();
   for (const write of writes) {
     if (write.answered || write.source !== 'command') {
       continue;
     }
-    const [operation, contact, body, reply, at] = write.args;
-    if ((operation !== 'send' && operation !== 'receive') || body.trim() === '') {
+    const [from, operation, contact, body, , replyKey, at, key] = write.args;
+    if (from !== persona || (operation !== 'send' && operation !== 'askAgent' && operation !== 'receive') || body.trim() === '') {
       continue;
     }
-    // Both sends and receives take the next number and render immediately in the commit that dispatches them,
-    // so hiding a typing indicator and showing a received message land in one atomic scroll adjustment.
-    const shown = pending.get(contact) ?? { serial: asked?.contact === contact ? asked.serial : 0, sent: [] };
-    shown.serial += 1;
-    const mine = operation === 'send';
-    const quoted = reply === '' ? '' : asked?.rows.find((row): boolean => row.id === reply)?.body ?? '';
-    shown.sent.push({ ...message(`${mine ? 'sent' : 'received'}-${shown.serial}`, body, mine, at, reply), quoted });
-    pending.set(contact, shown);
+    // The other person's message, while developing, shows as soon as it is asked for too, so that it takes the typing
+    // indicator's place in one scroll adjustment
+    const row = sending(key, body, at, replyKey);
+    pending.set(contact, [...pending.get(contact) ?? [], operation === 'receive' ? { ...row, mine: false } : row]);
   }
-  if (part !== undefined) {
-    // The number a send in flight was given counts for the next, and its row shows where the window reaches the end
-    const shown = pending.get(part.contact);
-    if (shown === undefined) {
-      return undefined;
-    }
-    return { ...part, serial: shown.serial, rows: part.hasLater ? part.rows : shown.sent.reduce(append, part.rows) } as never;
-  }
-  if (thread !== undefined) {
-    // A thread shows the sends in flight that reply in it
-    const shown = pending.get(String(args[0]));
-    const sent = shown?.sent.filter((item): boolean => item.reply === args[1]) ?? [];
-    if (shown === undefined || sent.length === 0) {
-      return undefined;
-    }
-    return { serial: shown.serial, rows: sent.reduce(append, thread.rows) } as never;
-  }
-  const threads = answer as Thread[];
-  if (!threads.some((thread): boolean => (pending.get(thread.id)?.sent.length ?? 0) > 0)) {
+  if (pending.size === 0) {
     return undefined;
   }
-  return latestFirst(threads.map((thread): Thread => {
-    const latest = pending.get(thread.id)?.sent.at(-1);
-    return latest === undefined ? thread : { ...thread, latestAt: latest.at, latestBody: latest.body };
+  const unsaved = (contact: string, rows: { id: string }[]): SavedMessage[] =>
+    (pending.get(contact) ?? []).filter((item): boolean => !rows.some((row): boolean => row.id === item.id));
+  if (source === 'loadTranscript') {
+    const part = answer as Window;
+    // A reply quotes its thread's first message
+    const shown = unsaved(String(args[1]), part.rows).map((item): SavedMessage =>
+      item.reply === '' ? item : { ...item, quoted: part.rows.find((row): boolean => row.id === item.reply)?.body ?? '' });
+    if (part.contact !== args[1] || shown.length === 0 || part.hasLater) {
+      return undefined;
+    }
+    return { ...part, rows: shown.reduce(append, part.rows) } as never;
+  }
+  if (source === 'loadReplies') {
+    // A thread shows the sends in flight that reply in it
+    const thread = answer as Replies;
+    const shown = unsaved(String(args[1]), thread.rows).filter((item): boolean => item.reply === args[2]);
+    return shown.length === 0 ? undefined : { rows: shown.reduce(append, thread.rows) } as never;
+  }
+  const threads = answer as Thread[];
+  if (!threads.some((item): boolean => (pending.get(item.id)?.length ?? 0) > 0)) {
+    return undefined;
+  }
+  return latestFirst(threads.map((item): Thread => {
+    const latest = pending.get(item.id)?.at(-1);
+    return latest === undefined ? item : { ...item, latestAt: latest.at, latestBody: latest.body };
   })) as never;
 };
 
-/**
- * Each conversation's latest messages as last read, by the storage that holds them: the list's first page's
- * conversations, read ahead, and those opened or peeked at, the most recently read kept.
- */
-const latestRead = new WeakMap<Storage, Map<string, Window>>();
-const heldMost = 100;
+// ---------------------------------------------------------------------------
+// Sessions: one Snapback 6 client for each person signed in on this device
+// ---------------------------------------------------------------------------
 
-function held(storage: Storage): Map<string, Window> {
-  let windows = latestRead.get(storage);
-  if (windows === undefined) {
-    windows = new Map();
-    latestRead.set(storage, windows);
+let feedAnswers = 0;
+let typingAnswers = 0;
+let failures = 0;
+/** The people whose change poll has answered once */
+const polled = new Set<string>();
+
+/** The person's session, made once: its client opened from its store, signed in, and synced where the server answers */
+function connect(persona: string, storage: Storage): Promise<Session> {
+  let made = sessions.get(persona);
+  if (made === undefined) {
+    made = start(persona, storage);
+    sessions.set(persona, made);
+    made.then((session): void => {
+      opened.set(persona, session);
+    }, (): void => {
+      sessions.delete(persona);
+    });
   }
-  return windows;
+  return made;
 }
 
-/** `contact`'s latest messages, read and held. */
-async function latest(db: Database, storage: Storage, contact: string): Promise<Window> {
-  const part = await transcript(db, contact, '', '');
-  const windows = held(storage);
-  windows.delete(contact);
-  windows.set(contact, part);
-  for (const oldest of windows.keys()) {
-    if (windows.size <= heldMost) {
-      break;
+async function start(persona: string, storage: Storage): Promise<Session> {
+  const client = new SnapbackClient({ baseUrl: origin, manifest: COMPILED_MANIFEST, offlinePort: new ExactPort(<T>(work: (db: Database) => Promise<T>): Promise<T> => withDatabase(storage, work), persona) });
+  await client.open();
+  // The client's store keeps the session it signed in with, and this database the members last read
+  const session: Session = { persona, api: createTypedApi(client), me: client.getAuthState().accountId ?? persona, members: new Map(), storage };
+  const known = await withDatabase(storage, (db) => db.query('SELECT room, at, accounts FROM room_members WHERE owner = ?', [persona]));
+  for (const [room, at, accounts] of known.rows) {
+    session.members.set(String(room), { at: Number(at), accounts: JSON.parse(String(accounts)) as string[] });
+  }
+  if (client.getAuthState().bearerToken === null) {
+    await signIn(session);
+  }
+  // Offline, the person's store answers until the server is back
+  await synced(session).catch((e: unknown): void => {
+    if (e instanceof SnapbackHttpError) {
+      throw e;
     }
-    windows.delete(oldest);
-  }
-  return part;
+  });
+  await everyRoom(session).catch((): void => {});
+  return session;
 }
 
-/** How many of the list's first conversations are read ahead: those a press can reach before the list scrolls */
-const readAheadMost = 15;
-/** The conversations whose latest messages are being read ahead, by storage */
-const ahead = new WeakMap<Storage, string[]>();
+/** Signs the person in as the development server's persona of that name; the client's store keeps the session */
+async function signIn(session: Session): Promise<void> {
+  const auth = await session.api.client.mintDevPersona(session.persona);
+  session.me = auth.accountId ?? session.persona;
+}
+
+/** Syncs the session, signing in again when the server no longer knows its session (a reset development server) */
+async function synced(session: Session): Promise<void> {
+  try {
+    await session.api.client.sync();
+  } catch (e) {
+    if (!(e instanceof SnapbackHttpError && e.status === 401)) {
+      throw e;
+    }
+    await signIn(session);
+    await session.api.client.sync();
+  }
+}
+
+/** The session, synced to `durable` when the change poll has heard of more than it has */
+async function fresh(persona: string, durable: number, storage: Storage): Promise<Session> {
+  const session = await connect(persona, storage);
+  if (behind(session, durable)) {
+    await synced(session).catch((): void => {});
+  }
+  return session;
+}
+
+const behind = (session: Session, durable: number): boolean => BigInt(Math.trunc(durable || 0)) > session.api.client.getPosition();
+
+const prepared = new WeakSet<Storage>();
+let opening: Promise<unknown> = Promise.resolve();
 
 /**
- * Reads the latest messages of `ids` ahead, one conversation at a time, each queued behind the store's other work,
- * so that a source asked meanwhile waits for one conversation's read at most. A later list replaces what is left.
+ * Runs `work` on the database, open only while it runs: Exact refuses to open a database another handle holds, so the
+ * people's stores take turns
  */
-function readAhead(storage: Storage, ids: string[]): void {
-  const reading = ahead.has(storage);
-  ahead.set(storage, ids.filter((id): boolean => !held(storage).has(id)));
-  if (!reading) {
-    void (async (): Promise<void> => {
-      for (let id = ahead.get(storage)!.shift(); id !== undefined; id = ahead.get(storage)!.shift()) {
-        if (!held(storage).has(id)) {
-          await withDatabase(storage, (db): Promise<Window> => latest(db, storage, id)).catch((): void => {});
-        }
-      }
-      ahead.delete(storage);
-    })();
-  }
-}
-
-/** The store's work, one open at a time: an open database locks its file, so two at once would refuse each other as busy. */
-let queue: Promise<unknown> = Promise.resolve();
-/** The storages whose tables this process has made and filled, which later opens skip */
-const prepared = new WeakSet<Storage>();
-
-function withDatabase<T>(storage: Storage, work: (db: Database) => Promise<T>, resetting = false): Promise<T> {
-  const run = queue.then(async (): Promise<T> => {
+function withDatabase<T>(storage: Storage, work: (db: Database) => Promise<T>): Promise<T> {
+  const run = opening.then(async (): Promise<T> => {
     const db = await storage.sqlite.open(database);
     try {
       if (!prepared.has(storage)) {
-        await prepare(db, storage, resetting);
+        await db.transaction([...portSchema, { sql: 'CREATE TABLE IF NOT EXISTS room_members (owner TEXT NOT NULL, room TEXT NOT NULL, at INTEGER NOT NULL, accounts TEXT NOT NULL, PRIMARY KEY (owner, room)) WITHOUT ROWID' }]);
         prepared.add(storage);
       }
       return await work(db);
@@ -246,309 +548,280 @@ function withDatabase<T>(storage: Storage, work: (db: Database) => Promise<T>, r
       await db.close();
     }
   });
-  queue = run.catch((): void => {});
+  opening = run.catch((): void => {});
   return run;
 }
 
-const schema = [
-  `CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, name TEXT NOT NULL, short TEXT NOT NULL,
-    initials TEXT NOT NULL, phone TEXT NOT NULL, email TEXT NOT NULL, serial INTEGER NOT NULL, draft TEXT NOT NULL,
-    latest_at REAL NOT NULL DEFAULT 0, latest_body TEXT NOT NULL DEFAULT '')`,
-  'CREATE INDEX IF NOT EXISTS conversations_by_latest ON conversations (latest_at DESC, id)',
-  // `folded` is the text lowercased, which a search matches; `reply` the id of the message whose thread it replies in,
-  // the thread's first message, empty for none
-  `CREATE TABLE IF NOT EXISTS messages (conversation TEXT NOT NULL, position INTEGER NOT NULL, id TEXT NOT NULL,
-    body TEXT NOT NULL, folded TEXT NOT NULL, mine INTEGER NOT NULL, at REAL NOT NULL, reply TEXT NOT NULL,
-    receipt TEXT NOT NULL, read_at REAL NOT NULL, PRIMARY KEY (conversation, position)) WITHOUT ROWID`,
-  'CREATE UNIQUE INDEX IF NOT EXISTS messages_by_id ON messages (conversation, id)',
-  'CREATE INDEX IF NOT EXISTS messages_by_time ON messages (at DESC)',
-  "CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (conversation, reply, position) WHERE reply != ''",
-  // Each conversation's latest message is copied to its row, its first 280 characters (more than the row's two lines
-  // show), so that the list reads one row a conversation and its answer stays small enough to keep
-  `CREATE TRIGGER IF NOT EXISTS latest_on_insert AFTER INSERT ON messages
-    WHEN NOT EXISTS (SELECT 1 FROM messages WHERE conversation = NEW.conversation AND position > NEW.position)
-    BEGIN UPDATE conversations SET latest_at = NEW.at, latest_body = substr(NEW.body, 1, 280) WHERE id = NEW.conversation; END`,
-  `CREATE TRIGGER IF NOT EXISTS latest_on_delete AFTER DELETE ON messages
-    WHEN NOT EXISTS (SELECT 1 FROM messages WHERE conversation = OLD.conversation AND position > OLD.position)
-    BEGIN UPDATE conversations SET
-      latest_at = coalesce((SELECT at FROM messages WHERE conversation = OLD.conversation ORDER BY position DESC LIMIT 1), 0),
-      latest_body = coalesce((SELECT substr(body, 1, 280) FROM messages WHERE conversation = OLD.conversation ORDER BY position DESC LIMIT 1), '')
-    WHERE id = OLD.conversation; END`,
-];
+// ---------------------------------------------------------------------------
+// Rooms, as the person's list names them
+// ---------------------------------------------------------------------------
 
-/**
- * Makes the tables, and fills them the first time: from the files earlier versions saved, which are then removed,
- * else with the seeded conversations. Files that cannot be read are kept, and every answer fails, until a reset
- * (`resetting`) starts from the seeds. The messages go first, a few hundred at a time, and the conversations' rows,
- * which say the store is filled, last: a fill cut short is made again from the start at the next open.
- */
-async function prepare(db: Database, storage: Storage, resetting: boolean): Promise<void> {
-  await db.transaction(schema.map((sql): SQLCommand => ({ sql })));
-  const filled = await db.query('SELECT 1 FROM conversations LIMIT 1');
-  if (filled.rows.length > 0) {
-    await upgradeStore(db);
-    return;
-  }
-  const legacy = await readLegacy(storage).catch((e: unknown): null => {
-    if (resetting) {
-      return null;
-    }
-    throw e;
-  });
-  const saved = legacy ?? seedStore();
-  await db.execute('DELETE FROM messages');
-  for (const contact of contacts) {
-    await save(db, contact.id, saved.conversations[contact.id]!.messages, 1);
-  }
-  await db.execute(`PRAGMA user_version = ${storeVersion}`);
-  await db.transaction(contacts.map((contact): SQLCommand => {
-    const { serial, draft, messages: items } = saved.conversations[contact.id]!;
-    const latest = items.at(-1);
-    return {
-      sql: 'INSERT INTO conversations (id, name, short, initials, phone, email, serial, draft, latest_at, latest_body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, substr(?, 1, 280))',
-      params: [contact.id, contact.name, contact.short, contact.initials, contact.phone, contact.email, serial, draft ?? '', latest?.at ?? 0, latest?.body ?? ''],
-    };
-  }));
-  for (const path of [legacyFile, legacyDrafts]) {
-    await storage.fs.rm(path).catch((e: unknown): void => {
-      if ((e as { code?: string }).code !== 'ENOENT') {
-        throw e;
-      }
-    });
-  }
+/** The person's rooms */
+function rooms(session: Session): string[] {
+  return session.api.roots.chats.list().map((room): string => room.rootId);
 }
 
 /**
- * The store's version: from 1, a message's `reply` holds its thread's id, where before it held the text the reply
- * quoted; from 2, a conversation keeps no draft reply, since replies are written in their thread.
+ * The room's members, read from the server once for each version of the person's directory and kept in the database,
+ * which answers while the server cannot be reached: the client syncs no members (expo/snapback6#6)
  */
-const storeVersion = 2;
-
-/**
- * Brings a store an earlier version saved to `storeVersion`, once: each reply's quoted text becomes the id of its
- * thread, the thread of the nearest earlier message with that text, nothing where none has it (`linkReplies` for
- * older files), and the conversations' draft replies go.
- */
-async function upgradeStore(db: Database): Promise<void> {
-  const { rows } = await db.query('PRAGMA user_version');
-  const version = Number(rows[0]?.[0] ?? 0);
-  if (version >= storeVersion) {
-    return;
+async function membersOf(session: Session, room: string): Promise<string[]> {
+  const at = Number(session.api.client.getDirectory().find((entry): boolean => entry.partition.kind === 'Root' && entry.partition.rootId === room)?.dirPos ?? 0);
+  const known = session.members.get(room);
+  if (known !== undefined && known.at === at) {
+    return known.accounts;
   }
-  const updates: SQLCommand[] = [];
-  if (version < 1) {
-    // Earlier replies are few: only a person's sends saved one
-    const threads = new Map<string, string>();
-    const saved = await db.query("SELECT conversation, position, reply FROM messages WHERE reply != '' ORDER BY conversation, position");
-    for (const [conversation, position, text] of saved.rows) {
-      const found = await db.query(
-        'SELECT id, position FROM messages WHERE conversation = ? AND body = ? AND position < ? ORDER BY position DESC LIMIT 1',
-        [conversation!, text!, position!]);
-      const [id, at] = found.rows[0] ?? [];
-      const thread = id === undefined ? '' : threads.get(`${String(conversation)} ${String(at)}`) || String(id);
-      threads.set(`${String(conversation)} ${String(position)}`, thread);
-      updates.push({ sql: 'UPDATE messages SET reply = ? WHERE conversation = ? AND position = ?', params: [thread, conversation!, position!] });
-    }
-  }
-  await db.transaction([
-    ...updates,
-    { sql: 'ALTER TABLE conversations DROP COLUMN reply' },
-    { sql: `PRAGMA user_version = ${storeVersion}` },
-  ]);
-}
-
-/**
- * Saves `items` in `contact`'s conversation at positions from `first`, a transaction for each 900: the data module's
- * heap holds a few hundred messages' statements, where a long conversation's all at once overflow it.
- */
-async function save(db: Database, contact: string, items: SavedMessage[], first: number): Promise<void> {
-  for (let from = 0; from < items.length; from += 900) {
-    await db.transaction(inserts(contact, items.slice(from, from + 900), first + from));
-  }
-}
-
-/** The statements that save `items` in `contact`'s conversation at positions from `first`, a statement for each 90. */
-function inserts(contact: string, items: SavedMessage[], first: number): SQLCommand[] {
-  const commands: SQLCommand[] = [];
-  for (let from = 0; from < items.length; from += 90) {
-    const some = items.slice(from, from + 90);
-    commands.push({
-      sql: `INSERT INTO messages (conversation, position, id, body, folded, mine, at, reply, receipt, read_at) VALUES ${some.map((): string => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
-      params: some.flatMap((item, index): SQLValue[] =>
-        [contact, first + from + index, item.id, item.body, item.body.toLowerCase(), item.mine ? 1 : 0, item.at, item.reply, item.receipt, item.readAt ?? 0]),
-    });
-  }
-  return commands;
-}
-
-/** The conversation's first or last position, 0 with no messages. */
-async function edge(db: Database, contact: string, which: 'min' | 'max'): Promise<number> {
-  const { rows } = await db.query(`SELECT ${which}(position) FROM messages WHERE conversation = ?`, [contact]);
-  return Number(rows[0]?.[0] ?? 0);
-}
-
-const threadColumns = 'id, name, short, initials, phone, email, draft, latest_at, latest_body';
-
-/** `limit` conversations from the `offset`th, the one with the most recent message first. */
-async function threads(db: Database, offset: number, limit: number): Promise<Thread[]> {
-  const { rows } = await db.query(`SELECT ${threadColumns} FROM conversations ORDER BY latest_at DESC, id LIMIT ? OFFSET ?`, [limit, offset]);
-  return rows.map(thread);
-}
-
-function thread([id, name, short, initials, phone, email, draft, latestAt, latestBody]: SQLValue[]): Thread {
-  return {
-    id: String(id), name: String(name), short: String(short), initials: String(initials), phone: String(phone),
-    email: String(email), draft: String(draft), latestAt: Number(latestAt), latestBody: String(latestBody),
-  };
-}
-
-type Placed = SavedMessage & { position: number };
-
-// A reply names its thread, whose first message's text it quotes
-const messageColumns = `position, id, body, mine, at, reply,
-  coalesce((SELECT o.body FROM messages o WHERE o.conversation = messages.conversation AND o.id = messages.reply), ''), receipt, read_at`;
-
-/**
- * The window of `contact`'s conversation from cursor `start` to cursor `end`: the latest `viewing` messages where
- * both are empty, from `start` to the end where only `end` is, and never more than `kept`, the edge named last kept.
- * It reads only its rows and `loadMore` and one on each side, so its cost grows with neither the conversation's length
- * nor how far back the window is.
- */
-async function transcript(db: Database, contact: string, start: string, end: string): Promise<Window> {
-  const found = await db.query(`SELECT ${threadColumns}, serial FROM conversations WHERE id = ?`, [contact]);
-  if (found.rows.length === 0) {
-    return windowOf(thread([contact, '', '', '', '', '', '', 0, '']), 0, [], [], []);
-  }
-  const last = end === '' ? null : await place(db, contact, end);
-  const first = start === '' ? null : await place(db, contact, start);
-  const upTo = last === null ? '' : ' AND position <= ?';
-  const rows = first === null
-    ? (await messages(db, contact, upTo, last === null ? [] : [last], 'DESC', viewing)).reverse()
-    : last === null
-      ? (await messages(db, contact, ' AND position >= ?', [first], 'DESC', kept)).reverse()
-      : await messages(db, contact, ' AND position BETWEEN ? AND ?', [first, last], 'ASC', kept);
-  const lo = rows[0]?.position ?? first ?? (last === null ? Number.MAX_SAFE_INTEGER : last + 1);
-  const hi = rows.at(-1)?.position ?? lo - 1;
-  const before = await messages(db, contact, ' AND position < ?', [lo], 'DESC', loadMore + 1);
-  const after = await messages(db, contact, ' AND position > ?', [hi], 'ASC', loadMore + 1);
-  return windowOf(thread(found.rows[0]!), Number(found.rows[0]![9]), before, rows, after);
-}
-
-/**
- * `viewing` messages of `contact`'s conversation around the message `id`, which a search found: half of them before it
- * and the rest from it on, more before it where the conversation ends sooner, so that it shows in the middle of what
- * loads, away from an edge where a page lands. Its latest messages where `id` is no longer there. Either names `id` as
- * `around`, so the app knows the answer to its request from another window of the conversation.
- */
-async function around(db: Database, contact: string, id: string): Promise<Window> {
-  const found = await db.query('SELECT position FROM messages WHERE conversation = ? AND id = ?', [contact, id]);
-  if (found.rows.length === 0) {
-    return { ...await transcript(db, contact, '', ''), around: id };
-  }
-  const position = Number(found.rows[0]![0]);
-  const before = await messages(db, contact, ' AND position < ?', [position], 'DESC', viewing);
-  const from = await messages(db, contact, ' AND position >= ?', [position], 'ASC', viewing);
-  const rows = [...before.slice(0, Math.max(viewing / 2, viewing - from.length)).reverse(), ...from].slice(0, viewing);
-  return { ...await transcript(db, contact, cursor(rows[0]!), cursor(rows.at(-1)!)), around: id };
-}
-
-async function messages(db: Database, contact: string, where: string, params: SQLValue[], order: 'ASC' | 'DESC', limit: number): Promise<Placed[]> {
-  const { rows } = await db.query(`SELECT ${messageColumns} FROM messages WHERE conversation = ?${where} ORDER BY position ${order} LIMIT ?`, [contact, ...params, limit]);
-  return rows.map(placed);
-}
-
-function placed([position, id, body, mine, at, reply, quoted, receipt, readAt]: SQLValue[]): Placed {
-  return {
-    position: Number(position), id: String(id), body: String(body), mine: Number(mine) === 1, at: Number(at),
-    reply: String(reply), quoted: String(quoted), receipt: String(receipt), readAt: Number(readAt),
-  };
-}
-
-/**
- * The thread `root` begins in `contact`'s conversation, as its replies' transcript shows it: its first message, where
- * it is kept, then its latest `kept` replies, the oldest first.
- */
-async function replies(db: Database, contact: string, root: string): Promise<Replies> {
-  const found = await db.query('SELECT serial FROM conversations WHERE id = ?', [contact]);
-  const first = await messages(db, contact, ' AND id = ?', [root], 'ASC', 1);
-  const later = await messages(db, contact, " AND reply = ? AND reply != ''", [root], 'DESC', kept);
-  return { rows: present([...first, ...later.reverse()]), serial: Number(found.rows[0]?.[0] ?? 0) };
-}
-
-/**
- * The position of the message a cursor names; for one deleted since, of the last message sent no later than it was,
- * the first where none was (LLP 1027.004 D2).
- */
-async function place(db: Database, contact: string, named: string): Promise<number> {
-  const { at, id } = parseCursor(named);
-  const byId = await db.query('SELECT position FROM messages WHERE conversation = ? AND id = ?', [contact, id]);
-  const byTime = byId.rows.length > 0 || !Number.isFinite(at)
-    ? byId
-    : await db.query('SELECT position FROM messages WHERE conversation = ? AND at <= ? ORDER BY position DESC LIMIT 1', [contact, at]);
-  return byTime.rows.length > 0 ? Number(byTime.rows[0]![0]) : edge(db, contact, 'min');
-}
-
-/**
- * The conversations whose person's name holds `query`, and the messages whose text does, case-insensitively, the most
- * recent first, at most `searchLimit` of each.
- */
-async function search(db: Database, query: string): Promise<Search> {
-  const needle = query.toLowerCase();
-  const people = (await db.query(`SELECT ${threadColumns} FROM conversations ORDER BY latest_at DESC, id`)).rows.map(thread);
-  const byId = new Map(people.map((person): [string, Thread] => [person.id, person]));
-  const { rows } = await db.query(
-    'SELECT conversation, id, body, mine, at FROM messages WHERE instr(folded, ?) > 0 ORDER BY at DESC LIMIT ?', [needle, searchLimit]);
-  return {
-    query,
-    threads: people.filter((person): boolean => person.name.toLowerCase().includes(needle)).slice(0, searchLimit),
-    found: rows.flatMap(([conversation, id, body, mine, at]) => {
-      const person = byId.get(String(conversation));
-      const item = person && foundMessage(person, message(String(id), String(body), Number(mine) === 1, Number(at)), query);
-      return item ? [item] : [];
-    }),
-  };
-}
-
-/** The conversations and drafts earlier versions saved, null where they saved none, their replies linked (`linkReplies`). */
-async function readLegacy(storage: Storage): Promise<Store | null> {
-  const store = await readLegacyFiles(storage);
-  return store === null ? null : {
-    ...store,
-    conversations: Object.fromEntries(Object.entries(store.conversations).map(([id, item]): [string, Conversation] => [id, linkReplies(item)])),
-  };
-}
-
-async function readLegacyFiles(storage: Storage): Promise<Store | null> {
-  const [bytes, saved] = await Promise.all([readSaved(storage, legacyFile), readSaved(storage, legacyDrafts)]);
-  if (bytes === null && saved === null) {
-    return null;
-  }
-  const store = bytes === null ? seedStore() : upgrade(JSON.parse(new TextDecoder().decode(bytes)));
-  if (store === null) {
-    throw new Error('The saved conversations have an unsupported format');
-  }
-  const drafts = saved === null ? null : JSON.parse(new TextDecoder().decode(saved)) as { version?: number; drafts?: Record<string, { draft?: string }> };
-  if (drafts?.version !== 1 || typeof drafts.drafts !== 'object' || drafts.drafts === null) {
-    return store;
-  }
-  const byConversation = drafts.drafts;
-  return {
-    ...store,
-    conversations: Object.fromEntries(Object.entries(store.conversations).map(([id, item]): [string, Conversation] => {
-      const draft = byConversation[id];
-      return [id, draft === undefined ? item : { ...item, draft: String(draft.draft ?? '') }];
-    })),
-  };
-}
-
-/** A file's bytes, null where it has not been saved. */
-async function readSaved(storage: Storage, path: string): Promise<ArrayBuffer | null> {
+  let accounts: string[];
   try {
-    return await storage.fs.readFile(path);
+    accounts = (await session.api.roots.chats.members(room)).map((member): string => member.accountId);
   } catch (e) {
-    if ((e as { code?: string }).code === 'ENOENT') {
-      return null;
+    if (known === undefined || e instanceof SnapbackHttpError) {
+      throw e;
     }
-    throw e;
+    return known.accounts;
   }
+  session.members.set(room, { at, accounts });
+  await withDatabase(session.storage, (db) => db.execute('INSERT OR REPLACE INTO room_members (owner, room, at, accounts) VALUES (?, ?, ?, ?)', [session.persona, room, at, JSON.stringify(accounts)]));
+  return accounts;
+}
+
+/** What the person's list calls the room: the other person's handle, `nova` for the agent, else the room's own key */
+function contactOf(session: Session, room: string): string {
+  const chat = session.api.read.chats(room)[0];
+  if (chat?.kind === 'agent') {
+    return 'nova';
+  }
+  if (chat?.kind === 'direct') {
+    const other = session.members.get(room)?.accounts.find((account): boolean => account !== session.me);
+    return other === undefined ? room : contactName(session, other);
+  }
+  return room;
+}
+
+function roomOf(session: Session, contact: string): string | undefined {
+  return contact === '' ? undefined : rooms(session).find((room): boolean => contactOf(session, room) === contact);
+}
+
+/** Reads the members of each of the person's rooms the session has not */
+async function everyRoom(session: Session): Promise<void> {
+  for (const room of rooms(session)) {
+    await membersOf(session, room);
+  }
+}
+
+/** The room the list calls `contact`, with every room's members read */
+async function required(session: Session, contact: string): Promise<string> {
+  await everyRoom(session);
+  const room = roomOf(session, contact);
+  if (room === undefined) {
+    throw new Error(`You have no conversation “${contact}” on this server. Go back to the list and choose another.`);
+  }
+  return room;
+}
+
+/** The persona that is the other person in a direct conversation, for what the app does for them while developing */
+function otherPersona(session: Session, room: string): string {
+  const other = session.members.get(room)?.accounts.find((account): boolean => account !== session.me && account !== AGENT);
+  if (other === undefined) {
+    throw new Error('Only a conversation with another person can show them typing or sending.');
+  }
+  return other;
+}
+
+/** The handle the app knows an account by */
+function contactName(session: Session, account: string): string {
+  return account === AGENT ? 'nova' : session.api.read.profiles().find((row): boolean => row._key === account)?.handle ?? account;
+}
+
+function personOf(row: ProfileRow): Person {
+  return {
+    id: row._key === AGENT ? 'nova' : row.handle, name: row.name, short: row.short, initials: row.initials,
+    phone: row.phone ?? '', email: row.email ?? '', isAgent: row.is_agent,
+  };
+}
+
+/** The room as the list shows it, from its members as the session last read them */
+function threadOf(session: Session, room: string): Thread {
+  const accounts = session.members.get(room)?.accounts ?? [];
+  const { read } = session.api;
+  const chat = read.chats(room)[0];
+  const profiles = read.profiles();
+  const profile = (account: string): ProfileRow | undefined => profiles.find((row): boolean => row._key === account);
+  const others = accounts.filter((account): boolean => account !== session.me);
+  const other = others[0] === undefined ? undefined : profile(others[0]);
+  let person: Person;
+  if (chat?.kind === 'agent') {
+    const nova = profile(AGENT);
+    person = nova === undefined ? { id: 'nova', name: 'Nova', short: 'Nova', initials: 'NV', phone: '', email: '', isAgent: true } : personOf(nova);
+  } else if (chat?.kind === 'direct' && other !== undefined) {
+    person = personOf(other);
+  } else {
+    const names = others.map((account): string => profile(account)?.short ?? account);
+    const name = chat?.title ?? (names.length > 0 ? names.join(', ') : 'Group');
+    const initials = name.split(/\s+/u).filter((word): boolean => word !== '').slice(0, 2).map((word): string => [...word][0]!.toUpperCase()).join('');
+    person = { id: room, name, short: chat?.title ?? names[0] ?? name, initials, phone: '', email: '', isAgent: false };
+  }
+  const messages = messagesOf(session, room);
+  const latest = messages.at(-1);
+  const readThrough = read.chatSettings().find((row): boolean => row._key === room)?.read_through ?? 0;
+  return {
+    ...person, id: contactOf(session, room),
+    draft: read.drafts().find((row): boolean => row._key === room)?.body ?? '',
+    latestAt: latest?.at ?? 0, latestBody: latest?.body ?? '',
+    seen: !messages.some((item): boolean => !item.mine && item.ordinal > readThrough),
+  };
+}
+
+const partitionKey = (room: string): string => `root:chats:${room}`;
+
+function lastOrdinal(session: Session, room: string): number {
+  return session.api.read.chats(room)[0]?.last_ordinal ?? 0;
+}
+
+// ---------------------------------------------------------------------------
+// Messages
+// ---------------------------------------------------------------------------
+
+/** The room's messages the person keeps (not deleted for them), in the order they were sent */
+function messagesOf(session: Session, room: string): SavedMessage[] {
+  const accounts = session.members.get(room)?.accounts ?? [];
+  const { read } = session.api;
+  const floor = read.chatSettings().find((row): boolean => row._key === room)?.cleared_through ?? 0;
+  const hidden = new Set(read.hidden().filter((row): boolean => row.chat === room).map((row): string => row.message));
+  // The agent is not a member, but keeps receipts where its runs read
+  const others = read.memberStates(room).filter((state): boolean => state._key !== session.me && (accounts.includes(state._key) || state._key === AGENT));
+  const reactions = read.reactions(room);
+  const polls = new Map(read.polls(room).map((row): [string, typeof row] => [row._key, row]));
+  const votes = read.votes(room);
+  const cards = new Map(read.cardStates().filter((row): boolean => row._key.startsWith(`${room}/`)).map((row): [string, string] => [row._key.slice(room.length + 1), row.value]));
+  const rows = read.messages(room).filter((row): boolean => row.ordinal > floor && !hidden.has(row._key)).sort((a, b): number => a.ordinal - b.ordinal);
+  const bodies = new Map(read.messages(room).map((row): [string, string] => [row._key, row.body ?? '']));
+  return rows.map((row): SavedMessage => {
+    const mine = row.sender === session.me;
+    const readers = others.filter((state): boolean => state.seen_ordinal >= row.ordinal);
+    const delivered = others.some((state): boolean => state.delivered_ordinal >= row.ordinal);
+    const formatting = parseFormatting(row.formatting ?? '');
+    const poll = polls.get(row._key);
+    const pollVotes = votes.filter((vote): boolean => vote.poll === row._key);
+    const pollChoices: PollChoiceInfo[] = poll === undefined
+      ? formatting.pollChoices
+      : poll.choices.map((text, position): PollChoiceInfo => ({
+        position, text, votes: pollVotes.filter((vote): boolean => vote.choice === position).length,
+        voted: pollVotes.some((vote): boolean => vote.choice === position && vote.account === session.me),
+      }));
+    return {
+      id: row._key, ordinal: row.ordinal, body: poll?.question ?? textOf(session, row), mine, at: row.at,
+      reply: row.thread ?? '', quoted: row.thread ? bodies.get(row.thread) ?? '' : '',
+      receipt: mine ? (readers.length > 0 ? 'Read' : delivered ? 'Delivered' : '') : '',
+      readAt: mine ? Math.max(0, ...readers.map((state): number => state.seen_at ?? 0)) : 0,
+      agentRun: row.agent_run ?? '',
+      blocks: cards.size > 0 && formatting.blocks.length > 0 ? applyWidgetState(formatting.blocks, row._key, cards) : formatting.blocks,
+      thinking: formatting.thinking, thinkingMs: formatting.thinkingMs, model: formatting.model, steps: formatting.steps,
+      followups: formatting.followups,
+      liked: reactions.some((item): boolean => item.message === row._key && item.account === session.me && (item.kind === 'love' || item.kind === 'like')),
+      pollQuestion: poll?.question ?? formatting.pollQuestion, pollClosed: poll?.closed ?? formatting.pollClosed,
+      pollTotalVotes: poll === undefined ? formatting.pollTotalVotes : pollVotes.length, pollChoices,
+    };
+  });
+}
+
+/** What a message says: its text, or what an event changed */
+function textOf(session: Session, row: MessageRow): string {
+  if (row.kind !== 'event') {
+    return row.body ?? '';
+  }
+  const event = JSON.parse(row.event ?? '{}') as { type?: string; account?: string };
+  const name = (account: string | undefined): string =>
+    session.api.read.profiles().find((item): boolean => item._key === account)?.short ?? (account === AGENT ? 'Nova' : account ?? '');
+  return event.type === 'added' ? `${name(row.sender)} added ${name(event.account)} to the conversation.` : `${name(row.sender)} changed the conversation.`;
+}
+
+/**
+ * The window of the room's messages from cursor `start` to cursor `end` (`model.ts`): the latest `viewing` where both
+ * are empty; from `start` to the end, at most `kept` (a `~` cursor starts `loadMore` before its message); up to `end`
+ * from `loadMore` before it; or between the two, at most `kept`
+ */
+function transcript(session: Session, room: string, contact: string, start: string, end: string, found = ''): Window {
+  const all = messagesOf(session, room);
+  const at = (ordinal: number): number => {
+    const index = all.findIndex((item): boolean => item.ordinal >= ordinal);
+    return index === -1 ? all.length : index;
+  };
+  let from: number;
+  let to: number;
+  const middle = start === '' && end === '' && found !== '' ? all.findIndex((item): boolean => item.id === found) : -1;
+  if (middle !== -1) {
+    // `viewing` messages with the one found in their middle, away from an edge where a page lands: more before it
+    // where the conversation ends sooner
+    from = Math.max(0, Math.min(middle - viewing / 2, all.length - viewing));
+    to = Math.min(all.length, from + viewing);
+  } else if (start === '' && end === '') {
+    // The latest messages, also for a message found that is no longer there
+    to = all.length;
+    from = Math.max(0, to - viewing);
+  } else if (start === '') {
+    to = at(Number(end) + 1);
+    from = Math.max(0, to - loadMore);
+  } else {
+    from = start.startsWith('~') ? Math.max(0, at(Number(start.slice(1))) - loadMore) : at(Number(start));
+    to = end === '' ? all.length : Math.min(at(Number(end) + 1), from + kept);
+    from = end === '' ? Math.max(from, to - kept) : from;
+  }
+  const part = windowOf({ ...threadOf(session, room), id: contact }, all.slice(from, to), all.slice(Math.max(0, from - loadMore), from), all.slice(to, to + loadMore + 1));
+  // A window asked for around a message names it, so the app knows the answer to its request from another window
+  return start === '' && end === '' && found !== '' ? { ...part, around: found } : part;
+}
+
+/** Marks the room received as far as the person's device holds the other members' messages there */
+async function deliver(session: Session, room: string): Promise<void> {
+  const mine = session.api.read.memberStates(room).find((state): boolean => state._key === session.me);
+  const through = Math.max(0, ...session.api.read.messages(room).filter((row): boolean => row.sender !== session.me).map((row): number => row.ordinal));
+  if (through > (mine?.delivered_ordinal ?? 0)) {
+    await session.api.ops.markReceived(room, { through }).catch((): void => {});
+  }
+}
+
+/** Sends a text: it mentions the members whose handles it names, and asks the agent when it names `@nova` */
+function send(session: Session, room: string, key: string, body: string, replyKey: string, askAgent: boolean): Promise<ActionOutcome> {
+  const handles = new Set([...body.matchAll(/@([a-z0-9_]+)/giu)].map((found): string => found[1]!.toLowerCase()));
+  const mentions = (session.members.get(room)?.accounts ?? []).filter((account): boolean => account !== AGENT && handles.has(contactName(session, account).toLowerCase()));
+  return session.api.ops.send(room, {
+    key, body, formatting: null, replyTo: replyKey === '' ? null : replyKey, thread: replyKey === '' ? null : replyKey,
+    mentions: mentions.length > 0 ? mentions : null, askAgent: askAgent || handles.has('nova'), hasLink: /https?:\/\//iu.test(body),
+  });
+}
+
+/** Says the person is typing in the room, or no longer is */
+async function typing(session: Session, room: string, on: boolean): Promise<void> {
+  await session.api.client.postPresence(partitions.chats(room), { typing: on }, { topic: 'typing', ttlMs: on ? 4000 : 1 });
+}
+
+/** The outcome when the server took the op or it waits to be sent, else an error saying what could not be done */
+function settle(outcome: ActionOutcome, what: string): ActionOutcome {
+  if (!outcome.accepted && !outcome.pending) {
+    throw new Error(`Could not ${what}: the server refused it (${outcome.code ?? outcome.reasonName ?? 'refused'}${outcome.detail ? `: ${outcome.detail}` : ''}).`);
+  }
+  return outcome;
+}
+
+// ---------------------------------------------------------------------------
+// The open conversation's live stream
+// ---------------------------------------------------------------------------
+
+/** The agent's draft of its reply, as its worker streams it */
+type Draft = { status?: string; label?: string; thinking?: string; body?: string; startedAt?: number };
+
+/** A room's live stream for a person: the agent's drafts in it, and how many times it has told of presence and drafts */
+type LiveState = { streams: StreamSessionState; presence: number; drafts: number };
+
+const lives = new Map<string, LiveState>();
+
+function liveState(persona: string, partition: string): LiveState {
+  const key = `${persona}\0${partition}`;
+  let state = lives.get(key);
+  if (state === undefined) {
+    state = { streams: createStreamSessionState(), presence: 0, drafts: 0 };
+    lives.set(key, state);
+  }
+  return state;
 }

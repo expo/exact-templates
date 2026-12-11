@@ -1,3 +1,53 @@
+export interface RichItem {
+  id: string;
+  text: string;
+  checked: boolean;
+  sub: string;
+  badge: string;
+  actionPrompt: string;
+}
+
+export interface RichRow {
+  id: string;
+  key: string;
+  value: string;
+  delta: string;
+  percent: number;
+  tone: string;
+}
+
+export interface PollChoiceInfo {
+  position: number;
+  text: string;
+  votes: number;
+  voted: boolean;
+}
+
+export interface RichBlock {
+  id: string;
+  kind: string;
+  language: string;
+  title: string;
+  tone: string;
+  text: string;
+  minVal: number;
+  maxVal: number;
+  step: number;
+  numVal: number;
+  unit: string;
+  items: RichItem[];
+  rows: RichRow[];
+}
+
+export interface CatalogItem {
+  id: string;
+  domain: string;
+  title: string;
+  summary: string;
+  prompt: string;
+  primitives: string;
+}
+
 export interface Message {
   id: string;
   body: string;
@@ -14,24 +64,42 @@ export interface Message {
   receipt: string;
   /** When it was read, for a receipt that says "Read" */
   readAt: number;
+  /** The agent run that produced this message, empty for human messages */
+  agentRun: string;
+  /** Structured rich blocks parsed from `messages.formatting` */
+  blocks: RichBlock[];
+  /** Persisted reasoning summary for agent messages */
+  thinking: string;
+  /** Thinking duration in milliseconds */
+  thinkingMs: number;
+  /** Model identifier that generated this message */
+  model: string;
+  /** Tool and citation steps recorded for this agent message */
+  steps: AgentStepInfo[];
+  /** Suggested one-tap follow-up prompts attached to an agent reply */
+  followups: string[];
+  /** Whether the viewer reacted positively to this message */
+  liked: boolean;
+  /** Interactive poll metadata (empty for non-poll messages) */
+  pollQuestion: string;
+  pollClosed: boolean;
+  pollTotalVotes: number;
+  pollChoices: PollChoiceInfo[];
 }
 
-/** A message as it is saved: its stamp and where its run ends are derived when it is shown (`present`); files saved before read times have none. */
-export type SavedMessage = Omit<Message, 'stamped' | 'endsRun' | 'last' | 'readAt' | 'quoted'> & { readAt?: number; quoted?: string };
+/** A message as the server holds it, read for one person: where its run ends and its stamp are derived when it is shown (`present`). */
+export type SavedMessage = Omit<Message, 'stamped' | 'endsRun' | 'last' | 'quoted'> & {
+  /** Its place in its conversation, which windows and read markers count by */
+  ordinal: number;
+  /** The text of the first message of the thread it replies in */
+  quoted?: string;
+};
 
 /** A message sent this long after the one before it opens a new part of the conversation, headed by the time. */
 const stampGap = 3_600_000;
 
-export interface Conversation {
-  version: 1;
-  serial: number;
-  messages: SavedMessage[];
-  /** The unsent draft, and the text it replied to, which the import drops; the first saved files have neither. */
-  draft?: string;
-  reply?: string;
-}
-
-export interface Contact {
+/** A person or AI agent, as the server knows them: `id` is the name the app knows them by. */
+export interface Person {
   id: string;
   name: string;
   short: string;
@@ -39,14 +107,17 @@ export interface Contact {
   /** Fictional: a number in 555-0100 to 555-0199, which North American numbering keeps for fiction, and an address at `.example` (RFC 2606). */
   phone: string;
   email: string;
+  isAgent: boolean;
 }
 
-/** A conversation as the list shows it: its person, its unsent draft, and its latest message's time and text. */
-export interface Thread extends Contact {
+/** A conversation as the list shows it: its person or group, its unsent draft, its latest message's time and text, and read state. */
+export interface Thread extends Person {
   draft: string;
   /** When its latest message was sent, 0 with none */
   latestAt: number;
   latestBody: string;
+  /** Whether the viewer has read up to its newest message from another participant, or it has none */
+  seen: boolean;
 }
 
 /** How many of a conversation's latest messages its transcript loads first. */
@@ -58,157 +129,196 @@ export const loadMore = 50;
  * span the transcript's `reach-margin` above the reader (5,000 points), a page landed past it, the screen, and its
  * margin below the reader (a screen): on a 1,300-point iPad screen, 9,500 points, or 250 one-line messages of about 38
  * points each, and 300 leave a page to spare. With fewer, a page landing at one edge would let go of rows within the
- * other's margin, which would load them back.
+ * other's margin, which would load them back. The backend's `between` and `tail` answer this many.
  */
 export const kept = 300;
 
 /**
  * Part of a conversation, as its transcript shows it (LLP 1027.004): its latest messages as it opens, else a window
- * the reader scrolled to, and the cursors that load more before or after them. `earlier` and `later` are the new window's first and last
- * rows (`later` empty: the conversation's end, which then follows new messages), `earlierEnd` and `laterStart` its
- * other edge, so that it holds no more than `kept` rows.
+ * the reader scrolled to, and the cursors that load more before or after them. `earlier` and `later` are the new
+ * window's first and last rows (`later` empty: the conversation's end, which then follows new messages), `earlierEnd`
+ * and `laterStart` its other edge, so that it holds no more than `kept` rows. A cursor is a message's ordinal, or
+ * `~` and an ordinal for the `loadMore` messages before that one.
  */
 export interface Window {
   contact: string;
   /** The conversation as the list shows it, for a conversation the list has not loaded */
   thread: Thread;
   rows: Message[];
-  /** The number its newest message was saved under, which a send counts on. */
-  serial: number;
   hasEarlier: boolean;
   earlier: string;
   earlierEnd: string;
   hasLater: boolean;
   later: string;
   laterStart: string;
-  /** The message a search asked for the window around (`around` in app.ts), even when it holds the latest instead; '' for any other window. */
+  /** The message a search asked for the window around (`transcript` in app.ts), even when it holds the latest instead; '' for any other window. */
   around: string;
 }
 
-/** A thread as its replies' transcript shows it (`loadReplies`), and its conversation's `serial`, as a `Window` holds it. */
+/** A thread as its replies' transcript shows it (`loadReplies`). */
 export interface Replies {
   rows: Message[];
-  serial: number;
 }
 
-/** Every conversation, by its contact's `id`, as the files of earlier versions saved it, which the store imports once. */
-export interface Store {
-  version: 2;
-  conversations: Record<string, Conversation>;
-}
-
-export const contacts: Contact[] = [
-  { id: 'alex', name: 'Alex Morgan', short: 'Alex', initials: 'AM', phone: '+1-415-555-0101', email: 'alex.morgan@mail.example' },
-  { id: 'priya', name: 'Priya Shah', short: 'Priya', initials: 'PS', phone: '+1-415-555-0102', email: 'priya.shah@mail.example' },
-  { id: 'jordan', name: 'Jordan Lee', short: 'Jordan', initials: 'JL', phone: '+1-415-555-0103', email: 'jordan.lee@mail.example' },
-];
-
-/** The seeded conversations: when each began, and how long after that its last sent message was read (0: not read). */
-const seeds: Record<string, { start: number; read: number; bodies: [boolean, string][] }> = {
-  alex: {
-    start: 1_792_694_460_000,
-    read: 300_000,
-    bodies: [
-      [false, 'Hey! Are you around this afternoon?'],
-      [false, 'I was thinking we could grab a coffee.'],
-      [true, 'Yes! I just have one thing to finish.'],
-      [true, 'How does 3 sound?'],
-      [false, 'Perfect. The little place on the corner?'],
-      [true, 'The one with the really good pastries?'],
-      [false, 'That’s the one ☺️'],
-      [false, 'I’ll try to get us a table outside.'],
-      [true, 'Love that. It’s such a nice day.'],
-      [false, 'Also, remind me to show you the photos from the weekend.'],
-      [true, 'Oh yes, I want to see those!'],
-      [true, 'See you there 🙂'],
-    ],
-  },
-  priya: {
-    start: 1_792_688_700_000,
-    read: 240_000,
-    bodies: [
-      [false, 'Morning! Did the package arrive?'],
-      [true, 'It did, thank you so much!'],
-      [false, 'Yay 🎉 Let me know if it fits.'],
-      [true, 'Trying it on tonight. I’ll send a picture.'],
-    ],
-  },
-  jordan: {
-    start: 1_792_638_720_000,
-    read: 0,
-    bodies: [
-      [true, 'Are we still on for the game on Saturday?'],
-      [false, 'Absolutely. I’ll pick you up at 6.'],
-      [true, 'Great, I’ll bring snacks.'],
-      [false, 'Perfect, see you then!'],
-    ],
-  },
-};
-
-export function seedConversation(id: string): Conversation {
-  const seed = seeds[id]!;
-  const lastMine = seed.bodies.findLastIndex(([mine]): boolean => mine);
-  return {
-    version: 1,
-    serial: 0,
-    messages: seed.bodies.map(([mine, body], index): SavedMessage => {
-      const read = mine && index === lastMine && seed.read > 0;
-      return {
-        ...message(`seed-${index + 1}`, body, mine, seed.start + index * 25_000),
-        receipt: mine ? (read ? 'Read' : 'Delivered') : '',
-        readAt: read ? seed.start + seed.read : 0,
-      };
-    }),
-  };
-}
-
-export function seedStore(): Store {
-  return { version: 2, conversations: Object.fromEntries(contacts.map((contact): [string, Conversation] => [contact.id, seedConversation(contact.id)])) };
-}
-
-/** The threads, the one with the most recent message first. */
-export function latestFirst(threads: Thread[]): Thread[] {
-  return threads.sort((a, b): number => b.latestAt - a.latestAt);
+/** Who is typing in the open conversation, besides the viewer; `answer` counts the answers, so that each is new. */
+export interface Typers {
+  people: string[];
+  answer: number;
 }
 
 /**
- * Part of a conversation, as its transcript shows it (LLP 1027.004), from what the store read around it: its `rows`,
- * the oldest first, and up to `loadMore` + 1 messages `before` and `after` them, the nearest first, one past `loadMore`
- * saying that more remain beyond what a step there loads. `earlier` and `later` name the first and last rows of the
- * window a step toward the start or the end, `earlierEnd` and `laterStart` its other edge, so that it holds no more
- * than `kept`; `later` is empty for a window that reaches the end, which then follows new messages.
+ * What the change poll has heard: `durable` is the server's position the device has synced to, `answer` counts each
+ * turn, `queued` counts sends waiting for the server, and `backoffMs` gives the delay before asking again after a
+ * failure.
  */
-export function windowOf(thread: Thread, serial: number, before: SavedMessage[], rows: SavedMessage[], after: SavedMessage[]): Window {
-  const earlier = before.slice(0, loadMore).reverse();
-  const back = [...earlier, ...rows].slice(0, kept);
-  const ahead = [...rows, ...after.slice(0, loadMore)].slice(-kept);
-  // Each row stamped and ending its run as its neighbours say, those outside the rows included
-  const neighbours = [...before.slice(0, 1), ...rows, ...after.slice(0, 1)];
-  const from = before.length > 0 ? 1 : 0;
+export interface Feed {
+  ok: boolean;
+  error: string;
+  answer: number;
+  durable: number;
+  queued: number;
+  backoffMs: number;
+}
+
+/** The open conversation's live stream: `presence` counts its news of who is there, `streams` of the agent's draft. */
+export interface Live {
+  presence: number;
+  streams: number;
+}
+
+/** An AI agent registered on the server. */
+export interface AgentInfo {
+  principal: string;
+  handle: string;
+  name: string;
+  short: string;
+  initials: string;
+  bio: string;
+  model: string;
+  tools: string[];
+  defaultMode: string;
+  requireApproval: boolean;
+}
+
+/** One step of an agentic run (thought, tool call, approval gate, or citation). */
+export interface AgentStepInfo {
+  id: string;
+  position: number;
+  kind: string;
+  tool: string;
+  label: string;
+  status: string;
+  at: number;
+  finishedAt: number;
+}
+
+/** One agentic run in a conversation. */
+export interface AgentRunInfo {
+  id: string;
+  agent: string;
+  triggerMessage: string;
+  requestedBy: string;
+  status: string;
+  model: string;
+  summary: string;
+  thinking: string;
+  thinkingMs: number;
+  replyMessage: string;
+  error: string;
+  promptTokens: number;
+  completionTokens: number;
+  reasoningTokens: number;
+  startedAt: number;
+  finishedAt: number;
+  steps: AgentStepInfo[];
+}
+
+/** A remembered fact stored for a conversation. */
+export interface AgentMemoryInfo {
+  key: string;
+  value: string;
+  updatedBy: string;
+  updatedAt: number;
+}
+
+/** Live and durable agentic chat state for a conversation. */
+export interface AgentState {
+  contact: string;
+  streaming: boolean;
+  streamStatus: string;
+  streamLabel: string;
+  streamThinking: string;
+  streamBody: string;
+  streamStartedAt: number;
+  streamBlocks: RichBlock[];
+  activeRunId: string;
+  activeStatus: string;
+  activeSummary: string;
+  pendingStepId: string;
+  pendingTool: string;
+  pendingLabel: string;
+  enabled: boolean;
+  mode: string;
+  instructions: string;
+  requireApproval: boolean;
+  /** A group the agent is not in yet, which its options can add the agent to */
+  canAdd: boolean;
+  runs: AgentRunInfo[];
+  memory: AgentMemoryInfo[];
+}
+
+/** An empty Thread placeholder for an unknown or not-yet-loaded conversation. */
+export function emptyThread(id = ''): Thread {
+  return {
+    id, name: '', short: '', initials: '', phone: '', email: '', isAgent: false,
+    draft: '', latestAt: 0, latestBody: '', seen: true,
+  };
+}
+
+/** An empty AgentState placeholder. */
+export function emptyAgentState(contact = ''): AgentState {
+  return {
+    contact, streaming: false, streamStatus: '', streamLabel: '', streamThinking: '', streamBody: '',
+    streamStartedAt: 0, streamBlocks: [],
+    activeRunId: '', activeStatus: '', activeSummary: '',
+    pendingStepId: '', pendingTool: '', pendingLabel: '',
+    enabled: true, mode: 'mention', instructions: '', requireApproval: false, canAdd: false,
+    runs: [], memory: [],
+  };
+}
+
+/** The cursor of the message with ordinal `ordinal`, or of the `loadMore` before it. */
+export const cursor = (ordinal: number): string => String(ordinal);
+export const before = (ordinal: number): string => `~${ordinal}`;
+
+/**
+ * A window from the rows the server or cache answered: `rows` are the window's, oldest first, `earlier` the up to
+ * `loadMore` before them and `later` the up to `loadMore` + 1 after them, the one past `loadMore` saying the
+ * conversation goes on. Its cursors follow LLP 1027.004 D2: the window `older` loads keeps its first `kept` rows,
+ * the one `newer` loads its last.
+ */
+export function windowOf(thread: Thread, rows: SavedMessage[], earlier: SavedMessage[], later: SavedMessage[]): Window {
+  const next = later.slice(0, loadMore);
+  const reachesEnd = later.length === 0;
+  const withEarlier = [...earlier, ...rows];
+  const withLater = [...rows, ...next];
   return {
     contact: thread.id,
     thread,
-    rows: present(neighbours, from, from + rows.length),
-    serial,
-    hasEarlier: before.length > 0,
-    earlier: back.length > 0 ? cursor(back[0]!) : '',
-    earlierEnd: back.length === 0 || (back.length === earlier.length + rows.length && after.length === 0) ? '' : cursor(back.at(-1)!),
-    hasLater: after.length > 0,
-    later: after.length <= loadMore ? '' : cursor(ahead.at(-1)!),
-    laterStart: ahead.length > 0 ? cursor(ahead[0]!) : '',
+    rows: present([...earlier.slice(-1), ...rows, ...later.slice(0, 1)], Math.min(1, earlier.length), Math.min(1, earlier.length) + rows.length),
+    hasEarlier: earlier.length > 0,
+    earlier: earlier.length > 0 ? cursor(earlier[0]!.ordinal) : '',
+    earlierEnd: withEarlier.length <= kept ? (reachesEnd ? '' : cursor(rows.at(-1)!.ordinal)) : cursor(withEarlier[kept - 1]!.ordinal),
+    hasLater: !reachesEnd,
+    later: later.length <= loadMore ? '' : cursor(next.at(-1)!.ordinal),
+    laterStart: withLater.length === 0 ? '' : cursor(withLater[Math.max(0, withLater.length - kept)]!.ordinal),
     around: '',
   };
 }
 
-/** A message's place in its conversation, as a window names it: when it was sent, and its id. */
-export function cursor(item: SavedMessage): string {
-  return `${item.at}|${item.id}`;
-}
-
-/** The time and id a cursor names. */
-export function parseCursor(named: string): { at: number; id: string } {
-  const bar = named.indexOf('|');
-  return { at: Number(named.slice(0, bar)), id: named.slice(bar + 1) };
+/** The threads, the one with the most recent message first, those with none by name. */
+export function latestFirst(threads: Thread[]): Thread[] {
+  return threads.sort((a, b): number => b.latestAt - a.latestAt || a.name.localeCompare(b.name));
 }
 
 /** A message a search found: its conversation, and its text trimmed around the match, with the match split out to be highlighted. */
@@ -225,7 +335,7 @@ export interface Found {
   after: string;
 }
 
-/** What a search found: the conversations whose person's name holds it, then the messages whose text does. */
+/** What a search found: the conversations whose name holds it, then the messages whose text does. */
 export interface Search {
   /** The text searched for, trimmed */
   query: string;
@@ -233,20 +343,8 @@ export interface Search {
   found: Found[];
 }
 
-/** The most conversations, and the most messages, a search answers, the most recent: the list shows them all at once. */
+/** The most messages a search answers, the newest: the list shows them all at once. The backend's `search` answers this many. */
 export const searchLimit = 100;
-
-/**
- * A message the store found holding `needle`, as the search shows it, or null where its text does not hold it
- * case-insensitively: the store matches each message's lowercased text, which a few letters fold apart from.
- */
-export function foundMessage(contact: Contact, item: SavedMessage, needle: string): Found | null {
-  const part = snippet(item.body, needle);
-  return part === null ? null : {
-    key: `${contact.id}/${item.id}`, thread: contact.id, name: contact.name, initials: contact.initials,
-    message: item.id, at: item.at, mine: item.mine, ...part,
-  };
-}
 
 /**
  * A message's text around the first match of `needle`, as the platform trims a search result: a window of 200
@@ -269,24 +367,15 @@ export function snippet(body: string, needle: string): { before: string; match: 
   };
 }
 
-/** A saved file in either version, as the current one: the first version held Alex's conversation alone. */
-export function upgrade(saved: unknown): Store | null {
-  if (isConversation(saved)) {
-    return { version: 2, conversations: withSeeds({ alex: saved }) };
-  }
-  if (typeof saved !== 'object' || saved === null || (saved as Partial<Store>).version !== 2) {
-    return null;
-  }
-  const conversations = (saved as Partial<Store>).conversations;
-  if (typeof conversations !== 'object' || conversations === null || !Object.values(conversations).every(isConversation)) {
-    return null;
-  }
-  return { version: 2, conversations: withSeeds(conversations as Record<string, Conversation>) };
-}
-
-/** `saved` with each contact's seeded conversation where it has none: only those are seeded. */
-function withSeeds(saved: Record<string, Conversation>): Record<string, Conversation> {
-  return Object.fromEntries(contacts.map((contact): [string, Conversation] => [contact.id, saved[contact.id] ?? seedConversation(contact.id)]));
+/**
+ * The part of a message's text a search matched: the whole query where the text holds it, else its first word that a
+ * word of the text starts with (the server matches each of the query's words at a word's start, apart).
+ */
+export function matched(body: string, query: string): { before: string; match: string; after: string } | null {
+  const needle = query.trim();
+  return snippet(body, needle)
+    ?? needle.split(/\s+/u).map((word): ReturnType<typeof snippet> => snippet(body, word)).find((part): boolean => part !== null)
+    ?? null;
 }
 
 /** Messages `from` to `to` (exclusive) as the view reads them, each stamped, quoting and ending its run as its neighbours say, those outside the range included. */
@@ -303,12 +392,23 @@ export function present(messages: SavedMessage[], from = 0, to = messages.length
     const { reply } = messages[index]!;
     return reply !== '' && (above === undefined || (above.id !== reply && above.reply !== reply));
   };
-  return messages.slice(from, to).map(({ id, body, mine, at, reply, quoted, receipt, readAt }, offset): Message => {
+  return messages.slice(from, to).map(({ id, body, mine, at, reply, quoted, receipt, readAt, agentRun, blocks, thinking, thinkingMs, model, steps, followups, liked, pollQuestion, pollClosed, pollTotalVotes, pollChoices }, offset): Message => {
     const index = from + offset;
     return {
-      id, body, mine, at, reply, receipt,
+      id, body, mine, at, reply, receipt, readAt,
       quoted: quotes(index) ? quoted ?? '' : '',
-      readAt: readAt ?? 0,
+      agentRun: agentRun ?? '',
+      blocks: blocks ?? [],
+      thinking: thinking ?? '',
+      thinkingMs: thinkingMs ?? 0,
+      model: model ?? '',
+      steps: steps ?? [],
+      followups: followups ?? [],
+      liked: Boolean(liked),
+      pollQuestion: pollQuestion ?? '',
+      pollClosed: Boolean(pollClosed),
+      pollTotalVotes: pollTotalVotes ?? 0,
+      pollChoices: pollChoices ?? [],
       stamped: stamped(index),
       endsRun: endsRun(index),
       last: index === messages.length - 1,
@@ -316,62 +416,120 @@ export function present(messages: SavedMessage[], from = 0, to = messages.length
   });
 }
 
-/** `rows` with `item` sent after them, as `present` would show the two: the row before it ends its run as it says. */
+/** `rows` with `item` sent after them, as `present` would show the two: the row before it ends its run as it says and keeps the rest. */
 export function append(rows: Message[], item: SavedMessage): Message[] {
-  const before = rows.at(-1);
-  if (before === undefined) {
+  const previous = rows.at(-1);
+  if (previous === undefined) {
     return present([item]);
   }
-  const [previous, next] = present([before, item]);
-  return [...rows.slice(0, -1), { ...before, endsRun: previous!.endsRun, last: false }, next!];
+  const [beforeItem, next] = present([{ ...previous, ordinal: 0 }, item]);
+  return [...rows.slice(0, -1), { ...previous, endsRun: beforeItem!.endsRun, last: false }, next!];
+}
+
+/** A message the viewer is sending, as it shows before the server has it: no receipt yet. */
+export function sending(id: string, body: string, at: number, reply = ''): SavedMessage {
+  return {
+    id, body, mine: true, at, reply, receipt: '', readAt: 0, ordinal: 0,
+    agentRun: '', blocks: [], thinking: '', thinkingMs: 0, model: '', steps: [], followups: [], liked: false,
+    pollQuestion: '', pollClosed: false, pollTotalVotes: 0, pollChoices: [],
+  };
 }
 
 /**
- * `saved` as earlier versions saved it, each reply naming the text it quotes, with the id of the thread that text
- * begins in its place: the thread of the nearest earlier message with that text, empty where none has it.
+ * Memoized lightweight client-side Markdown → RichBlock[] parser used to render
+ * live streamed tokens in rich format with zero redundant re-parsing.
  */
-export function linkReplies(saved: Conversation): Conversation {
-  const messages: SavedMessage[] = [];
-  const threadOf = (text: string): string => {
-    const quoted = text === '' ? undefined : messages.findLast((earlier): boolean => earlier.body === text);
-    return quoted === undefined ? '' : quoted.reply || quoted.id;
+let lastLiveMd = '';
+let lastLiveBlocks: RichBlock[] = [];
+
+export function parseLiveBlocks(markdown: string): RichBlock[] {
+  if (markdown === lastLiveMd) return lastLiveBlocks;
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const blocks: RichBlock[] = [];
+  const push = (kind: string, fields: Partial<RichBlock>): void => {
+    blocks.push({
+      id: `b-${blocks.length}`, kind, language: '', title: '', tone: '', text: '',
+      minVal: 0, maxVal: 100, step: 1, numVal: 0, unit: '', items: [], rows: [], ...fields,
+    });
   };
-  for (const item of saved.messages) {
-    messages.push({ ...item, reply: threadOf(item.reply) });
+  let i = 0;
+  while (i < lines.length) {
+    const trimmed = lines[i]!.trim();
+    if (!trimmed) { i += 1; continue; }
+    // A fence's info string may say more after its language (```js title=x)
+    const fence = /^```([a-zA-Z0-9_+-]*)(?:\s.*)?$/.exec(trimmed);
+    if (fence) {
+      const codeLines: string[] = [];
+      for (i += 1; i < lines.length && !/^```\s*$/.test(lines[i]!.trim()); i += 1) codeLines.push(lines[i]!);
+      if (i < lines.length) i += 1;
+      if (fence[1] !== 'ui') {
+        push('code', { language: fence[1] || 'text', text: codeLines.join('\n') });
+      }
+      continue;
+    }
+    const reminder = /^>\s*\[!reminder\|key=([^|\]]+)\|mins=([^\]]+)\]\s*(.*)$/i.exec(trimmed);
+    if (reminder) {
+      const notes: string[] = [];
+      for (i += 1; i < lines.length && lines[i]!.trim().startsWith('>'); i += 1) notes.push(stripInline(lines[i]!.trim().replace(/^>\s?/, '')));
+      push('schedule_card', { title: reminder[1]!.trim(), tone: `${reminder[2]!.trim()}m`, text: stripInline(reminder[3]!.trim()), language: notes.join(' ').trim() });
+      continue;
+    }
+    const callout = /^>\s*\[!(tip|info|warning|success)\]\s*(.*)$/i.exec(trimmed);
+    if (callout) {
+      const tone = callout[1]!.toLowerCase();
+      const bodyLines: string[] = [];
+      for (i += 1; i < lines.length && lines[i]!.trim().startsWith('>'); i += 1) bodyLines.push(stripInline(lines[i]!.trim().replace(/^>\s?/, '')));
+      push('callout', { tone, title: callout[2]!.trim() || tone[0]!.toUpperCase() + tone.slice(1), text: bodyLines.join('\n').trim() });
+      continue;
+    }
+    if (trimmed.startsWith('|') && i + 1 < lines.length && /^\|[\s:-]+\|/.test(lines[i + 1]!.trim())) {
+      const title = splitTable(trimmed).join(' · ');
+      const rows: RichRow[] = [];
+      for (i += 2; i < lines.length && lines[i]!.trim().startsWith('|'); i += 1) {
+        const cells = splitTable(lines[i]!);
+        if (cells.length >= 2) {
+          rows.push({ id: `r-${rows.length}`, key: stripInline(cells[0]!), value: stripInline(cells.slice(1).join(' · ')), delta: '', percent: 0, tone: '' });
+        }
+      }
+      push('table', { title, rows });
+      continue;
+    }
+    const heading = /^#{1,3}\s+(.+)$/.exec(trimmed);
+    if (heading) { push('heading', { text: stripInline(heading[1]!.trim()) }); i += 1; continue; }
+    if (/^[-*]\s+\[[ xX]\]\s+/.test(trimmed)) {
+      const items: RichItem[] = [];
+      while (i < lines.length && /^[-*]\s+\[[ xX]\]\s+/.test(lines[i]!.trim())) {
+        const m = /^[-*]\s+\[([ xX])\]\s+(.+)$/.exec(lines[i]!.trim())!;
+        items.push({ id: `i-${items.length}`, text: stripInline(m[2]!.trim()), checked: m[1]!.toLowerCase() === 'x', sub: '', badge: '', actionPrompt: '' });
+        i += 1;
+      }
+      push('checklist', { items });
+      continue;
+    }
+    if (/^(?:[-*•]|\d+[.)])\s+/.test(trimmed)) {
+      const ordered = /^\d+[.)]\s+/.test(trimmed);
+      const items: RichItem[] = [];
+      while (i < lines.length && /^(?:[-*•]|\d+[.)])\s+/.test(lines[i]!.trim())) {
+        items.push({ id: `i-${items.length}`, text: stripInline(lines[i]!.trim().replace(/^(?:[-*•]|\d+[.)])\s+/, '')), checked: false, sub: '', badge: '', actionPrompt: '' });
+        i += 1;
+      }
+      push(ordered ? 'ordered' : 'list', { items });
+      continue;
+    }
+    // A paragraph takes its first line whatever it is, so that a line no block above took (a draft cut in the middle of
+    // `> [!tip]`) cannot stop the parse, and runs until a line that starts another block
+    const para = [stripInline(trimmed)];
+    for (i += 1; i < lines.length; i += 1) {
+      const cur = lines[i]!.trim();
+      if (!cur || cur.startsWith('```') || cur.startsWith('> [!') || /^#{1,3}\s+/.test(cur) || /^(?:[-*•]|\d+[.)])\s+/.test(cur)) break;
+      para.push(stripInline(cur));
+    }
+    push('paragraph', { text: para.join(' ') });
   }
-  return { ...saved, messages };
+  lastLiveMd = markdown;
+  lastLiveBlocks = blocks;
+  return blocks;
 }
 
-export function message(id: string, body: string, mine: boolean, at: number, reply = ''): SavedMessage {
-  return { id, body, mine, at, reply, receipt: '', readAt: 0 };
-}
-
-/** `length` messages, 30 seconds apart, ending before the seeded ones: `action history` puts 240 before a conversation. */
-export function earlierMessages(length = 240): SavedMessage[] {
-  const samples = [
-    'Did you get a chance to look at that place?',
-    'I did! It looks lovely.',
-    'Let’s make a plan for the weekend.',
-    'Sounds good to me.\nSaturday or Sunday?',
-    'Saturday works. I can head over after lunch.',
-    'Perfect 👌',
-  ];
-  return Array.from({ length }, (_, index): SavedMessage => ({
-    ...message(`history-${index}`, samples[index % samples.length]!, index % 4 >= 2, 1_792_615_230_000 - (length - 1 - index) * 30_000),
-    receipt: index % 4 >= 2 ? 'Delivered' : '',
-  }));
-}
-
-export function isConversation(value: unknown): value is Conversation {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-  const candidate = value as Partial<Conversation>;
-  return candidate.version === 1 && Number.isSafeInteger(candidate.serial) && candidate.serial! >= 0
-    && ['undefined', 'string'].includes(typeof candidate.draft) && ['undefined', 'string'].includes(typeof candidate.reply)
-    && Array.isArray(candidate.messages) && candidate.messages.every((item): boolean =>
-      typeof item?.id === 'string' && typeof item.body === 'string' && typeof item.mine === 'boolean'
-      && typeof item.at === 'number' && Number.isFinite(item.at) && typeof item.reply === 'string'
-      && typeof item.receipt === 'string' && (item.readAt === undefined || (typeof item.readAt === 'number' && Number.isFinite(item.readAt))))
-    && new Set(candidate.messages.map((item): string => item.id)).size === candidate.messages.length;
-}
+const splitTable = (line: string): string[] => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c): string => c.trim());
+const stripInline = (text: string): string => text.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1').replace(/`([^`]+)`/g, '$1');

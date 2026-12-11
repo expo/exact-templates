@@ -4,9 +4,9 @@ Each entry is a whole Exact app to start from. Its folder's `TEMPLATE.md` says w
 
 ## chat
 
-A chat app: a list of conversations, a transcript that follows its newest message, and a composer on the keyboard. Saved on the device in SQLite, the list loaded a page at a time.
+A chat app: a list of conversations, a transcript that follows its newest message, and a composer on the keyboard. Conversations, real-time typing, read receipts, groups, and agentic chat (`@nova` with a local Mock GPT API server, thinking states, coalesced streaming, 20 generative UI primitives, a 12-example Agentic UI gallery, Context & Ibex security inspector, and native Voice Mode) run on a Snapback 6 server (`chat/app/backend/`), which each person's client keeps on the device in SQLite, answering from it at once and offline and sending what was queued when the server is back.
 
-Keywords: chat, messaging, messenger, conversation, inbox, transcript, bubbles, composer, keyboard, typing indicator, read receipt, reply, context menu, peek, popover, Liquid Glass, split view, sidebar, drafts, local persistence, SQLite, paged list, launch speed.
+Keywords: chat, messaging, messenger, conversation, inbox, thread, transcript, bubbles, composer, keyboard, typing indicator, read receipt, reply, context menu, peek, popover, Liquid Glass, split view, sidebar, drafts, local persistence, SQLite, paged list, launch speed, server, backend, Snapback, real time, agentic chat, AI agent, tool calling, streaming, thinking states, rich content, voice mode, mock GPT, human approval.
 
 Hosts verified: web; iOS 27 on iPhone and the closed iPhone Duo. Built on Exact's main at `1fe690b458` (`chat/exact.json`).
 

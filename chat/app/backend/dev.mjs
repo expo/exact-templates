@@ -1,0 +1,128 @@
+// Runs Chat's backend for development on port 4400: `snapback6 dev` of the pinned Snapback 6 with its store in
+// `data/snapback6/`, seeded (`seed.mjs`) when it is empty, beside Mock GPT on port 4410 and the agent, notify and
+// unfurl workers. `--fresh` starts from an empty store, seeded again, as a change to `schema.ts` or `seed.mjs` does,
+// since the store and its seed's snapshot keep the schema they were made with; `--memory` keeps the store in a temporary
+// directory, gone when it stops, with Mock GPT on a free port, as a test that runs a server of its own wants.
+//
+// The app's tests begin each test with `fresh`, which Exact's test runner does through a development server's
+// `GET /dev/status` and `POST /dev/reset`, as `snapback4 dev` answers them. This answers those two here, putting the
+// store back to the seed, and passes every other request to `snapback6 dev`, which listens on a port of its own.
+//
+//   bun dev.mjs [--fresh | --memory] [--port 4400]
+
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import process from 'node:process';
+import { createInterface } from 'node:readline';
+import { parseArgs } from 'node:util';
+import { ServiceClient, SnapbackClient } from '@expo/snapback6';
+import { COMPILED_MANIFEST, createServiceApi, createTypedApi } from './generated.ts';
+import { startMockOpenAI } from './mock-openai/server.mjs';
+import { seed } from './seed.mjs';
+import { startAgent } from './workers/agent.mjs';
+import { startNotify } from './workers/notify.mjs';
+import { startUnfurl } from './workers/unfurl.mjs';
+
+const backend = import.meta.dirname;
+const { values: options } = parseArgs({ options: { fresh: { type: 'boolean', default: false }, memory: { type: 'boolean', default: false }, port: { type: 'string', default: '4400' } } });
+const store = `${backend}/data/snapback6`;
+// The store as the seed left it, which a reset restores
+const seeded = 'seeded';
+// The schema and seed the store was seeded with, beside it: a restore brings back the release its snapshot was taken
+// under, whose ops current clients would reach by their ids (expo/snapback6#5)
+const made = `${store}.made`;
+const making = createHash('sha256').update(readFileSync(`${backend}/schema.ts`)).update(readFileSync(`${backend}/seed.mjs`)).digest('hex');
+if (options.fresh || (!options.memory && readFileSync(made, { encoding: 'utf8', flag: 'a+' }) !== making)) {
+  rmSync(store, { recursive: true, force: true });
+}
+
+const serviceToken = randomBytes(16).toString('hex');
+const server = spawn(`${backend}/.snapback6/checkout/target/release/snapback6`, ['dev', '--schema', 'schema.ts', ...(options.memory ? ['--memory'] : ['--dir', store]), '--port', '0', '--service-token', serviceToken], { cwd: backend, stdio: ['ignore', 'pipe', 'inherit'] });
+const { url: inner, devToken } = await listening(server);
+const service = new ServiceClient({ baseUrl: inner, serviceToken });
+
+if (!(await service.queryFn('messageText', { partition: 'root:chats:sam-alex', key: 'seed-1' })).data?.row) {
+  await seed({ service: createServiceApi(service), person: signedIn });
+  await door('/dev/snapshot', { name: seeded });
+  if (!options.memory) {
+    writeFileSync(made, making);
+  }
+  console.log('Seeded the empty store.');
+}
+
+let generation = 0;
+const front = Bun.serve({
+  hostname: '127.0.0.1',
+  port: Number(options.port),
+  // Long polls and event streams stay open as long as they need
+  idleTimeout: 0,
+  async fetch(request) {
+    const { pathname, search } = new URL(request.url);
+    if (request.method === 'GET' && pathname === '/dev/status') {
+      return Response.json({ storeId: `snapback6:${store}`, generation });
+    }
+    if (request.method === 'POST' && pathname === '/dev/reset') {
+      await door('/dev/restore-snapshot', { name: seeded });
+      generation += 1;
+      return Response.json({ reset: true, seeded: 0, generation });
+    }
+    // `snapback6 dev` admits a development persona only from a loopback host, which it is here too
+    const headers = new Headers(request.headers);
+    headers.set('host', new URL(inner).host);
+    return fetch(`${inner}${pathname}${search}`, { method: request.method, headers, body: request.body, redirect: 'manual', signal: request.signal });
+  },
+});
+
+const mock = await startMockOpenAI(options.memory ? { port: 0 } : {});
+if (options.memory) {
+  process.env.AGENT_BASE_URL = mock.v1Url;
+}
+// A worker's wait for effects holds `snapback6 dev`'s admission barrier, which a reset waits on: a second at most
+// (expo/snapback6#4)
+const waitMs = 1000;
+const workers = [startAgent({ service, projectDir: backend, waitMs }), startNotify({ service, projectDir: backend, waitMs }), startUnfurl({ service, waitMs })];
+console.log(`Chat's backend: ${front.url.origin}, Mock GPT: ${mock.v1Url}`);
+
+const stop = async () => {
+  await Promise.all(workers.map(worker => worker.stop()));
+  await mock.close();
+  front.stop(true);
+  server.kill('SIGTERM');
+};
+process.once('SIGINT', stop);
+process.once('SIGTERM', stop);
+server.once('exit', code => {
+  process.exit(code ?? 0);
+});
+
+// The server's URL and development token, from the line it prints once it listens; its other lines pass through
+function listening(child) {
+  return new Promise((resolve, reject) => {
+    const lines = createInterface({ input: child.stdout });
+    lines.on('line', line => {
+      console.log(line.replace(/dev_token=[0-9a-f]+/, 'dev_token=…'));
+      const url = /listening on (http:\/\/\S+)/.exec(line)?.[1];
+      if (url) {
+        resolve({ url, devToken: /dev_token=([0-9a-f]+)/.exec(line)?.[1] ?? '' });
+      }
+    });
+    child.once('exit', code => reject(new Error(`snapback6 dev exited with ${code} before it listened. Run \`bun snapback6.mjs\` if it is not built, or pass --fresh if its store is from an older schema.`)));
+  });
+}
+
+// Calls one of `snapback6 dev`'s development doors
+async function door(path, body) {
+  const response = await fetch(`${inner}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-snapback-dev-token': devToken }, body: JSON.stringify(body) });
+  if (!response.ok) {
+    throw new Error(`snapback6 dev answered ${path} with HTTP ${response.status}: ${await response.text()}. Run \`bun dev.mjs --fresh\` to seed the store again.`);
+  }
+  return response.json();
+}
+
+// A device signed in as the person, for the seed
+async function signedIn(id) {
+  const client = new SnapbackClient({ baseUrl: inner, manifest: COMPILED_MANIFEST });
+  await client.mintDevPersona(id);
+  return createTypedApi(client);
+}

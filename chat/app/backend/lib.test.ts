@@ -1,0 +1,260 @@
+// The agent's libraries (`workers/lib/`): the parser of its rich replies and its model client, which these tests run
+// against Mock GPT (`mock-openai/server.mjs`) on a free port. Mock GPT's own tests are in `mock-openai/`.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import process from 'node:process';
+import { startMockOpenAI } from './mock-openai/server.mjs';
+import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './workers/lib/providers.mjs';
+import { buildFormattingPayload, parseRichBlocks, suggestFollowups, toPlainText } from './workers/lib/rich.mjs';
+import { APPROVALS, TOOL_DEFS } from './workers/lib/tools.mjs';
+
+describe('rich replies', () => {
+  test('Markdown, callouts, reminders, tables and ui blocks become typed blocks, and what does not parse is dropped', () => {
+    const markdown = [
+      '## Plan',
+      'First **bold**',
+      'words.',
+      '- one',
+      '- two',
+      '1. first',
+      '- [x] packed',
+      '- [ ] tent',
+      '```ts',
+      'const x = 1;',
+      '```',
+      '| Item | Cost |',
+      '|---|---|',
+      '| Tent | 120 |',
+      '> [!warning] Heads up',
+      '> Rain at noon',
+      '',
+      '> [!reminder|key=water|mins=15] Bring water',
+      '```ui',
+      '{"kind":"kpi_grid","title":"Week","rows":[{"key":"Miles","value":"12","percent":250}]}',
+      '```',
+      '```ui',
+      '{"kind":"not_a_kind"}',
+      '```',
+      '```ui',
+      '{broken',
+      '```',
+    ].join('\n');
+    const blocks = parseRichBlocks(markdown, [{ senderName: 'Alex', body: 'Pack the tent' }]);
+    expect(blocks.map(b => b.kind)).toEqual(['heading', 'paragraph', 'list', 'ordered', 'checklist', 'code', 'table', 'callout', 'schedule_card', 'kpi_grid', 'citations']);
+    expect(blocks[1]!.text).toBe('First bold words.');
+    expect(blocks[4]!.items.map((i: { checked: boolean }) => i.checked)).toEqual([true, false]);
+    expect([blocks[6]!.title, blocks[6]!.rows[0].key, blocks[6]!.rows[0].value]).toEqual(['Item · Cost', 'Tent', '120']);
+    expect([blocks[7]!.tone, blocks[7]!.title, blocks[7]!.text]).toEqual(['warning', 'Heads up', 'Rain at noon']);
+    expect([blocks[8]!.title, blocks[8]!.tone, blocks[8]!.text]).toEqual(['water', '15m', 'Bring water']);
+    expect(blocks[9]!.rows[0].percent).toBe(100);
+  });
+
+  test('a reply holding a line no block takes, or cut anywhere, still parses; a fence may say more after its language', () => {
+    expect(parsedApart('> [!note] Heads up\nSee below')).toEqual([['paragraph', '> [!note] Heads up See below']]);
+    expect(parsedApart('> [!ti')).toEqual([['paragraph', '> [!ti']]);
+    expect(parsedApart('```js title=x\nlet a;\n```')).toEqual([['code', 'let a;']]);
+  });
+
+  test('each kind of block reads as plain text, for search, previews and reading aloud', () => {
+    const ui = (block: Record<string, unknown>): string => ['```ui', JSON.stringify(block), '```'].join('\n');
+    const markdown = [
+      '## Plan',
+      '- [x] packed',
+      '1. first',
+      '- one',
+      '> [!tip] Hint',
+      '> Go early',
+      '',
+      '> [!reminder|key=w|mins=5] Drink',
+      ui({ kind: 'kpi_grid', title: 'Week', rows: [{ key: 'Miles', value: '12', delta: '+2' }] }),
+      ui({ kind: 'timeline', title: 'Trip', items: [{ text: 'Start', badge: 'Day 1', sub: 'Trailhead' }] }),
+      ui({ kind: 'slider_card', title: 'Pace', numVal: 3, unit: 'mph', text: 'Easy' }),
+      ui({ kind: 'form_card', items: [{ text: 'Tent', checked: true }] }),
+      ui({ kind: 'citations', items: [{ text: 'Alex: tent' }] }),
+    ].join('\n');
+    expect(toPlainText(markdown).split('\n\n')).toEqual([
+      'Plan', '[x] packed', '1. first', '• one', 'Hint: Go early', 'Reminder scheduled (5m): Drink',
+      'Week\nMiles: 12 (+2)', 'Trip\n[Day 1] Start — Trailhead', 'Pace: 3 mph — Easy', '[x] Tent',
+    ]);
+    expect(toPlainText('Plain words')).toBe('Plain words');
+    expect(toPlainText('   ')).toBe('');
+  });
+
+  test('follow-ups fit what the reply did, and an oversized reply\'s formatting shrinks within the budget', () => {
+    expect(suggestFollowups([], [{ name: 'search_messages' }])).toEqual(['Summarize this thread', 'Remember the key takeaway']);
+    expect(suggestFollowups([], [{ name: 'summarize_thread' }])).toEqual(['Draft an action checklist', 'Create a poll for next steps']);
+    expect(suggestFollowups([], [{ name: 'remember' }])).toEqual(['What do you remember?', 'Share a code example']);
+    for (const [kind, first] of [['diff_card', 'Share a TypeScript code example'], ['slider_card', 'Show monthly spending breakdown'], ['choice_cards', 'poll: Which option wins? Option A, Option B, Option C'], ['code', 'Compare sync options in a table'], ['checklist', 'poll: Which time works? 9am, 10am, Noon'], ['table', 'Share a TypeScript code example']] as const) {
+      expect([kind, suggestFollowups([{ kind }], [])[0]]).toEqual([kind, first]);
+    }
+    expect(suggestFollowups([], []).length).toBe(3);
+    const blocks = Array.from({ length: 24 }, (_, i) => ({ kind: 'paragraph', text: 'x'.repeat(400), id: `b-${i}` }));
+    const big = { blocks, thinking: 'y'.repeat(3000), steps: Array.from({ length: 20 }, (_, i) => ({ id: `s${i}` })), followups: ['a', 'b', 'c', 'd'] };
+    const trimmed = buildFormattingPayload(big);
+    expect([JSON.stringify(trimmed).length <= 7800, trimmed.blocks.length]).toEqual([true, 12]);
+    const huge = buildFormattingPayload({ ...big, blocks: blocks.map(b => ({ ...b, text: 'x'.repeat(2000) })) });
+    expect([huge.blocks.length, huge.thinking, huge.steps]).toEqual([6, '', []]);
+  });
+});
+
+describe('the model\'s tools', () => {
+  test('each tool is a function the model can call, and the ones that change the conversation say what a member approves', () => {
+    expect(TOOL_DEFS.map(t => [t.name, typeof t.description, t.parameters.type])).toEqual(TOOL_DEFS.map(t => [t.name, 'string', 'object']));
+    expect([...APPROVALS.keys()].sort()).toEqual(['create_poll', 'schedule_message']);
+    expect(APPROVALS.get('create_poll')!({ question: 'Lunch?' })).toBe('Create poll “Lunch?”');
+    expect(APPROVALS.get('schedule_message')!({ delayMinutes: 5, body: 'Stretch' })).toBe('Schedule message in 5 min: “Stretch”');
+    expect(APPROVALS.get('schedule_message')!({})).toBe('Schedule message in ? min: “”');
+  });
+});
+
+describe('the model client', () => {
+  let mock: Awaited<ReturnType<typeof startMockOpenAI>>;
+  const config = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({ apiKey: '', baseUrl: mock.v1Url, model: 'mock-gpt-5-thinking', retryDelayMs: 1, idleTimeoutMs: 1000, ...overrides });
+  const debug = (path: string, body: unknown): Promise<Response> => fetch(`${mock.url}/debug/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const ask = (prompt: string, { overrides = {}, toolResults = [], signal = new AbortController().signal }: { overrides?: Record<string, unknown>; toolResults?: unknown[]; signal?: AbortSignal } = {}) => {
+    const thinking: string[] = [];
+    const chunks: string[] = [];
+    const turn = generateTurn({
+      config: config(overrides),
+      systemPrompt: 'You are Nova.',
+      messages: [{ role: 'user', content: `Sam: ${prompt}` }],
+      toolResults,
+      ctx: {},
+      signal,
+      onThinking: (delta: string) => thinking.push(delta),
+      onChunk: (delta: string) => chunks.push(delta),
+    });
+    return { turn, thinking, chunks };
+  };
+  const requests = async (): Promise<number> => (await (await fetch(`${mock.url}/debug/requests`)).json()).requests.length;
+
+  beforeAll(async () => {
+    mock = await startMockOpenAI({ port: 0, delayMs: 0 });
+  });
+
+  beforeEach(async () => {
+    await fetch(`${mock.url}/debug/reset`, { method: 'POST' });
+  });
+
+  afterAll(async () => {
+    await mock.close();
+  });
+
+  test('streams reasoning, text, tool calls and token counts, and sends back the tools\' results', async () => {
+    const code = ask('Share a TypeScript code example');
+    const answered = await code.turn;
+    expect([code.chunks.length > 1, code.chunks.join(''), code.thinking.join(''), answered.text!.includes('```ts')]).toEqual([true, answered.text, answered.reasoning, true]);
+    expect([answered.thought, answered.promptTokens! > 0, answered.completionTokens! > 0, answered.reasoningTokens! > 0]).toEqual([answered.reasoning!.slice(0, 200), true, true, true]);
+
+    expect((await ask('search for pastries').turn).toolCalls).toEqual([{ name: 'search_messages', args: { query: 'pastries' } }]);
+    const declined = await ask('search for pastries', { toolResults: [{ name: 'create_poll', args: {}, denied: true, reason: 'Not now' }] }).turn;
+    expect([declined.toolCalls, declined.text]).toEqual([undefined, expect.stringContaining('skipped `create_poll` (Not now)')]);
+  });
+
+  test('retries a server that fails for a moment, gives up on one that keeps failing, and does not retry a refusal', async () => {
+    await debug('fail-next', { count: 2, status: 503 });
+    expect((await ask('Hello').turn).text!.length).toBeGreaterThan(0);
+    expect(await requests()).toBe(3);
+    await debug('fail-next', { count: 3, status: 503 });
+    await expect(ask('Hello').turn).rejects.toThrow('HTTP 503');
+    await debug('reset', {});
+    await debug('fail-next', { count: 1, status: 400 });
+    await expect(ask('Hello').turn).rejects.toThrow('HTTP 400');
+    expect(await requests()).toBe(1);
+  });
+
+  test('retries a server it cannot reach, then says so', async () => {
+    const closed = await freePort();
+    await expect(ask('Hello', { overrides: { baseUrl: `http://127.0.0.1:${closed}/v1` } }).turn).rejects.toThrow();
+  });
+
+  test('fails a stream that stops sending, skips a line that is not JSON, reads a last chunk with no line ending, and stops when aborted, even while waiting to retry', async () => {
+    await debug('config', { stallAfterChunks: 2 });
+    await expect(ask('Hello', { overrides: { idleTimeoutMs: 100 } }).turn).rejects.toThrow('sent nothing for 0.1 s');
+    await debug('config', { stallAfterChunks: null, garbleFirst: true, noFinalNewline: true });
+    expect((await ask('Hello').turn).promptTokens).toBeGreaterThan(0);
+    await debug('config', { garbleFirst: false });
+    await debug('fail-next', { count: 1, status: 503 });
+    const waiting = new AbortController();
+    const retrying = ask('Hello', { overrides: { retryDelayMs: 10_000 }, signal: waiting.signal });
+    setTimeout(() => waiting.abort(new Error('Stopped while waiting to retry')), 30);
+    await expect(retrying.turn).rejects.toThrow('Stopped while waiting to retry');
+    await debug('config', { noFinalNewline: false, delayMs: 50 });
+    const stop = new AbortController();
+    const slow = ask('Hello', { signal: stop.signal });
+    setTimeout(() => stop.abort(), 30);
+    await expect(slow.turn).rejects.toThrow();
+  });
+
+  test('a configuration file and the environment choose the model, its server and its key, and a conversation may ask for another model', async () => {
+    const projectDir = mkdtempSync(join(tmpdir(), 'providers-test-'));
+    const saved = { key: process.env.AGENT_API_KEY, url: process.env.AGENT_BASE_URL, model: process.env.AGENT_MODEL };
+    try {
+      delete process.env.AGENT_API_KEY;
+      delete process.env.AGENT_BASE_URL;
+      delete process.env.AGENT_MODEL;
+      expect(await loadProviderConfig(projectDir)).toEqual({ apiKey: '', baseUrl: 'http://127.0.0.1:4410/v1', model: 'mock-gpt-5-thinking', retryDelayMs: 150, idleTimeoutMs: 45_000 });
+      mkdirSync(join(projectDir, 'data'));
+      writeFileSync(join(projectDir, 'data', 'agent-provider.json'), JSON.stringify({ apiKey: 'file-key', model: 'from-file', retryDelayMs: 5 }));
+      expect(await loadProviderConfig(projectDir)).toMatchObject({ apiKey: 'file-key', baseUrl: 'https://api.openai.com/v1', model: 'from-file', retryDelayMs: 5 });
+      process.env.AGENT_API_KEY = 'env-key';
+      process.env.AGENT_BASE_URL = 'https://models.example/v1';
+      process.env.AGENT_MODEL = 'from-env';
+      expect(await loadProviderConfig(projectDir)).toMatchObject({ apiKey: 'env-key', baseUrl: 'https://models.example/v1', model: 'from-env' });
+    } finally {
+      for (const [name, value] of [['AGENT_API_KEY', saved.key], ['AGENT_BASE_URL', saved.url], ['AGENT_MODEL', saved.model]] as const) {
+        if (value === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = value;
+        }
+      }
+    }
+    const asking = { config: { instructions: 'Be brief. [model:mock-gpt-5-mini]' } };
+    expect([resolveEffectiveModel({ model: 'x' }, asking), resolveEffectiveModel({ model: 'x' }, {})]).toEqual(['mock-gpt-5-mini', 'x']);
+  });
+
+  test('the system prompt carries the agent\'s instructions, the conversation\'s, its people, title and memory', () => {
+    const prompt = buildSystemPrompt({
+      agent: { systemPrompt: 'You are Nova.' },
+      config: { instructions: 'Be brief.' },
+      members: [{ principal: 'sam', person: { name: 'Sam Rivera', handle: 'sam' } }, { principal: 'alex' }],
+      chat: { title: 'Hikers' },
+      memory: [{ key: 'diet', value: 'vegetarian' }],
+    });
+    expect(prompt.split('\n\n')).toEqual([
+      'You are Nova.',
+      'Conversation instructions: Be brief.',
+      'Participants: Sam Rivera (@sam), alex (@alex).',
+      'Conversation title: Hikers.',
+      'Remembered facts:\n- diet: vegetarian',
+    ]);
+    expect(buildSystemPrompt({})).toBe('You are Nova, a concise, helpful AI assistant inside Chat.');
+  });
+});
+
+// The kind and text of each block `parseRichBlocks` makes of `markdown`, in a process of its own: a parse that never
+// returns fails its case in 2 s rather than hanging the run
+function parsedApart(markdown: string): Array<[string, string]> {
+  const rich = new URL('./workers/lib/rich.mjs', import.meta.url).pathname;
+  const code = `const { parseRichBlocks } = await import(${JSON.stringify(rich)}); console.log(JSON.stringify(parseRichBlocks(${JSON.stringify(markdown)}).map(b => [b.kind, b.text])));`;
+  const ran = Bun.spawnSync(['bun', '-e', code], { timeout: 2000 });
+  if (ran.exitCode !== 0) {
+    throw new Error(`parseRichBlocks did not return within 2 s for ${JSON.stringify(markdown)} (${ran.stderr.toString().trim() || `signal ${ran.signalCode}`})`);
+  }
+  return JSON.parse(ran.stdout.toString());
+}
+
+// A port nothing listens on: one the system gave out and took back
+function freePort(): Promise<number> {
+  return new Promise(resolve => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
+}

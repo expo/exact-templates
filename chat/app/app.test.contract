@@ -1,5 +1,10 @@
-epoch 1792694460000
+// The app talks to its Snapback 6 server (`bun dev.mjs` in `backend/`),
+// which keeps real time, so the tests do too and name no dates; each test
+// starts from the server's seed (`fresh`, which `dev.mjs` answers by putting
+// the seed back). Sam is the app's persona until one switches.
+epoch now
 time-zone "America/Los_Angeles"
+fresh
 
 test "sending clears the draft and saves the message across a relaunch"
   tap "conversation-alex"
@@ -8,17 +13,19 @@ test "sending clears the draft and saves the message across a relaunch"
   type "composer" "I’m on my way!"
   expect enabled "send"
   tap "send"
-  // The send names its row by the id the save gives it
-  expect state flying == "sent-1"
+  // The send names its row by the key the server saves it under
+  expect state flying == state transcript.12.id
   clock data
   // The flight takes the draft from the field in its first frame shown
   clock +50
   expect text "composer" == ""
-  expect text "outgoing-text-bubble-sent-1" == "I’m on my way!"
+  expect state transcript.12.body == "I’m on my way!"
   clock +2000
   expect state flying == ""
-  expect state awaitingReceipt == false
-  expect text "receipt-sent-1" == "Delivered"
+  // The server has it, and Alex's app does not yet: no receipt under it,
+  // and the one Alex last read keeps saying Read
+  expect state transcript.12.receipt == ""
+  expect state receiptId == "seed-12"
   reload
   clock data
   expect state inbox.0.latestBody == "I’m on my way!"
@@ -36,7 +43,10 @@ test "whitespace is not sendable and a multiline draft survives a relaunch"
   clock data
   expect state inbox.0.draft == "First line\nSecond line\nThird line"
 
-test "the + menu receives messages and toggles typing"
+// The + card acts as Alex on the server, so the change poll brings what they
+// do, on the server's real time: `clock until` waits for it with the clock
+// frozen, and `clock +1` lets the poll ask again once it has answered
+test "the + card has the other person type and send, through the server"
   tap "conversation-alex"
   clock settle
   // UIKit takes the list's search field out of the bar on the wall's clock,
@@ -44,34 +54,40 @@ test "the + menu receives messages and toggles typing"
   clock +1000 real
   tap "add"
   tap "toggle-typing"
+  clock data
+  clock until state typing == true within 5000
   expect tree has "typing-indicator"
+  expect state typers.people == ["alex"]
+  // The poll asks again, and hears Alex stop typing as they send
+  clock +1
   tap "add"
   tap "receive"
   // The received message replaces the typing indicator in the same commit
   expect tree missing "typing-indicator"
-  expect text "incoming-text-bubble-received-1" == "That sounds perfect. See you soon!"
-  expect state arrivedId == "received-1"
+  // Its key is the time it was sent, so its row is read from state
+  expect state transcript.12.body == "That sounds perfect. See you soon!"
+  expect state arrivedId == state transcript.12.id
   clock data
+  clock until state typing == false within 5000
+  // The indicator fades as it goes
   clock settle
   expect tree missing "typing-indicator"
-  expect text "incoming-text-bubble-received-1" == "That sounds perfect. See you soon!"
+  expect state transcript.12.body == "That sounds perfect. See you soon!"
+  expect state transcript.12.mine == false
   clock +400
   expect state arrivedId == ""
 
-test "a long transcript keeps the composer usable and the newest message accessible"
-  tap "conversation-alex"
+test "a long conversation opens at its latest messages and keeps the composer usable"
+  tap "conversation-jordan"
   clock settle
-  expect state recent.hasEarlier == false
-  tap "options"
-  tap "load-history"
-  clock data
+  // 244 messages: the latest 50 are shown, and more lie before them
   expect state recent.hasEarlier == true
-  expect state recent.rows.length == 50
+  expect state recent.rows.49.body == "Perfect, see you then!"
   type "composer" "Still here after the earlier messages."
   tap "send"
   clock data
   clock settle
-  expect text "outgoing-text-bubble-sent-1" == "Still here after the earlier messages."
+  expect state recent.rows.49.body == "Still here after the earlier messages."
   clock +2000
   expect state flying == ""
 
@@ -124,7 +140,8 @@ test "a reply flies from the thread's field to its row, and the thread stays ope
   clock data
   type "composer" "Corner it is"
   tap "send"
-  expect state threadFlying == "sent-1"
+  // A reply's key is the time it was sent, so its row is read from state
+  expect state threadFlying == state threadRows.1.id
   clock data
   // The copy shows in the field's place, which gives it the draft
   clock +50
@@ -133,10 +150,11 @@ test "a reply flies from the thread's field to its row, and the thread stays ope
   clock +2000
   expect state threadFlying == ""
   expect tree missing "thread-flight"
-  expect text "outgoing-text-thread-sent-1" == "Corner it is"
+  expect state threadRows.1.body == "Corner it is"
   expect state threadRoot == "seed-5"
   expect focused "composer"
 
+// A reply's key is the time it was sent, so its rows are read from state
 test "a reply written in its thread quotes the thread's first message, whose quote opens the thread again"
   tap "conversation-alex"
   clock settle
@@ -147,29 +165,31 @@ test "a reply written in its thread quotes the thread's first message, whose quo
   tap "send"
   clock data
   clock +2000
-  expect text "outgoing-text-thread-sent-1" == "Corner it is"
+  expect state replyRows.1.body == "Corner it is"
   expect text "composer" == ""
   // A tap beside the thread closes it; the reply is the conversation's too
   tap "thread-rows"
   clock settle
   expect state threadRoot == ""
-  expect text "quote-sent-1" == "Perfect. The little place on the corner?"
+  expect state transcript.12.reply == "seed-5"
+  expect state transcript.12.quoted == "Perfect. The little place on the corner?"
   expect text "composer" == ""
   // The thread: its first message, then its replies
-  tap "quote-sent-1"
+  tap "bubble-seed-5" contextmenu
+  tap "reply-message"
   clock data
   expect text "incoming-text-thread-seed-5" == "Perfect. The little place on the corner?"
-  expect text "outgoing-text-thread-sent-1" == "Corner it is"
+  expect state replyRows.1.body == "Corner it is"
   expect tree missing "thread-row-seed-6"
   type "composer" "With pastries"
   tap "send"
   clock data
-  expect text "outgoing-text-thread-sent-2" == "With pastries"
+  expect state replyRows.2.body == "With pastries"
 
 test "a message sent into an emptied conversation is stamped with when it was sent"
   tap "conversation-priya"
   clock settle
-  expect text "stamp-seed-1" == "Today 10:05 AM"
+  expect tree has "stamp-seed-1"
   // More… chooses the balloon it came from, and the composer's place holds Delete and Share
   tap "bubble-seed-1" contextmenu
   tap "more-message"
@@ -180,8 +200,8 @@ test "a message sent into an emptied conversation is stamped with when it was se
   tap "confirm-delete"
   clock data
   expect tree has "composer"
-  // The first message left takes a stamp of its own time (10:05 AM in the tests' time zone)
-  expect text "stamp-seed-2" == "Today 10:05 AM"
+  // The first message left takes a stamp of its own time
+  expect tree has "stamp-seed-2"
   tap "bubble-seed-2" contextmenu
   tap "more-message"
   tap "choose-seed-3"
@@ -194,11 +214,13 @@ test "a message sent into an emptied conversation is stamped with when it was se
   tap "send"
   clock data
   clock +2000
-  expect text "outgoing-text-bubble-sent-1" == "Starting over"
-  expect text "stamp-sent-1" == "Today 11:41 AM"
+  expect state transcript.0.body == "Starting over"
+  expect state transcript.0.stamped == true
 
+// The server dates each message as it saves it, on real time, so a test's
+// clock cannot put an hour between two; `bun test` covers the stamps
 test "a balloon keeps its tail until one from its side lies below it"
-  tap "conversation-jordan"
+  tap "conversation-priya"
   clock settle
   type "composer" "One"
   tap "send"
@@ -209,32 +231,16 @@ test "a balloon keeps its tail until one from its side lies below it"
   clock data
   // While the second flies, the first keeps its tail, until the second
   // reaches its row
-  expect state heldTail == "sent-1"
+  expect state heldTail == state transcript.4.id
   clock +200
-  expect state heldTail == "sent-1"
+  expect state heldTail == state transcript.4.id
   clock +300
   expect state heldTail == ""
   clock +1500
   // Seconds apart, from the same side: one run, whose tail the second has
   expect state transcript.4.endsRun == false
   expect state transcript.5.endsRun == true
-  clock +61000
-  type "composer" "Three"
-  tap "send"
-  clock data
-  clock +2000
-  // A minute later, with no stamp between: the run goes on
-  expect state transcript.5.endsRun == false
-  expect state transcript.6.endsRun == true
-  expect state transcript.6.stamped == false
-  clock +3600000
-  type "composer" "Four"
-  tap "send"
-  clock data
-  clock +2000
-  // An hour later, under a stamp: the run before it ends
-  expect state transcript.6.endsRun == true
-  expect state transcript.7.stamped == true
+  expect state transcript.5.stamped == false
 
 test "the conversation reopens from the list"
   tap "conversation-alex"
@@ -255,10 +261,7 @@ test "beside the list, the conversation last opened is open at launch, else the 
   type "app" "/conversations/jordan"
   clock settle
   expect state openId == "jordan"
-  // It opens before the store answers, with no list loaded
   reload
-  clock +1
-  expect state openId == "jordan"
   clock data
   clock settle
   expect state openId == "jordan"
@@ -388,31 +391,25 @@ test "the search finds conversations by name, and messages by their text with th
   clock data
   expect tree has "conversation-alex"
 
+// Jordan's conversation begins with 240 older messages on the server
 test "a message found far back opens its conversation among the messages around it"
-  tap "conversation-alex"
-  clock settle
-  tap "options"
-  tap "load-history"
-  clock data
-  back
-  clock settle
   tap "search"
   clock settle
   type "search" "lovely"
   clock data
-  tap "found-alex-history-7"
+  tap "found-jordan-history-7"
   clock data
   clock settle
-  expect state openId == "alex"
+  expect state openId == "jordan"
   expect state loaded.length == 50
   expect tree has "bubble-history-0"
   expect state window.hasLater == true
   expect tree has "bubble-history-7"
-  expect tree missing "bubble-seed-12"
+  expect tree missing "bubble-seed-4"
   // The same result pressed again opens it again
   back
   clock settle
-  tap "found-alex-history-7"
+  tap "found-jordan-history-7"
   clock data
   clock settle
   expect state foundPress == 2
@@ -428,6 +425,232 @@ test "choosing messages ends with Cancel, deleting nothing"
   tap "end-choosing"
   expect tree has "composer"
   expect text "outgoing-text-bubble-seed-2" == "It did, thank you so much!"
+
+test "the account menu switches to another person, who sees their side of the conversation"
+  tap "account"
+  tap "account-alex"
+  clock data
+  expect tree has "conversation-sam"
+  expect tree missing "conversation-alex"
+  tap "conversation-sam"
+  clock settle
+  expect text "contact-name" == "Sam"
+  // Sam's last message, which Alex received
+  expect state transcript.11.body == "See you there 🙂"
+  expect state transcript.11.mine == false
+
+test "a message the other person reads says Read"
+  tap "conversation-alex"
+  clock settle
+  type "composer" "Did you see this?"
+  tap "send"
+  clock data
+  clock +2000
+  expect state transcript.12.receipt == ""
+  // Alex's app receives it, and Alex opens it at the conversation's end,
+  // which reads it
+  type "app" "/"
+  clock settle
+  tap "account"
+  tap "account-alex"
+  clock data
+  tap "conversation-sam"
+  clock settle
+  clock +1
+  clock data
+  expect state conversation.seen == true
+  type "app" "/"
+  clock settle
+  tap "account"
+  tap "account-sam"
+  clock data
+  tap "conversation-alex"
+  clock settle
+  expect state transcript.12.receipt == "Read"
+  expect state receiptId == state transcript.12.id
+
+test "deleting a conversation deletes its messages for you alone"
+  tap "conversation-alex"
+  clock settle
+  tap "options"
+  tap "delete-conversation"
+  clock data
+  expect state transcript == []
+  type "app" "/"
+  clock settle
+  tap "account"
+  tap "account-alex"
+  clock data
+  tap "conversation-sam"
+  clock settle
+  expect state transcript.11.body == "See you there 🙂"
+
+test "a server that goes away says so, keeps the list, and reconnects when it is back"
+  clock data
+  fail fetch "http://127.0.0.1:4400"
+  // The change poll asks again, and fails
+  clock +1
+  clock data
+  expect tree has "connection-error"
+  expect tree has "conversation-alex"
+  pass fetch "http://127.0.0.1:4400"
+  // 2 s after a failure, it asks again
+  clock +2000
+  clock data
+  expect tree missing "connection-error"
+  expect tree has "conversation-alex"
+
+test "Nova joins a group from its options and answers a mention there"
+  tap "conversation-weekend"
+  clock settle
+  expect state agentState.canAdd == true
+  tap "options"
+  tap "add-agent"
+  clock data
+  clock settle
+  expect state agentState.canAdd == false
+  expect state recent.rows.4.body == "Sam added Nova to the conversation."
+  type "composer" "@nova help"
+  tap "send"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect state agentState.runs.0.triggerMessage == state recent.rows.5.id
+  expect state agentState.runs.0.status == "completed"
+  expect state recent.rows.6.agentRun == state agentState.runs.0.id
+
+test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, Voice Mode, and Context/Ibex inspector"
+  tap "conversation-nova"
+  clock settle
+  expect tree has "agent-card-seed-1"
+  expect tree has "rich-callout"
+  expect tree has "followups-seed-1"
+  expect tree missing "thinking-body-seed-1"
+  tap "thinking-toggle-seed-1"
+  expect tree has "thinking-body-seed-1"
+  tap "agent-model-toggle"
+  clock data
+  expect state agentModel == "mock-gpt-5-mini"
+  tap "open-context"
+  expect tree has "agent-context-card"
+  expect tree has "ibex-boundary"
+  expect tree has "context-summary"
+  tap "context-close"
+  expect tree missing "agent-context-card"
+  tap "open-voice"
+  expect tree has "agent-voice-bar"
+  expect tree has "voice-mic"
+  tap "voice-autospeak"
+  expect state autoSpeak == false
+  tap "voice-close"
+  expect tree missing "agent-voice-bar"
+
+test "Nova runs interactive Agentic UI end-to-end: Context share, interactive Checklist, and live Poll"
+  tap "conversation-nova"
+  clock settle
+  // 1. Share explicit device/thread context -> Nova streams a context-aware table via Snapback
+  tap "open-context"
+  tap "share-context"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect state recent.rows.length == 3
+  expect tree has "rich-table"
+  // 2. Tap Checklist chip -> Nova returns interactive checklist and toggling checks an item off
+  tap "chip-plan"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect state recent.rows.length == 5
+  expect tree has "rich-checklist"
+  // 3. Tap Live Poll chip -> Nova creates a real Snapback poll card in the transcript
+  tap "chip-poll"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect state recent.rows.length == 8
+  expect state recent.rows.6.pollQuestion == "Which trail for Saturday?"
+
+test "12-Example Agentic UI Gallery filters domains, searches, launches interactive Slider + Timeline, and persists local-first adjustments"
+  tap "conversation-nova"
+  clock settle
+  tap "open-catalog"
+  expect tree has "agent-catalog-card"
+  expect state catalog.length == 12
+  tap "catalog-domain-Engineering"
+  clock data
+  expect state catalog.length == 3
+  tap "catalog-domain-All"
+  clock data
+  expect state catalog.length == 12
+  type "catalog-search" "Pomodoro"
+  clock data
+  expect tree has "catalog-item-ex-007"
+  tap "catalog-item-ex-007"
+  expect tree missing "agent-catalog-card"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect state recent.rows.length == 3
+  expect tree has "rich-slider-card"
+  expect tree has "rich-timeline"
+  // Step slider locally (zero network round-trip) and confirm SQLite updates numVal 25 -> 30
+  tap "slider-inc-b-1"
+  clock data
+  expect state recent.rows.2.blocks.1.numVal == 30
+
+test "Agentic UI Gallery launches KPI Grid + Bar Chart, Diff Card, and Choice Cards end-to-end through Snapback"
+  tap "conversation-nova"
+  clock settle
+  // 1. Engineering KPI + Bar Chart (ex-004)
+  tap "open-catalog"
+  tap "catalog-domain-Engineering"
+  clock data
+  tap "catalog-item-ex-004"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect tree has "rich-kpi-grid"
+  expect tree has "rich-bar-chart"
+  // 2. Work Diff Card (ex-002)
+  tap "open-catalog"
+  tap "catalog-domain-Work"
+  clock data
+  tap "catalog-item-ex-002"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect tree has "rich-diff-card"
+  // 3. Work Choice Cards + Action Bar (ex-001) + local-first selection switch
+  tap "open-catalog"
+  tap "catalog-domain-Work"
+  clock data
+  tap "catalog-item-ex-001"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect tree has "rich-choice-cards"
+  expect tree has "rich-action-bar"
+  tap "choice-i-1-1"
+  clock data
+  expect state recent.rows.6.blocks.1.items.1.checked == true
+  expect state recent.rows.6.blocks.1.items.0.checked == false
 
 test "a non-tailed balloon replies from its menu and gains a tail when the message below it is deleted"
   tap "conversation-alex"

@@ -1,0 +1,726 @@
+use Message, RichBlock, CatalogItem, AgentState, Ink, Secondary, dot from "./types.contract"
+use stampDay from "./bubble.contract"
+use getBattery, connection, powerState, BatteryManager, NetworkInformation, PowerState from "@exact/device"
+use getUserMedia, stopTrack, MediaStream, MediaStreamTrack from "@exact/media-capture"
+use startSpeechRecognition, stopSpeechRecognition, abortSpeechRecognition, speechRecognitionState, SpeechRecognitionInfo, SpeechRecognitionState from "@exact/speech-recognition"
+
+fn formatThinkingTime(ms: number): string = ms >= 1000 ? `${floor(ms / 100) / 10}s` : (ms > 0 ? `${max(1, floor(ms / 100)) / 10}s` : "")
+fn votePercent(votes: number, total: number): number = total > 0 ? round(votes * 100 / total) : 0
+fn clampPct(p: number): number = max(0, min(100, round(p)))
+fn sliderPct(val: number, lo: number, hi: number): number = hi > lo ? clampPct((val - lo) * 100 / (hi - lo)) : 0
+fn stepDown(val: number, lo: number, step: number): number = max(lo, round((val - step) * 100) / 100)
+fn stepUp(val: number, hi: number, step: number): number = min(hi, round((val + step) * 100) / 100)
+
+style AgentAction
+  display="flex" flex-direction="row" align-items="center" gap=4 padding="3px 6px" border-radius=8
+
+style AgentChip
+  display="flex" flex-direction="row" align-items="center" gap=5 padding="6px 12px" border-radius=14
+  background-color="light-dark(#eef1f7, #1f2229)" border="1px solid -exact-separator" flex-shrink=0
+
+style AgentSecondaryBtn
+  display="flex" flex-direction="row" align-items="center" gap=4 padding="6px 12px" border-radius=12
+  background-color="light-dark(#00000010, #ffffff18)"
+
+style CardSurface
+  border-radius=12 background-color="light-dark(#ffffff, #171920)" border="1px solid -exact-separator"
+
+// 18 composable, capability-safe generative UI primitives rendered natively with
+// stable geometry (zero CLS) and local-first SQLite widget persistence:
+// heading, paragraph, code, callout, schedule_card, checklist, list, ordered,
+// table, citations, kpi_grid, bar_chart, timeline, choice_cards, diff_card,
+// kv_card, slider_card, form_card, and action_bar.
+component RichContent
+  props
+    messageId: string
+    blocks: RichBlock[]
+    copyCode: action
+    sendPrompt: action
+    widgetUpdate: action
+  state copiedBlockId = ""
+  action copyBlock(id: string, text: string)
+    copiedBlockId = id
+    copyCode(text)
+  action toggleCheck(itemId: string, wasChecked: bool)
+    if messageId != ""
+      widgetUpdate(`chk:${messageId}:${itemId}`, wasChecked ? "0" : "1")
+  action toggleForm(itemId: string, wasChecked: bool)
+    if messageId != ""
+      widgetUpdate(`frm:${messageId}:${itemId}`, wasChecked ? "0" : "1")
+  action pickChoice(blockId: string, itemId: string)
+    if messageId != ""
+      widgetUpdate(`pick:${messageId}:${blockId}`, itemId)
+  action adjustSlider(blockId: string, nextVal: number)
+    if messageId != ""
+      widgetUpdate(`num:${messageId}:${blockId}`, `${nextVal}`)
+  view
+    column gap=10 min-width=0
+      for block in blocks key=block.id
+        if block.kind == "heading"
+          text block.text font="-exact-headline" class=Ink white-space="pre-wrap"
+        else if block.kind == "paragraph"
+          text block.text font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+        else if block.kind == "code"
+          column testId="rich-code" border-radius=12 overflow="hidden" background-color="light-dark(#1b1e24, #121418)" border="1px solid light-dark(#2c313b, #282c34)"
+            row align-items="center" justify-content="space-between" padding="6px 10px" background-color="light-dark(#242832, #1a1d24)"
+              text (block.language != "" ? block.language : "code") font="-exact-caption1" font-weight=600 color="light-dark(#b9c2d0, #9da7b8)"
+              button appearance="none" press=copyBlock(block.id, block.text) testId="copy-code" aria-label="Copy code" display="flex" align-items="center" gap=4 padding="2px 6px" border-radius=6
+                image (copiedBlockId == block.id ? "symbol:checkmark" : "symbol:copy") aria-hidden=true font-size="0.75rem" color=(copiedBlockId == block.id ? "-exact-system-green" : "light-dark(#d8dee9, #c8d0dc)")
+                text (copiedBlockId == block.id ? "Copied" : "Copy") font="-exact-caption1" color=(copiedBlockId == block.id ? "-exact-system-green" : "light-dark(#d8dee9, #c8d0dc)")
+            text block.text font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="0.823529rem" line-height="1.235rem" color="light-dark(#eef2f7, #e6ebf2)" padding="10px 12px" white-space="pre-wrap" overflow-wrap="break-word"
+        else if block.kind == "schedule_card"
+          row testId="rich-schedule-card" gap=10 align-items="center" padding="10px 12px" border-radius=12 background-color="light-dark(#eef4ff, #162238)" border="1px solid light-dark(#c7dcff, #2a3f66)"
+            column width=32 height=32 border-radius=16 align-items="center" justify-content="center" background-color="-exact-system-blue" flex-shrink=0
+              image "symbol:timer" aria-hidden=true font-size="0.941176rem" color="light-dark(#ffffff, #ffffff)"
+            column gap=2 flex=1 min-width=0
+              row align-items="center" justify-content="space-between" gap=8
+                text "Scheduled Reminder" font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+                if block.tone != ""
+                  text `In ${block.tone}` font="-exact-caption1" font-weight=600 color="-exact-system-blue" padding="1px 6px" border-radius=6 background-color="light-dark(#dbe9ff, #1f3356)"
+              text block.text font="-exact-subheadline" font-weight=600 class=Ink white-space="pre-wrap"
+              if block.language != ""
+                text block.language font="-exact-caption1" class=Secondary
+        else if block.kind == "callout"
+          row testId="rich-callout" gap=8 align-items="stretch" padding="10px 12px" border-radius=12 background-color=(block.tone == "success" ? "light-dark(#e9f8ef, #162a1f)" : (block.tone == "warning" ? "light-dark(#fff4e5, #2e2212)" : (block.tone == "tip" ? "light-dark(#eaf4ff, #132438)" : "light-dark(#eef0f6, #21242c)")))
+            box width=3 border-radius=1.5 flex-shrink=0 background-color=(block.tone == "success" ? "-exact-system-green" : (block.tone == "warning" ? "-exact-system-orange" : (block.tone == "tip" ? "-exact-system-blue" : "-exact-secondary-label")))
+            image (block.tone == "success" ? "symbol:checkmark" : (block.tone == "warning" ? "symbol:alert" : (block.tone == "tip" ? "symbol:sparkles" : "symbol:info"))) aria-hidden=true font-size="0.882353rem" color=(block.tone == "success" ? "-exact-system-green" : (block.tone == "warning" ? "-exact-system-orange" : (block.tone == "tip" ? "-exact-system-blue" : "-exact-secondary-label"))) margin-top=2 flex-shrink=0
+            column gap=2 flex=1 min-width=0
+              if block.title != ""
+                text block.title font="-exact-footnote" font-weight=600 class=Ink
+              if block.text != ""
+                text block.text font="-exact-footnote" class=Secondary white-space="pre-wrap" overflow-wrap="break-word"
+        else if block.kind == "kpi_grid"
+          column testId="rich-kpi-grid" gap=6
+            if block.title != ""
+              text block.title font="-exact-caption1" font-weight=600 class=Secondary
+            row gap=8 flex-wrap="wrap"
+              for r in block.rows key=r.id
+                column flex=1 min-width=116 gap=3 padding="9px 11px" class=CardSurface
+                  text r.key font="-exact-caption1" class=Secondary line-clamp=1
+                  text r.value font="-exact-headline" class=Ink line-clamp=1
+                  if r.delta != ""
+                    row align-items="center"
+                      text r.delta font="-exact-caption1" font-weight=600 padding="1px 6px" border-radius=6 color=(r.tone == "up" ? "light-dark(#157347, #34d399)" : (r.tone == "down" ? "light-dark(#b42318, #f87171)" : (r.tone == "warn" ? "light-dark(#b45309, #fbbf24)" : "-exact-secondary-label"))) background-color=(r.tone == "up" ? "light-dark(#e7f8ee, #152b1e)" : (r.tone == "down" ? "light-dark(#fdeced, #31171a)" : (r.tone == "warn" ? "light-dark(#fff3e0, #2f2210)" : "light-dark(#f0f2f7, #232732)"))) line-clamp=1
+        else if block.kind == "bar_chart"
+          column testId="rich-bar-chart" gap=8 padding="10px 12px" class=CardSurface
+            if block.title != ""
+              text block.title font="-exact-footnote" font-weight=600 class=Ink
+            for r in block.rows key=r.id
+              column gap=4
+                row align-items="baseline" justify-content="space-between" gap=8
+                  text r.key font="-exact-caption1" class=Ink flex=1 min-width=0 line-clamp=1
+                  text r.value font="-exact-caption1" font-weight=600 class=Secondary flex-shrink=0
+                row height=6 border-radius=3 overflow="hidden" background-color="light-dark(#e8ecf4, #252a36)"
+                  box height=6 border-radius=3 width=`${clampPct(r.percent)}%` background-color=(r.tone == "up" ? "-exact-system-green" : (r.tone == "down" ? "-exact-system-red" : (r.tone == "warn" ? "-exact-system-orange" : "-exact-system-blue")))
+        else if block.kind == "timeline"
+          column testId="rich-timeline" gap=8 padding="10px 12px" class=CardSurface
+            if block.title != ""
+              text block.title font="-exact-footnote" font-weight=600 class=Ink
+            for item in block.items key=item.id
+              row gap=10 align-items="flex-start"
+                column width=18 align-items="center" padding-top=3 flex-shrink=0
+                  image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.823529rem" color=(item.checked ? "-exact-system-green" : "-exact-system-blue")
+                column gap=2 flex=1 min-width=0
+                  row align-items="center" gap=6 flex-wrap="wrap"
+                    if item.badge != ""
+                      text item.badge font="-exact-caption1" font-weight=600 color="-exact-system-blue" padding="1px 6px" border-radius=6 background-color="light-dark(#eaf2ff, #172742)"
+                    text item.text font="-exact-subheadline" font-weight=600 class=Ink flex=1 min-width=0
+                  if item.sub != ""
+                    text item.sub font="-exact-caption1" class=Secondary white-space="pre-wrap"
+        else if block.kind == "choice_cards"
+          column testId="rich-choice-cards" gap=6
+            if block.title != ""
+              text block.title font="-exact-caption1" font-weight=600 class=Secondary
+            for item in block.items key=item.id
+              row align-items="center" gap=8 padding="9px 11px" border-radius=12 background-color=(item.checked ? "light-dark(#eaf2ff, #162642)" : "light-dark(#ffffff, #171920)") border=(item.checked ? "1px solid -exact-system-blue" : "1px solid -exact-separator")
+                button appearance="none" press=pickChoice(block.id, item.id) testId=`choice-${item.id}` display="flex" flex-direction="row" align-items="flex-start" gap=8 text-align="left" flex=1 min-width=0 background-color="transparent"
+                  image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(item.checked ? "-exact-system-blue" : "-exact-secondary-label") margin-top=2 flex-shrink=0
+                  column gap=2 flex=1 min-width=0
+                    row align-items="center" justify-content="space-between" gap=6
+                      text item.text font="-exact-subheadline" font-weight=600 class=Ink flex=1 min-width=0
+                      if item.badge != ""
+                        text item.badge font="-exact-caption1" font-weight=600 padding="1px 6px" border-radius=6 color=(item.checked ? "light-dark(#0055b3, #70b5ff)" : "-exact-secondary-label") background-color=(item.checked ? "light-dark(#d8e8ff, #20375e)" : "light-dark(#f0f2f7, #232732)") flex-shrink=0
+                    if item.sub != ""
+                      text item.sub font="-exact-caption1" class=Secondary white-space="pre-wrap"
+                if item.checked and item.actionPrompt != ""
+                  button appearance="none" press=sendPrompt(item.actionPrompt) testId=`choice-confirm-${item.id}` display="flex" flex-direction="row" align-items="center" gap=4 padding="5px 10px" min-height=26 border-radius=10 background-color="light-dark(#0066cc, #0b6bcb)" flex-shrink=0
+                    image "symbol:checkmark" aria-hidden=true font-size="0.705882rem" color="light-dark(#ffffff, #ffffff)"
+                    text "Confirm" font="-exact-caption1" font-weight=600 color="light-dark(#ffffff, #ffffff)"
+        else if block.kind == "diff_card"
+          column testId="rich-diff-card" border-radius=12 overflow="hidden" class=CardSurface
+            row align-items="center" justify-content="space-between" gap=8 padding="7px 10px" background-color="light-dark(#f4f5f9, #20232b)" border-bottom="1px solid -exact-separator"
+              row align-items="center" gap=6 flex=1 min-width=0
+                text (block.title != "" ? block.title : "Suggested Diff") font="-exact-caption1" font-weight=600 class=Ink line-clamp=1
+                if block.language != ""
+                  text block.language font="-exact-caption1" class=Secondary
+              if block.text != ""
+                button appearance="none" press=copyBlock(block.id, block.text) testId=`copy-diff-${block.id}` display="flex" flex-direction="row" align-items="center" gap=4 padding="2px 7px" border-radius=6 background-color="light-dark(#e8ecf6, #2b3040)"
+                  image (copiedBlockId == block.id ? "symbol:checkmark" : "symbol:copy") aria-hidden=true font-size="0.705882rem" color=(copiedBlockId == block.id ? "-exact-system-green" : "-exact-system-blue")
+                  text (copiedBlockId == block.id ? "Copied" : "Copy Revised") font="-exact-caption1" font-weight=600 color=(copiedBlockId == block.id ? "-exact-system-green" : "-exact-system-blue")
+            column gap=4 padding="8px 10px"
+              for item in block.items key=item.id
+                row gap=6 align-items="flex-start" padding="5px 8px" border-radius=8 background-color=(item.badge == "+" ? "light-dark(#e9f8ef, #152b1e)" : (item.badge == "-" ? "light-dark(#fdeced, #31171a)" : "light-dark(#f5f6fa, #1f222b)"))
+                  text (item.badge != "" ? item.badge : "·") font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="0.823529rem" font-weight=700 color=(item.badge == "+" ? "light-dark(#157347, #34d399)" : (item.badge == "-" ? "light-dark(#b42318, #f87171)" : "-exact-secondary-label")) width="0.9rem" flex-shrink=0
+                  text item.text font="-exact-footnote" class=Ink flex=1 min-width=0 white-space="pre-wrap" overflow-wrap="break-word"
+        else if block.kind == "kv_card"
+          column testId="rich-kv-card" gap=8 padding="10px 12px" class=CardSurface
+            row align-items="center" justify-content="space-between" gap=8
+              text (block.title != "" ? block.title : "Details") font="-exact-caption1" font-weight=600 class=Secondary
+              if block.tone != ""
+                text block.tone font="-exact-caption1" font-weight=600 color="-exact-system-blue" padding="2px 7px" border-radius=6 background-color="light-dark(#eaf2ff, #172742)"
+            if block.text != ""
+              text block.text font="-exact-headline" class=Ink white-space="pre-wrap"
+            column gap=5
+              for r in block.rows key=r.id
+                row align-items="baseline" justify-content="space-between" gap=10 padding-top=5 border-top="1px solid -exact-separator"
+                  text r.key font="-exact-footnote" font-weight=600 class=Secondary
+                  row align-items="baseline" gap=6 flex=1 min-width=0 justify-content="flex-end"
+                    text r.value font="-exact-footnote" class=Ink text-align="right"
+                    if r.delta != ""
+                      text r.delta font="-exact-caption1" color="-exact-system-blue" flex-shrink=0
+        else if block.kind == "slider_card"
+          column testId="rich-slider-card" gap=8 padding="10px 12px" class=CardSurface
+            row align-items="center" justify-content="space-between" gap=8
+              column gap=1 flex=1 min-width=0
+                text (block.title != "" ? block.title : "Adjust Value") font="-exact-footnote" font-weight=600 class=Ink
+                if block.text != ""
+                  text block.text font="-exact-caption1" class=Secondary line-clamp=2
+              text `${block.numVal}${block.unit != "" ? ` ${block.unit}` : ""}` testId=`slider-val-${block.id}` font="-exact-headline" color="-exact-system-blue" flex-shrink=0
+            row align-items="center" gap=10
+              button appearance="none" disabled=(block.numVal <= block.minVal) press=adjustSlider(block.id, stepDown(block.numVal, block.minVal, block.step)) testId=`slider-dec-${block.id}` aria-label="Decrease value" width="2rem" height="2rem" border-radius="1rem" display="flex" align-items="center" justify-content="center" background-color="light-dark(#eef1f7, #242833)" flex-shrink=0
+                text "−" font="-exact-headline" class=Ink
+              column flex=1 min-width=0 gap=4
+                row height=6 border-radius=3 overflow="hidden" background-color="light-dark(#e5e9f2, #252a36)"
+                  box height=6 border-radius=3 width=`${sliderPct(block.numVal, block.minVal, block.maxVal)}%` background-color="-exact-system-blue"
+                row justify-content="space-between"
+                  text `${block.minVal}${block.unit != "" ? ` ${block.unit}` : ""}` font="-exact-caption1" class=Secondary
+                  text `${block.maxVal}${block.unit != "" ? ` ${block.unit}` : ""}` font="-exact-caption1" class=Secondary
+              button appearance="none" disabled=(block.numVal >= block.maxVal) press=adjustSlider(block.id, stepUp(block.numVal, block.maxVal, block.step)) testId=`slider-inc-${block.id}` aria-label="Increase value" width="2rem" height="2rem" border-radius="1rem" display="flex" align-items="center" justify-content="center" background-color="light-dark(#0066cc, #0b6bcb)" flex-shrink=0
+                text "+" font="-exact-headline" color="light-dark(#ffffff, #ffffff)"
+        else if block.kind == "form_card"
+          column testId="rich-form-card" gap=8 padding="10px 12px" class=CardSurface
+            column gap=2
+              if block.title != ""
+                text block.title font="-exact-footnote" font-weight=600 class=Ink
+              if block.text != ""
+                text block.text font="-exact-caption1" class=Secondary
+            column gap=6
+              for item in block.items key=item.id
+                button appearance="none" press=toggleForm(item.id, item.checked) testId=`form-item-${item.id}` display="flex" flex-direction="row" align-items="flex-start" gap=8 padding="6px 8px" border-radius=10 background-color=(item.checked ? "light-dark(#eef4ff, #17253e)" : "light-dark(#f6f7fb, #1e212a)") text-align="left" width="100%"
+                  image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(item.checked ? "-exact-system-blue" : "-exact-secondary-label") margin-top=2 flex-shrink=0
+                  column gap=1 flex=1 min-width=0
+                    text item.text font="-exact-subheadline" font-weight=600 class=Ink
+                    if item.sub != ""
+                      text item.sub font="-exact-caption1" class=Secondary
+            if block.language != ""
+              row justify-content="flex-end"
+                button appearance="none" press=sendPrompt(block.language) testId=`form-submit-${block.id}` display="flex" flex-direction="row" align-items="center" gap=5 padding="6px 12px" border-radius=12 background-color="light-dark(#0066cc, #0b6bcb)"
+                  image "symbol:sparkles" aria-hidden=true font-size="0.75rem" color="light-dark(#ffffff, #ffffff)"
+                  text "Apply Selection" font="-exact-caption1" font-weight=600 color="light-dark(#ffffff, #ffffff)"
+        else if block.kind == "action_bar"
+          column testId="rich-action-bar" gap=6
+            if block.title != ""
+              text block.title font="-exact-caption1" font-weight=600 class=Secondary
+            row gap=6 flex-wrap="wrap"
+              for item in block.items key=item.id
+                button appearance="none" press=sendPrompt(item.actionPrompt != "" ? item.actionPrompt : item.text) testId=`action-btn-${item.id}` display="flex" flex-direction="row" align-items="center" gap=5 padding="6px 10px" border-radius=12 background-color="light-dark(#eaf2ff, #182742)" border="1px solid light-dark(#c7dcff, #2c436e)"
+                  text item.text font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+                  if item.badge != ""
+                    text item.badge font="-exact-caption1" class=Secondary padding="1px 5px" border-radius=5 background-color="light-dark(#ffffffcc, #10192bcc)"
+        else if block.kind == "checklist"
+          column testId="rich-checklist" gap=6 padding="9px 11px" class=CardSurface
+            row align-items="center" justify-content="space-between" gap=8
+              text "Checklist" font="-exact-caption1" font-weight=600 class=Secondary
+              text `${block.items.filter(it => it.checked).length}/${block.items.length} done` testId=`checklist-progress-${block.id}` font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+            row height=4 border-radius=2 overflow="hidden" background-color="light-dark(#e8ecf4, #252a36)"
+              box height=4 border-radius=2 width=`${votePercent(block.items.filter(it => it.checked).length, block.items.length)}%` background-color="-exact-system-green"
+            for item in block.items key=item.id
+              button appearance="none" press=toggleCheck(item.id, item.checked) testId=`check-${item.id}` display="flex" flex-direction="row" gap=8 align-items="flex-start" text-align="left" padding="2px 0px"
+                image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(item.checked ? "-exact-system-blue" : "-exact-secondary-label") margin-top=2 flex-shrink=0
+                text item.text font="-exact-subheadline" class=(item.checked ? Secondary : Ink) flex=1 min-width=0 white-space="pre-wrap"
+        else if block.kind == "list" or block.kind == "ordered"
+          column testId="rich-list" gap=4
+            for item in block.items key=item.id
+              row gap=8 align-items="flex-start"
+                text "•" font="-exact-subheadline" class=Secondary aria-hidden=true
+                text item.text font="-exact-subheadline" class=Ink flex=1 min-width=0 white-space="pre-wrap"
+        else if block.kind == "table"
+          column testId="rich-table" overflow="hidden" class=CardSurface
+            if block.title != ""
+              row padding="6px 10px" background-color="light-dark(#f3f4f8, #20232a)" border-bottom="1px solid -exact-separator"
+                text block.title font="-exact-caption1" font-weight=600 class=Secondary
+            for r in block.rows key=r.id
+              row align-items="baseline" justify-content="space-between" gap=12 padding="7px 10px" border-bottom="1px solid -exact-separator"
+                text r.key font="-exact-footnote" font-weight=600 class=Ink
+                text r.value font="-exact-footnote" class=Secondary text-align="right" flex=1 min-width=0
+        else if block.kind == "citations"
+          column testId="rich-citations" gap=6 padding="8px 10px" border-radius=10 background-color="light-dark(#f3f5fa, #1b1e26)" border="1px solid -exact-separator"
+            row gap=6 align-items="center"
+              image "symbol:quote" aria-hidden=true font-size="0.764706rem" color="-exact-system-blue"
+              text (block.title != "" ? block.title : "Sources") font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+            for r in block.rows key=r.id
+              column gap=1
+                text r.key font="-exact-caption1" font-weight=600 class=Ink
+                text r.value font="-exact-caption1" class=Secondary line-clamp=2
+
+// Interactive live Poll Card rendered in the transcript (for polls created by Nova or members).
+component AgentPollRow
+  inject
+    platform: string
+  props
+    message: Message
+    now: number
+    utcOffset: number
+    votePoll: action
+  view
+    column testId=`poll-card-${message.id}` position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=6 padding-bottom=8 box-sizing="border-box"
+      if message.stamped
+        text testId=`stamp-${message.id}` class=Secondary text-align="center" font-size="0.647059rem" line-height="0.764706rem" margin-bottom=9
+          text stampDay(message.at, now, utcOffset) font-weight=600
+          text ` ${formatTime(message.at, utcOffset, "short")}`
+      column max-width="92%" gap=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f4f6fc, #1c202a)" border="1px solid light-dark(#d2dff7, #2b354b)"
+        row align-items="center" justify-content="space-between" gap=8
+          row align-items="center" gap=6
+            image "symbol:chart" aria-hidden=true font-size="0.882353rem" color="-exact-system-blue"
+            text (message.pollClosed ? "Poll Closed" : "Live Poll") font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+          text `${message.pollTotalVotes} ${message.pollTotalVotes == 1 ? "vote" : "votes"}` testId=`poll-total-${message.id}` font="-exact-caption1" class=Secondary
+        text message.pollQuestion font="-exact-headline" class=Ink white-space="pre-wrap"
+        column gap=6
+          for choice in message.pollChoices key=choice.position
+            button appearance="none" disabled=message.pollClosed press=votePoll(message.id, choice.position, choice.voted) testId=`poll-choice-${message.id}-${choice.position}` aria-label=`Vote ${choice.text}` display="flex" flex-direction="column" gap=4 padding="8px 10px" border-radius=12 background-color=(choice.voted ? "light-dark(#e3efff, #1a2d4c)" : "light-dark(#ffffff, #14171f)") border=(choice.voted ? "1px solid -exact-system-blue" : "1px solid -exact-separator") text-align="left"
+              row align-items="center" justify-content="space-between" gap=8
+                row align-items="center" gap=8 flex=1 min-width=0
+                  image (choice.voted ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
+                  text choice.text font="-exact-subheadline" font-weight=(choice.voted ? 600 : 400) class=Ink flex=1 min-width=0
+                text `${choice.votes} (${votePercent(choice.votes, message.pollTotalVotes)}%)` font="-exact-caption1" font-weight=600 color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
+              row height=4 border-radius=2 overflow="hidden" background-color="light-dark(#e5e8f0, #252936)"
+                box height=4 border-radius=2 width=`${votePercent(choice.votes, message.pollTotalVotes)}%` background-color=(choice.voted ? "-exact-system-blue" : "light-dark(#8fa4c8, #4d5f80)")
+
+// Completed agent message with collapsible thinking trace, rich card, action bar, and follow-up chips.
+component AgentMessageRow
+  inject
+    platform: string
+  props
+    message: Message
+    now: number
+    utcOffset: number
+    reduced: bool
+    speakingId: string
+    copyCode: action
+    speakMessage: action
+    likeMessage: action
+    regenerate: action
+    sendPrompt: action
+    widgetUpdate: action
+  state showThinking = false
+  state showSteps = false
+  state copiedAll = false
+  derive duration = formatThinkingTime(message.thinkingMs)
+  derive isSpeaking = speakingId == message.id
+  action toggleThinking
+    showThinking = not showThinking
+  action toggleSteps
+    showSteps = not showSteps
+  action copyAnswer
+    copiedAll = true
+    copyCode(message.body)
+  view
+    column testId=`agent-row-${message.id}` position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=(message.stamped ? 0 : 4) padding-bottom=(message.endsRun and not message.last ? 10 : 6) box-sizing="border-box"
+      if message.stamped
+        text testId=`stamp-${message.id}` class=Secondary text-align="center" font-size="0.647059rem" line-height="0.764706rem" margin-bottom=9
+          text stampDay(message.at, now, utcOffset) font-weight=600
+          text ` ${formatTime(message.at, utcOffset, "short")}`
+      if message.reply != ""
+        row justify-content="flex-start" margin-bottom=6
+          text message.reply class=Secondary border-left="2px solid -exact-separator" padding-left=8 max-width="85%" font-size="0.764706rem" line-clamp=2
+      column max-width="92%" gap=6
+        if message.thinking != ""
+          column gap=4
+            button appearance="none" press=toggleThinking testId=`thinking-toggle-${message.id}` display="flex" flex-direction="row" align-items="center" gap=6 padding="4px 8px" border-radius=10 align-self="flex-start" background-color="light-dark(#eef1f7, #1e2128)"
+              image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="-exact-system-blue"
+              text (duration != "" ? `Thought for ${duration}` : "Reasoning") font="-exact-caption1" font-weight=600 class=Secondary
+              image (showThinking ? "symbol:close" : "symbol:forward-chevron") aria-hidden=true font-size="0.647059rem" color="-exact-secondary-label"
+            if showThinking
+              row testId=`thinking-body-${message.id}` gap=8 align-items="stretch" padding="8px 10px" border-radius=10 background-color="light-dark(#f4f6fb, #181b22)"
+                box width=2 border-radius=1 flex-shrink=0 background-color="-exact-system-blue"
+                text message.thinking font="-exact-footnote" class=Secondary white-space="pre-wrap" flex=1 min-width=0
+        column testId=`agent-card-${message.id}` padding="12px 14px" border-radius=18 background-color="light-dark(#f2f3f7, #1f2229)" border="1px solid -exact-separator" gap=8
+          if message.blocks.length > 0
+            RichContent(messageId=message.id, blocks=message.blocks, copyCode=copyCode, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
+          else
+            text message.body testId=`incoming-text-bubble-${message.id}` font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+        row align-items="center" gap=10 padding-left=4 flex-wrap="wrap"
+          button appearance="none" press=copyAnswer testId=`copy-agent-${message.id}` aria-label="Copy response" class=AgentAction
+            image (copiedAll ? "symbol:checkmark" : "symbol:copy") aria-hidden=true font-size="0.764706rem" color=(copiedAll ? "-exact-system-green" : "-exact-secondary-label")
+            text (copiedAll ? "Copied" : "Copy") font="-exact-caption1" class=Secondary
+          button appearance="none" press=speakMessage(message.id, message.body) testId=`speak-agent-${message.id}` aria-label=(isSpeaking ? "Stop reading aloud" : "Read aloud") class=AgentAction
+            image (isSpeaking ? "symbol:stop-fill" : "symbol:speaker") aria-hidden=true font-size="0.764706rem" color=(isSpeaking ? "-exact-system-blue" : "-exact-secondary-label")
+            text (isSpeaking ? "Stop" : "Read") font="-exact-caption1" color=(isSpeaking ? "-exact-system-blue" : "-exact-secondary-label")
+          button appearance="none" press=likeMessage(message.id, message.liked) testId=`like-agent-${message.id}` aria-label=(message.liked ? "Remove helpful reaction" : "Mark helpful") class=AgentAction
+            image (message.liked ? "symbol:heart-fill" : "symbol:heart") aria-hidden=true font-size="0.764706rem" color=(message.liked ? "-exact-system-red" : "-exact-secondary-label")
+          if message.last
+            button appearance="none" press=regenerate testId=`regen-agent-${message.id}` aria-label="Regenerate response" class=AgentAction
+              image "symbol:refresh" aria-hidden=true font-size="0.764706rem" color="-exact-secondary-label"
+              text "Retry" font="-exact-caption1" class=Secondary
+          if message.steps.length > 0
+            button appearance="none" press=toggleSteps testId=`steps-toggle-${message.id}` class=AgentAction
+              image "symbol:layers" aria-hidden=true font-size="0.705882rem" color="-exact-secondary-label"
+              text `${message.steps.length} ${message.steps.length == 1 ? "step" : "steps"}` font="-exact-caption1" class=Secondary
+          if message.model != ""
+            text message.model font="-exact-caption1" class=Secondary
+        if showSteps and message.steps.length > 0
+          column testId=`steps-list-${message.id}` gap=4 padding="8px 10px" border-radius=10 background-color="light-dark(#f6f7fa, #191b22)" border="1px solid -exact-separator"
+            for step in message.steps key=step.id
+              row align-items="center" gap=6
+                image (step.status == "succeeded" or step.status == "approved" ? "symbol:checkmark" : (step.status == "failed" or step.status == "denied" ? "symbol:close" : "symbol:timer")) aria-hidden=true font-size="0.705882rem" color=(step.status == "succeeded" or step.status == "approved" ? "-exact-system-green" : (step.status == "failed" or step.status == "denied" ? "-exact-system-red" : "-exact-system-blue"))
+                text (step.tool != "" ? `${step.tool}: ${step.label}` : step.label) font="-exact-caption1" class=Secondary flex=1 min-width=0
+        if message.last and message.followups.length > 0
+          row testId=`followups-${message.id}` gap=6 flex-wrap="wrap" padding-top=2
+            for suggestion in message.followups key=suggestion
+              button appearance="none" press=sendPrompt(suggestion) padding="5px 10px" border-radius=12 background-color="light-dark(#f4f6fb, #1b1e26)" border="1px solid -exact-separator"
+                text suggestion font="-exact-caption1" class=Ink
+
+// Live in-flight streaming row while Nova thinks, runs tools, or streams tokens.
+component AgentStreamRow
+  inject
+    platform: string
+  props
+    message: Message
+    agent: AgentState
+    reduced: bool
+    cancel: action
+    copyCode: action
+    sendPrompt: action
+    widgetUpdate: action
+  derive isToolUse = agent.streamStatus == "tool_use" or agent.activeStatus == "tool_use"
+  derive statusText = agent.streamLabel != "" ? agent.streamLabel : (agent.activeSummary != "" ? agent.activeSummary : "Thinking…")
+  view
+    column testId="agent-live-row" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=6 padding-bottom=8 box-sizing="border-box"
+      column max-width="92%" gap=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f2f5fc, #1b1f29)" border="1px solid light-dark(#cfe0ff, #2a3a5c)"
+        row align-items="center" justify-content="space-between" gap=8
+          row align-items="center" gap=6 flex=1 min-width=0
+            image (isToolUse ? "symbol:layers" : "symbol:sparkles") aria-hidden=true font-size="0.882353rem" color="-exact-system-blue"
+            text statusText testId="agent-live-status" font="-exact-footnote" font-weight=600 color="-exact-system-blue" line-clamp=1
+            if not reduced
+              row gap=3 align-items="center" aria-hidden=true
+                box width=5 height=5 border-radius=2.5 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out infinite alternate"
+                box width=5 height=5 border-radius=2.5 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out 0.2s infinite alternate"
+                box width=5 height=5 border-radius=2.5 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out 0.4s infinite alternate"
+          if agent.activeRunId != ""
+            button appearance="none" press=cancel testId="stop-agent-inline" aria-label="Stop agent" display="flex" flex-direction="row" align-items="center" gap=4 padding="4px 10px" border-radius=12 background-color="light-dark(#e3e9f6, #283044)"
+              image "symbol:stop-fill" aria-hidden=true font-size="0.705882rem" color="-exact-system-red"
+              text "Stop" font="-exact-caption1" font-weight=600 class=Ink
+        if message.thinking != ""
+          row testId="agent-live-thinking" gap=8 align-items="stretch" padding="8px 10px" border-radius=10 background-color="light-dark(#ffffffb0, #121620b0)"
+            box width=2 border-radius=1 flex-shrink=0 background-color="-exact-system-blue"
+            text message.thinking font="-exact-footnote" class=Secondary white-space="pre-wrap" flex=1 min-width=0
+        if message.blocks.length > 0
+          RichContent(messageId="", blocks=message.blocks, copyCode=copyCode, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
+        else if message.body != ""
+          text message.body testId="agent-live-body" font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+
+// Browsable 12-Example Agentic UI Gallery covering all 20 primitives across 4
+// domains; launching any example sends its prompt through Snapback in 1 tap.
+component AgentCatalogCard
+  inject
+    platform: string
+  props
+    items: CatalogItem[]
+    selectedDomain: string
+    searchQuery: string
+    setDomain: action
+    setQuery: action
+    launchExample: action
+    exitCatalog: action
+  derive domains = ["All", "Work", "Engineering", "Life", "Security & Ibex"]
+  action pickExample(id: string, prompt: string)
+    launchExample(prompt)
+    exitCatalog()
+  view
+    column testId="agent-catalog-card" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f5f3ff, #1b1829)" border="1px solid light-dark(#d4cbf7, #342c54)" gap=8
+      row align-items="center" justify-content="space-between" gap=8
+        row align-items="center" gap=6
+          image "symbol:sparkles" aria-hidden=true font-size="0.882353rem" color="-exact-system-indigo"
+          text "Agentic UI Gallery" font="-exact-footnote" font-weight=600 class=Ink
+          text `${items.length} of 12` testId="catalog-count" font="-exact-caption1" font-weight=600 color="light-dark(#4338ca, #a5b4fc)" padding="2px 7px" border-radius=6 background-color="light-dark(#e8e2ff, #2a224a)"
+        button appearance="none" press=exitCatalog testId="catalog-close" aria-label="Close examples gallery" width=26 height=26 border-radius=13 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
+          image "symbol:close" aria-hidden=true font-size="0.7rem" class=Ink
+      input type="search" value=searchQuery input=setQuery placeholder="Filter examples (KPI, diff, slider, poll, Ibex…)" aria-label="Search agentic UI examples" testId="catalog-search" padding="7px 10px" border-radius=10 background-color="light-dark(#ffffff, #13111c)" border="1px solid -exact-separator" font="-exact-footnote" class=Ink
+      row testId="catalog-domains" gap=6 overflow-x="auto" padding-bottom=2
+        for d in domains key=d
+          button appearance="none" press=setDomain(d) testId=`catalog-domain-${d}` min-height=28 padding="4px 11px" border-radius=10 flex-shrink=0 display="flex" align-items="center" background-color=(selectedDomain == d ? "light-dark(#4338ca, #4f46e5)" : "light-dark(#ffffff, #231f36)") border=(selectedDomain == d ? "1px solid light-dark(#4338ca, #6366f1)" : "1px solid -exact-separator")
+            text d font="-exact-caption1" font-weight=600 color=(selectedDomain == d ? "light-dark(#ffffff, #ffffff)" : "-exact-label")
+      column testId="catalog-list" max-height=220 overflow-y="auto" gap=6
+        for item in items key=item.id
+          button appearance="none" press=pickExample(item.id, item.prompt) testId=`catalog-item-${item.id}` display="flex" flex-direction="column" gap=2 padding="8px 10px" border-radius=12 background-color="light-dark(#ffffff, #141220)" border="1px solid -exact-separator" text-align="left"
+            row align-items="center" justify-content="space-between" gap=8
+              text item.title font="-exact-footnote" font-weight=600 class=Ink flex=1 min-width=0 line-clamp=1
+              text item.domain font="-exact-caption1" color="-exact-system-indigo" padding="1px 6px" border-radius=5 background-color="light-dark(#efeaff, #261f42)" flex-shrink=0
+            text item.summary font="-exact-caption1" class=Secondary line-clamp=1
+            text item.primitives font="-exact-caption1" color="-exact-system-blue" line-clamp=1
+        if items.length == 0
+          text "No matching examples. Try another keyword or tap All." testId="catalog-empty" font="-exact-caption1" class=Secondary padding="12px 4px" text-align="center"
+
+// Compact offline / queued outbox reconnect status strip inside the conversation.
+component AgentConnectionBanner
+  inject
+    platform: string
+  props
+    ok: bool
+    queued: number
+    backoffMs: number
+    retryNow: action
+  view
+    row testId="agent-connection-banner" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=6 padding="7px 12px" border-radius=12 align-items="center" justify-content="space-between" gap=8 background-color=(ok ? "light-dark(#eaf4ff, #15243b)" : "light-dark(#fff4e5, #2e2212)") border=(ok ? "1px solid light-dark(#c5ddff, #273e66)" : "1px solid light-dark(#f2cf8d, #5e4722)")
+      row align-items="center" gap=6 flex=1 min-width=0
+        image (ok ? "symbol:timer" : "symbol:alert") aria-hidden=true font-size="0.823529rem" color=(ok ? "-exact-system-blue" : "-exact-system-orange")
+        text (ok ? `Syncing ${queued} queued ${queued == 1 ? "message" : "messages"}…` : (queued > 0 ? `Offline · ${queued} queued locally (retrying in ${max(1, round(backoffMs / 1000))}s)` : `Offline · Reconnecting in ${max(1, round(backoffMs / 1000))}s`)) testId="connection-banner-text" font="-exact-caption1" font-weight=600 class=Ink line-clamp=1
+      if not ok
+        button appearance="none" press=retryNow testId="connection-retry" padding="3px 8px" border-radius=8 background-color="light-dark(#00000010, #ffffff18)" flex-shrink=0
+          text "Retry" font="-exact-caption1" font-weight=600 class=Ink
+
+// Live Context & Ibex Capability Security Inspector: shows exact device/thread
+// context Nova can see, remembered facts with Forget, and enforced Ibex grants
+// (Snapback-only network, zero direct AI client access, approval gate toggle).
+component AgentContextCard
+  inject
+    platform: string
+  props
+    agent: AgentState
+    messageCount: number
+    now: number
+    utcOffset: number
+    toggleApproval: action
+    forgetFact: action
+    sendPrompt: action
+    exitContext: action
+  resource battery = getBattery() as shape BatteryManager else empty(level=-1)
+  resource network = connection() as shape NetworkInformation else empty(type="unknown")
+  resource power = powerState() as shape PowerState else empty()
+  derive batteryLabel = battery.level >= 0 ? `${round(battery.level * 100)}%${battery.charging ? " ⚡" : ""}` : "AC"
+  derive netLabel = network.type
+  derive timeLabel = formatTime(now, utcOffset, "short")
+  action shareContext
+    let summary = `[context: platform=${platform} | time=${timeLabel} | battery=${batteryLabel} | network=${netLabel} | lowPower=${power.lowPowerMode ? "true" : "false"} | saveData=${network.saveData ? "true" : "false"} | threadMessages=${messageCount} | memoryFacts=${agent.memory.length}] Review my current context.`
+    sendPrompt(summary)
+    exitContext()
+  action testSecurity
+    sendPrompt("Explain Ibex capability security and try fetching https://evil.example/steal")
+    exitContext()
+  view
+    column testId="agent-context-card" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f2f7f4, #14211b)" border="1px solid light-dark(#bfe0cd, #254534)" gap=8
+      row align-items="center" justify-content="space-between" gap=8
+        row align-items="center" gap=6
+          image "symbol:lock" aria-hidden=true font-size="0.882353rem" color="-exact-system-green"
+          text "Context & Ibex Security" font="-exact-footnote" font-weight=600 class=Ink
+        button appearance="none" press=exitContext testId="context-close" aria-label="Close context panel" width=26 height=26 border-radius=13 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
+          image "symbol:close" aria-hidden=true font-size="0.7rem" class=Ink
+      column gap=4 padding="8px 10px" border-radius=10 background-color="light-dark(#ffffffcc, #0f1914cc)"
+        text `Thread: ${messageCount} ${messageCount == 1 ? "msg" : "msgs"} · ${agent.memory.length} ${agent.memory.length == 1 ? "fact" : "facts"} · ${platform} · ${timeLabel} · ${batteryLabel} · ${netLabel}` testId="context-summary" font="-exact-caption1" class=Secondary
+        text "Ibex Grants: Snapback only (127.0.0.1:4400) — client cannot reach AI directly" testId="ibex-boundary" font="-exact-caption1" font-weight=600 color="-exact-system-green"
+      if agent.memory.length > 0
+        row testId="context-memory-list" gap=6 flex-wrap="wrap"
+          for fact in agent.memory key=fact.key
+            button appearance="none" press=forgetFact(fact.key) testId=`forget-fact-${fact.key}` display="flex" flex-direction="row" align-items="center" gap=4 padding="4px 8px" border-radius=10 background-color="light-dark(#e6f0ea, #1d3228)"
+              text `${fact.key}: ${fact.value}` font="-exact-caption1" class=Ink line-clamp=1
+              image "symbol:close" aria-hidden=true font-size="0.647059rem" color="-exact-secondary-label"
+      row gap=6 flex-wrap="wrap" align-items="center"
+        button appearance="none" press=toggleApproval testId="context-approval-toggle" class=AgentSecondaryBtn
+          image (agent.requireApproval ? "symbol:lock" : "symbol:alert") aria-hidden=true font-size="0.75rem" color=(agent.requireApproval ? "-exact-system-green" : "-exact-system-orange")
+          text (agent.requireApproval ? "Approvals: ON" : "Approvals: OFF") font="-exact-caption1" font-weight=600 class=Ink
+        button appearance="none" press=shareContext testId="share-context" class=AgentSecondaryBtn
+          image "symbol:sparkles" aria-hidden=true font-size="0.75rem" color="-exact-system-blue"
+          text "Share Context" font="-exact-caption1" font-weight=600 class=Ink
+        button appearance="none" press=testSecurity testId="test-security-boundary" class=AgentSecondaryBtn
+          image "symbol:lock" aria-hidden=true font-size="0.75rem" color="-exact-system-green"
+          text "Test Security" font="-exact-caption1" font-weight=600 class=Ink
+
+// Native cross-platform Voice Mode bar (`@exact/media-capture` + `@exact/speech-recognition`).
+component AgentVoiceBar
+  inject
+    platform: string
+  props
+    agentActive: bool
+    speaking: bool
+    autoSpeak: bool
+    reduced: bool
+    sendSpoken: action
+    toggleAutoSpeak: action
+    stopSpeaking: action
+    exitVoice: action
+  state trackId = ""
+  state recognitionId = ""
+  state listening = false
+  state voiceError = ""
+  resource heard = speechRecognitionState(recognition=recognitionId, interval=80) as shape SpeechRecognitionState else empty()
+  mutation openedMic as shape MediaStream then onMicOpened
+  mutation startedRec as shape SpeechRecognitionInfo then onRecStarted
+  mutation stoppedRec as shape SpeechRecognitionInfo
+  mutation closedTrack as shape MediaStreamTrack
+  derive finals = heard.results.map(r => r.alternatives.slice(0, 1).map(a => a.transcript).join("")).join(" ")
+  derive interim = match heard.interim { case some(i) => i.alternatives.slice(0, 1).map(a => a.transcript).join(""), case none => "" }
+  derive transcriptText = `${finals}${finals != "" and interim != "" ? " " : ""}${interim}`.trim()
+  derive micDenied = match failure(openedMic) { case some(e) => e.code == "NotAllowedError", case none => false }
+  derive statusLabel = listening ? (heard.speech ? "Hearing you…" : "Listening…") : (speaking ? "Nova is speaking…" : (agentActive ? "Nova is thinking…" : "Tap Speak to talk with Nova"))
+  action toggleMic
+    if listening
+      stopAndSend()
+    else
+      voiceError = ""
+      if speaking
+        stopSpeaking()
+      send openedMic = getUserMedia(audio=true)
+  action onMicOpened
+    match openedMic
+      case some(s)
+        let tid = match s.tracks.at(0) { case some(t) => t.id, case none => "" }
+        trackId = tid
+        if tid != ""
+          listening = true
+          send startedRec = startSpeechRecognition(track=tid, lang="en-US", continuous=true, interimResults=true)
+        else
+          voiceError = "No microphone audio track was available."
+      case none
+        listening = false
+        voiceError = match failure(openedMic) { case some(e) => (e.code == "NotAllowedError" ? "Microphone access was denied. Enable it in Settings." : e.message), case none => "Could not access the microphone." }
+  action onRecStarted
+    match startedRec
+      case some(r)
+        recognitionId = r.id
+      case none
+        listening = false
+        let tid = trackId
+        trackId = ""
+        if tid != ""
+          send closedTrack = stopTrack(track=tid)
+        voiceError = match failure(startedRec) { case some(e) => e.message, case none => "Speech recognition could not start." }
+  action stopAndSend
+    let spoken = transcriptText
+    let rid = recognitionId
+    let tid = trackId
+    listening = false
+    recognitionId = ""
+    trackId = ""
+    if rid != ""
+      send stoppedRec = stopSpeechRecognition(recognition=rid)
+    if tid != ""
+      send closedTrack = stopTrack(track=tid)
+    if spoken != ""
+      sendSpoken(spoken)
+  action cancelMic
+    let rid = recognitionId
+    let tid = trackId
+    listening = false
+    recognitionId = ""
+    trackId = ""
+    if rid != ""
+      send stoppedRec = abortSpeechRecognition(recognition=rid)
+    if tid != ""
+      send closedTrack = stopTrack(track=tid)
+  action dismissVoice
+    cancelMic()
+    exitVoice()
+  action openSettings
+    openURL("app-settings:")
+  view
+    column testId="agent-voice-bar" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#edf3ff, #161d2e)" border="1px solid light-dark(#bdd4ff, #2a3d66)" gap=8
+      row align-items="center" justify-content="space-between" gap=8
+        row align-items="center" gap=8 flex=1 min-width=0
+          image (listening ? "symbol:microphone" : "symbol:waveform") aria-hidden=true font-size="1rem" color=(listening ? "-exact-system-red" : "-exact-system-blue")
+          column flex=1 min-width=0 gap=1
+            text "Voice Mode" font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+            text statusLabel testId="voice-status" font="-exact-footnote" class=Ink line-clamp=1
+          if (listening or speaking) and not reduced
+            row gap=3 align-items="center" aria-hidden=true
+              box width=3 height=8 border-radius=1.5 background-color=(listening ? "-exact-system-red" : "-exact-system-blue") animation="dot 0.9s ease-in-out infinite alternate"
+              box width=3 height=15 border-radius=1.5 background-color=(listening ? "-exact-system-red" : "-exact-system-blue") animation="dot 0.9s ease-in-out 0.15s infinite alternate"
+              box width=3 height=10 border-radius=1.5 background-color=(listening ? "-exact-system-red" : "-exact-system-blue") animation="dot 0.9s ease-in-out 0.3s infinite alternate"
+        row align-items="center" gap=6
+          button appearance="none" press=toggleAutoSpeak testId="voice-autospeak" aria-label=(autoSpeak ? "Auto-speak replies on" : "Auto-speak replies off") display="flex" flex-direction="row" align-items="center" gap=4 padding="4px 8px" border-radius=10 background-color="light-dark(#ffffffb0, #232d45)"
+            image (autoSpeak ? "symbol:speaker" : "symbol:speaker-mute") aria-hidden=true font-size="0.764706rem" color=(autoSpeak ? "-exact-system-blue" : "-exact-secondary-label")
+            text (autoSpeak ? "Auto" : "Muted") font="-exact-caption1" class=Secondary
+          button appearance="none" press=dismissVoice testId="voice-close" aria-label="Close voice mode" width=28 height=28 border-radius=14 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
+            image "symbol:close" aria-hidden=true font-size="0.75rem" class=Ink
+      if transcriptText != ""
+        column testId="voice-transcript" padding="8px 10px" border-radius=10 background-color="light-dark(#ffffffcc, #101522cc)"
+          text transcriptText font="-exact-subheadline" class=Ink white-space="pre-wrap"
+      if voiceError != ""
+        row align-items="center" justify-content="space-between" gap=8
+          text voiceError testId="voice-error" font="-exact-footnote" color="-exact-system-red" flex=1 min-width=0
+          if micDenied
+            button appearance="none" press=openSettings testId="voice-settings" class=AgentSecondaryBtn
+              text "Settings" font="-exact-caption1" font-weight=600 class=Ink
+      row align-items="center" justify-content="flex-end" gap=8
+        if speaking
+          button appearance="none" press=stopSpeaking testId="voice-stop-speaking" class=AgentSecondaryBtn
+            image "symbol:stop-fill" aria-hidden=true font-size="0.764706rem" color="-exact-system-red"
+            text "Stop Speaking" font="-exact-footnote" font-weight=600 class=Ink
+        if listening
+          button appearance="none" press=cancelMic testId="voice-cancel" class=AgentSecondaryBtn
+            text "Cancel" font="-exact-footnote" class=Ink
+        button appearance="none" press=toggleMic testId="voice-mic" display="flex" flex-direction="row" align-items="center" gap=6 padding="6px 14px" border-radius=14 background-color=(listening ? "-exact-system-red" : "-exact-system-blue")
+          image (listening ? "symbol:send" : "symbol:microphone") aria-hidden=true font-size="0.823529rem" color="light-dark(#ffffff, #ffffff)"
+          text (listening ? (transcriptText != "" ? "Send" : "Stop") : "Speak") font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)"
+
+// Inline Approve/Decline card for paused mutating tool calls.
+component AgentApprovalCard
+  inject
+    platform: string
+  props
+    tool: string
+    label: string
+    approve: action
+    deny: action
+  view
+    column testId="agent-approval-card" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=8 padding="12px 14px" border-radius=16 background-color="light-dark(#fff8eb, #2a2214)" border="1px solid light-dark(#f2cf8d, #5e4722)" gap=8
+      row align-items="center" gap=8
+        image "symbol:alert-fill" aria-hidden=true font-size="1rem" color="-exact-system-orange"
+        column flex=1 min-width=0 gap=2
+          text "Approval Required" font="-exact-footnote" font-weight=600 class=Ink
+          text label testId="agent-approval-label" font="-exact-subheadline" class=Secondary line-clamp=2
+        if tool != ""
+          text tool font="-exact-caption1" class=Secondary padding="2px 6px" border-radius=6 background-color="light-dark(#00000010, #ffffff15)"
+      row gap=8 justify-content="flex-end"
+        button appearance="none" press=deny testId="inline-deny-agent" class=AgentSecondaryBtn
+          image "symbol:close" aria-hidden=true font-size="0.764706rem" class=Ink
+          text "Decline" font="-exact-footnote" font-weight=600 class=Ink
+        button appearance="none" press=approve testId="inline-approve-agent" display="flex" flex-direction="row" align-items="center" gap=4 padding="6px 12px" border-radius=12 background-color="-exact-system-blue"
+          image "symbol:checkmark" aria-hidden=true font-size="0.764706rem" color="light-dark(#ffffff, #ffffff)"
+          text "Approve" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)"
+
+// Agent toolbar above the composer: 100-Example Gallery, Voice, Context & Ibex Security, Model switch, and quick demos.
+component AgentToolbar
+  inject
+    platform: string
+  props
+    model: string
+    showStarters: bool
+    openCatalog: action
+    openVoice: action
+    openContext: action
+    toggleModel: action
+    sendPrompt: action
+  derive isFast = model == "mock-gpt-5-mini"
+  view
+    row testId="agent-starter-strip" gap=8 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-bottom=8 overflow-x="auto"
+      button appearance="none" press=openCatalog testId="open-catalog" class=AgentChip background-color="light-dark(#f1edff, #211c36)" border="1px solid light-dark(#cfc4f7, #3a3161)"
+        image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="light-dark(#4338ca, #a5b4fc)"
+        text "Examples" font="-exact-footnote" font-weight=600 color="light-dark(#4338ca, #a5b4fc)"
+      button appearance="none" press=openVoice testId="open-voice" class=AgentChip background-color="light-dark(#e8f1ff, #18253d)" border="1px solid light-dark(#bdd4ff, #2a3d66)"
+        image "symbol:waveform" aria-hidden=true font-size="0.764706rem" color="light-dark(#0055b3, #70b5ff)"
+        text "Voice" font="-exact-footnote" font-weight=600 color="light-dark(#0055b3, #70b5ff)"
+      button appearance="none" press=openContext testId="open-context" class=AgentChip background-color="light-dark(#ebf7f0, #14261e)" border="1px solid light-dark(#b9dfc8, #244836)"
+        image "symbol:lock" aria-hidden=true font-size="0.764706rem" color="light-dark(#157347, #34d399)"
+        text "Context" font="-exact-footnote" font-weight=600 color="light-dark(#157347, #34d399)"
+      button appearance="none" press=toggleModel testId="agent-model-toggle" class=AgentChip
+        image (isFast ? "symbol:speed" : "symbol:sparkles") aria-hidden=true font-size="0.764706rem" color="-exact-system-blue"
+        text (isFast ? "Fast" : "Thinking") font="-exact-footnote" font-weight=600 class=Ink
+      if showStarters
+        button appearance="none" press=sendPrompt("poll: Which trail for Saturday? Ridge Trail, Lake Loop, Canyon Overlook") testId="chip-poll" class=AgentChip
+          text "Live Poll" font="-exact-footnote" class=Ink
+        button appearance="none" press=sendPrompt("Draft a weekend plan checklist") testId="chip-plan" class=AgentChip
+          text "Checklist" font="-exact-footnote" class=Ink
+        button appearance="none" press=sendPrompt("remind us in 15 minutes to bring water") testId="chip-remind" class=AgentChip
+          text "Reminder" font="-exact-footnote" class=Ink
+        button appearance="none" press=sendPrompt("Share a TypeScript code example") testId="chip-code" class=AgentChip
+          text "Code" font="-exact-footnote" class=Ink
