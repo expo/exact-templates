@@ -4,7 +4,11 @@ use getBattery, connection, powerState, BatteryManager, NetworkInformation, Powe
 use getUserMedia, stopTrack, MediaStream, MediaStreamTrack from "@exact/media-capture"
 use startSpeechRecognition, stopSpeechRecognition, abortSpeechRecognition, speechRecognitionState, SpeechRecognitionInfo, SpeechRecognitionState from "@exact/speech-recognition"
 
-fn formatThinkingTime(ms: number): string = ms >= 1000 ? `${floor(ms / 100) / 10}s` : (ms > 0 ? `${max(1, floor(ms / 100)) / 10}s` : "")
+// The system and network a phone reports, as a person would name them
+fn platformName(p: string): string = p == "ios" ? "iOS" : (p == "android" ? "Android" : (p == "macos" ? "macOS" : (p == "web" ? "a web browser" : p)))
+fn networkFact(t: string): string = t == "wifi" ? "on Wi-Fi" : (t == "cellular" ? "on cellular" : (t == "ethernet" ? "on Ethernet" : (t == "none" ? "offline" : "")))
+// How long Nova thought, in whole seconds as a person would say it
+fn thoughtFor(ms: number): string = ms >= 1500 ? `Thought for ${round(ms / 1000)} ${round(ms / 1000) == 1 ? "second" : "seconds"}` : "Thought for a moment"
 fn votePercent(votes: number, total: number): number = total > 0 ? round(votes * 100 / total) : 0
 fn clampPct(p: number): number = max(0, min(100, round(p)))
 fn sliderPct(val: number, lo: number, hi: number): number = hi > lo ? clampPct((val - lo) * 100 / (hi - lo)) : 0
@@ -21,7 +25,7 @@ style IconSlot
 // Two labels that take turns in one place (Copy and Copied, Read and Stop):
 // both lie in one grid cell, as wide as the wider, so the turn moves
 // nothing beside it at any text size, and the one leaving fades out as the
-// other fades in
+// other fades in, then is hidden
 component Swap
   props
     on: bool
@@ -33,18 +37,20 @@ component Swap
     weight: number
   view
     box display="grid" align-items="center"
-      text offText grid-row="1" grid-column="1" font=font font-weight=weight color=offColor opacity=(on ? 0 : 1) transition="opacity 0.2s ease" aria-hidden=on white-space="nowrap"
-      text onText grid-row="1" grid-column="1" font=font font-weight=weight color=onColor opacity=(on ? 1 : 0) transition="opacity 0.2s ease" aria-hidden=(not on) white-space="nowrap"
+      text offText grid-row="1" grid-column="1" font=font font-weight=weight color=offColor opacity=(on ? 0 : 1) visibility=(on ? "hidden" : "visible") transition="opacity 0.2s ease, visibility 0.2s" white-space="nowrap"
+      text onText grid-row="1" grid-column="1" font=font font-weight=weight color=onColor opacity=(on ? 1 : 0) visibility=(on ? "visible" : "hidden") transition="opacity 0.2s ease, visibility 0.2s" white-space="nowrap"
 
+// The controls below an answer: a line 28 points tall, each control's tap
+// area reaching past it to at least 44 points, as the platform asks
 style AgentAction
-  display="flex" flex-direction="row" align-items="center" gap=4 padding="3px 6px" border-radius=8
+  display="flex" flex-direction="row" align-items="center" gap=4 padding="3px 6px" border-radius=8 -exact-hit-slop="12px 4px"
 
 style AgentChip
-  display="flex" flex-direction="row" align-items="center" gap=5 padding="6px 12px" border-radius=14
+  display="flex" flex-direction="row" align-items="center" gap=5 padding="6px 12px" border-radius=14 -exact-hit-slop="7px 0px"
   background-color="light-dark(#eef1f7, #1f2229)" border="1px solid -exact-separator" flex-shrink=0
 
 style AgentSecondaryBtn
-  display="flex" flex-direction="row" align-items="center" gap=4 padding="6px 12px" border-radius=12
+  display="flex" flex-direction="row" align-items="center" gap=4 padding="6px 12px" border-radius=12 -exact-hit-slop="7px 0px"
   background-color="light-dark(#00000010, #ffffff18)"
 
 style CardSurface
@@ -108,8 +114,8 @@ component RichContent
               if block.language != ""
                 text block.language font="-exact-caption1" class=Secondary
         else if block.kind == "callout"
-          row testId="rich-callout" gap=8 align-items="stretch" padding="10px 12px" border-radius=12 background-color=(block.tone == "success" ? "light-dark(#e9f8ef, #162a1f)" : (block.tone == "warning" ? "light-dark(#fff4e5, #2e2212)" : (block.tone == "tip" ? "light-dark(#eaf4ff, #132438)" : "light-dark(#eef0f6, #21242c)")))
-            box width=3 border-radius=1.5 flex-shrink=0 background-color=(block.tone == "success" ? "-exact-system-green" : (block.tone == "warning" ? "-exact-system-orange" : (block.tone == "tip" ? "-exact-system-blue" : "-exact-secondary-label")))
+          row testId="rich-callout" gap=8 align-items="flex-start" padding="10px 12px" border-radius=12 background-color=(block.tone == "success" ? "light-dark(#e9f8ef, #162a1f)" : (block.tone == "warning" ? "light-dark(#fff4e5, #2e2212)" : (block.tone == "tip" ? "light-dark(#eaf4ff, #132438)" : "light-dark(#ffffff, #171920)")))
+            box width=3 border-radius=1.5 flex-shrink=0 align-self="stretch" background-color=(block.tone == "success" ? "-exact-system-green" : (block.tone == "warning" ? "-exact-system-orange" : (block.tone == "tip" ? "-exact-system-blue" : "-exact-secondary-label")))
             image (block.tone == "success" ? "symbol:checkmark" : (block.tone == "warning" ? "symbol:alert" : (block.tone == "tip" ? "symbol:sparkles" : "symbol:info"))) aria-hidden=true font-size="0.882353rem" color=(block.tone == "success" ? "-exact-system-green" : (block.tone == "warning" ? "-exact-system-orange" : (block.tone == "tip" ? "-exact-system-blue" : "-exact-secondary-label"))) margin-top=2 flex-shrink=0
             column gap=2 flex=1 min-width=0
               if block.title != ""
@@ -234,7 +240,7 @@ component RichContent
                 text block.text font="-exact-caption1" class=Secondary
             column gap=6
               for item in block.items key=item.id
-                button appearance="none" press=toggleForm(item.id, item.checked) testId=`form-item-${item.id}` display="flex" flex-direction="row" align-items="flex-start" gap=8 padding="6px 8px" border-radius=10 background-color=(item.checked ? "light-dark(#eef4ff, #17253e)" : "light-dark(#f6f7fb, #1e212a)") text-align="left" width="100%"
+                button appearance="none" press=toggleForm(item.id, item.checked) testId=`form-item-${item.id}` display="flex" flex-direction="row" align-items="flex-start" gap=8 padding="12px 8px" min-height="2.75rem" box-sizing="border-box" border-radius=10 background-color=(item.checked ? "light-dark(#eef4ff, #17253e)" : "light-dark(#f6f7fb, #1e212a)") text-align="left" width="100%"
                   image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(item.checked ? "-exact-system-blue" : "-exact-secondary-label") margin-top=2 flex-shrink=0
                   column gap=1 flex=1 min-width=0
                     text item.text font="-exact-subheadline" font-weight=600 class=Ink
@@ -256,14 +262,16 @@ component RichContent
                   if item.badge != ""
                     text item.badge font="-exact-caption1" class=Secondary padding="1px 5px" border-radius=5 background-color="light-dark(#ffffffcc, #10192bcc)"
         else if block.kind == "checklist"
-          column testId="rich-checklist" gap=6 padding="9px 11px" class=CardSurface
+          column testId="rich-checklist" gap=0 padding="9px 11px 0px" class=CardSurface
             row align-items="center" justify-content="space-between" gap=8
               text "Checklist" font="-exact-caption1" font-weight=600 class=Secondary
               text `${block.items.filter(it => it.checked).length}/${block.items.length} done` testId=`checklist-progress-${block.id}` font="-exact-caption1" font-weight=600 color="-exact-system-blue"
-            row height=4 border-radius=2 overflow="hidden" background-color="light-dark(#e8ecf4, #252a36)"
+            row height=4 border-radius=2 overflow="hidden" margin-top=6 margin-bottom=2 background-color="light-dark(#e8ecf4, #252a36)"
               box height=4 border-radius=2 width=`${votePercent(block.items.filter(it => it.checked).length, block.items.length)}%` background-color="-exact-system-green" -exact-layout-transition="-exact-spring(157.914, 25.1327, 1)"
+            // Each item a row at least 44 points tall, touching the next, so a tap
+            // anywhere on it is its own
             for item in block.items key=item.id
-              button appearance="none" press=toggleCheck(item.id, item.checked) testId=`check-${item.id}` display="flex" flex-direction="row" gap=8 align-items="flex-start" text-align="left" padding="2px 0px"
+              button appearance="none" press=toggleCheck(item.id, item.checked) testId=`check-${item.id}` display="flex" flex-direction="row" gap=8 align-items="flex-start" text-align="left" padding="12px 0px" min-height="2.75rem" box-sizing="border-box"
                 image (item.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(item.checked ? "-exact-system-blue" : "-exact-secondary-label") margin-top=2 flex-shrink=0
                 text item.text font="-exact-subheadline" class=(item.checked ? Secondary : Ink) flex=1 min-width=0 white-space="pre-wrap"
         else if block.kind == "list" or block.kind == "ordered"
@@ -310,25 +318,27 @@ component AgentPollRow
         row align-items="center" justify-content="space-between" gap=8
           row align-items="center" gap=6
             image "symbol:chart" aria-hidden=true font-size="0.882353rem" color="-exact-system-blue"
-            text (message.pollClosed ? "Poll Closed" : "Live Poll") font="-exact-caption1" font-weight=600 color="-exact-system-blue"
-          text `${message.pollTotalVotes} ${message.pollTotalVotes == 1 ? "vote" : "votes"}` testId=`poll-total-${message.id}` font="-exact-caption1" class=Secondary
+            text (message.pollClosed ? "Poll Closed" : "Poll") font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+          text (message.pollTotalVotes == 0 ? "No votes yet" : `${message.pollTotalVotes} ${message.pollTotalVotes == 1 ? "vote" : "votes"}`) testId=`poll-total-${message.id}` font="-exact-caption1" font-variant-numeric="tabular-nums" class=Secondary
         text message.pollQuestion font="-exact-headline" class=Ink white-space="pre-wrap"
         column gap=6
           for choice in message.pollChoices key=choice.position
-            button appearance="none" disabled=message.pollClosed press=votePoll(message.id, choice.position, choice.voted) testId=`poll-choice-${message.id}-${choice.position}` aria-label=`Vote ${choice.text}` display="flex" flex-direction="column" gap=4 padding="8px 10px" border-radius=12 background-color=(choice.voted ? "light-dark(#e3efff, #1a2d4c)" : "light-dark(#ffffff, #14171f)") border=(choice.voted ? "1px solid -exact-system-blue" : "1px solid -exact-separator") text-align="left"
+            button appearance="none" disabled=message.pollClosed press=votePoll(message.id, choice.position, choice.voted) testId=`poll-choice-${message.id}-${choice.position}` aria-pressed=choice.voted aria-label=`${choice.text}, ${choice.votes} ${choice.votes == 1 ? "vote" : "votes"}` display="flex" flex-direction="column" gap=4 padding="8px 10px" border-radius=12 background-color=(choice.voted ? "light-dark(#e3efff, #1a2d4c)" : "light-dark(#ffffff, #14171f)") border=(choice.voted ? "1px solid -exact-system-blue" : "1px solid -exact-separator") text-align="left"
               row align-items="center" justify-content="space-between" gap=8
                 row align-items="center" gap=8 flex=1 min-width=0
                   image (choice.voted ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
                   text choice.text font="-exact-subheadline" class=Ink flex=1 min-width=0
-                text `${choice.votes} (${votePercent(choice.votes, message.pollTotalVotes)}%)` font="-exact-caption1" font-weight=600 color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
+                // The count keeps its place before the first vote, so the first moves no text
+                text (message.pollTotalVotes > 0 ? `${choice.votes}` : "") font="-exact-caption1" font-weight=600 font-variant-numeric="tabular-nums" text-align="right" min-width="1.5rem" flex-shrink=0 color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
               row height=4 border-radius=2 overflow="hidden" background-color="light-dark(#e5e8f0, #252936)"
                 box height=4 border-radius=2 width=`${votePercent(choice.votes, message.pollTotalVotes)}%` background-color=(choice.voted ? "-exact-system-blue" : "light-dark(#8fa4c8, #4d5f80)") -exact-layout-transition="-exact-spring(157.914, 25.1327, 1)"
 
 // Nova's answer, the same row from its first frame of thinking to the saved
-// message (`live` while it answers), laid out alike in both: its thinking
-// as a disclosure, the answer's card from its first word, and one line of
-// fixed height that says what Nova is doing while it answers and then holds
-// Copy, Read and the like, so finishing moves nothing
+// message (`live` while it answers), laid out alike in both: how it got there
+// (its thinking and the steps it took) as one disclosure, the answer's card
+// from its first word, and one line of fixed height that shows Nova at work
+// while it answers and then holds Copy, Read and Like, so finishing moves
+// nothing
 component AgentMessageRow
   inject
     platform: string
@@ -337,7 +347,8 @@ component AgentMessageRow
     now: number
     utcOffset: number
     reduced: bool
-    // Nova is still answering, and what it is doing
+    // Nova is still answering, and what it is doing when that is more than
+    // thinking or writing (a step, such as making a poll)
     live: bool
     status: string
     speakingId: string
@@ -348,13 +359,11 @@ component AgentMessageRow
     sendPrompt: action
     widgetUpdate: action
   state showThinking = false
-  state showSteps = false
-  derive duration = formatThinkingTime(message.thinkingMs)
   derive isSpeaking = speakingId == message.id
+  derive hasWork = message.thinking != "" or message.steps.length > 0
+  derive workLabel = live ? "Thinking" : (message.thinking != "" ? thoughtFor(message.thinkingMs) : (message.steps.length == 1 ? "1 step" : `${message.steps.length} steps`))
   action toggleThinking
     showThinking = not showThinking
-  action toggleSteps
-    showSteps = not showSteps
   derive copiedAll = copied == `answer:${message.id}`
   action copyAnswer
     copyCode(`answer:${message.id}`, message.body)
@@ -368,21 +377,30 @@ component AgentMessageRow
         row justify-content="flex-start" margin-bottom=6
           text message.quoted class=Secondary border-left="2px solid -exact-separator" padding-left=8 max-width="85%" font-size="0.764706rem" line-clamp=2
       column max-width="92%" gap=6
-        if message.thinking != ""
+        if hasWork
           column gap=4
-            button appearance="none" press=toggleThinking testId=`thinking-toggle-${message.id}` aria-expanded=showThinking display="flex" flex-direction="row" align-items="center" gap=6 padding="4px 8px" border-radius=10 align-self="flex-start" background-color="light-dark(#eef1f7, #1e2128)"
+            button appearance="none" press=toggleThinking testId=`thinking-toggle-${message.id}` aria-expanded=showThinking display="flex" flex-direction="row" align-items="center" gap=6 padding="4px 8px" border-radius=10 align-self="flex-start" background-color="light-dark(#eef1f7, #1e2128)" -exact-hit-slop="10px 0px"
               image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="-exact-system-blue"
-              text (live ? "Thinking" : (duration != "" ? `Thought for ${duration}` : "Thoughts")) font="-exact-caption1" font-weight=600 class=Secondary
+              text workLabel font="-exact-caption1" font-weight=600 class=Secondary
               image "symbol:forward-chevron" aria-hidden=true font-size="0.647059rem" color="-exact-secondary-label" rotate=(showThinking ? "90deg" : "0deg") transition=(reduced ? "none" : "rotate -exact-spring(157.914, 25.1327, 1)")
             // Its height follows on the same spring as the chevron (UIKit's
             // default: 0.5 s, no bounce), and the rows below ride along
             column height=(showThinking ? "auto" : "0px") overflow="hidden" inert=(not showThinking) aria-hidden=(not showThinking) -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
-              row testId=`thinking-body-${message.id}` gap=8 align-items="stretch" padding="8px 10px" border-radius=10 background-color="light-dark(#f4f6fb, #181b22)"
-                box width=2 border-radius=1 flex-shrink=0 background-color="-exact-system-blue"
-                text message.thinking font="-exact-footnote" class=Secondary white-space="pre-wrap" flex=1 min-width=0
+              column testId=`thinking-body-${message.id}` gap=8 padding="8px 10px" border-radius=10 background-color="light-dark(#f4f6fb, #181b22)"
+                if message.thinking != ""
+                  row gap=8 align-items="stretch"
+                    box width=2 border-radius=1 flex-shrink=0 background-color="-exact-system-blue"
+                    text message.thinking font="-exact-footnote" class=Secondary white-space="pre-wrap" flex=1 min-width=0
+                if message.steps.length > 0
+                  column testId=`steps-list-${message.id}` gap=4
+                    for step in message.steps key=step.id
+                      row align-items="center" gap=6
+                        box class=IconSlot font-size="0.705882rem"
+                          image (step.status == "succeeded" or step.status == "approved" ? "symbol:checkmark" : (step.status == "failed" or step.status == "denied" ? "symbol:close" : "symbol:timer")) aria-hidden=true color=(step.status == "succeeded" or step.status == "approved" ? "-exact-system-green" : (step.status == "failed" or step.status == "denied" ? "-exact-system-red" : "-exact-system-blue"))
+                        text step.label font="-exact-caption1" class=Secondary flex=1 min-width=0
         if message.blocks.length > 0 or message.body != ""
           // It and the parts below slide on the disclosure's spring as the
-          // thinking or steps open above them, and it grows on the same spring
+          // disclosure opens above them, and it grows on the same spring
           // as the answer comes in, its content clipped to it as it grows, as
           // UIKit reveals a growing cell
           column testId=`agent-card-${message.id}` padding="12px 14px" border-radius=18 background-color="light-dark(#f2f3f7, #1f2229)" border="1px solid -exact-separator" gap=8 overflow="hidden" -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
@@ -390,17 +408,17 @@ component AgentMessageRow
               RichContent(messageId=(live ? "" : message.id), blocks=message.blocks, copyCode=copyCode, copied=copied, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
             else
               text message.body testId=`incoming-text-bubble-${message.id}` font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
-        // One line of fixed height: a label that changes (Copy, Copied, or
-        // what Nova is doing) moves nothing below it
-        row testId=(live ? "agent-live-status" : `agent-actions-${message.id}`) align-items="center" gap=10 padding-left=4 height="1.75rem" flex-wrap="nowrap" overflow="hidden" -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
+        // One line of fixed height: while Nova answers, its dots (and the step
+        // it is on), then the controls, so finishing moves nothing below it
+        row testId=(live ? "agent-live-status" : `agent-actions-${message.id}`) align-items="center" gap=10 padding-left=4 height="1.75rem" flex-wrap="nowrap" -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
           if live
-            row align-items="center" gap=6 min-width=0
-              text status font="-exact-caption1" font-weight=600 color="-exact-system-blue" min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-              if not reduced
-                row gap=3 align-items="center" aria-hidden=true flex-shrink=0
-                  box width=4 height=4 border-radius=2 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out infinite alternate"
-                  box width=4 height=4 border-radius=2 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out 0.2s infinite alternate"
-                  box width=4 height=4 border-radius=2 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out 0.4s infinite alternate"
+            row align-items="center" gap=6 min-width=0 padding-left=6
+              row gap=3 align-items="center" aria-hidden=true flex-shrink=0
+                box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out infinite alternate")
+                box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out 0.2s infinite alternate")
+                box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out 0.4s infinite alternate")
+              if status != ""
+                text status font="-exact-caption1" class=Secondary min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
           else
             button appearance="none" press=copyAnswer testId=`copy-agent-${message.id}` aria-label="Copy response" class=AgentAction
               box class=IconSlot font-size="0.764706rem"
@@ -410,29 +428,17 @@ component AgentMessageRow
               box class=IconSlot font-size="0.764706rem"
                 image (isSpeaking ? "symbol:stop-fill" : "symbol:speaker") aria-hidden=true color=(isSpeaking ? "-exact-system-blue" : "-exact-secondary-label")
               Swap(on=isSpeaking, onText="Stop", offText="Read", onColor="-exact-system-blue", offColor="-exact-secondary-label", font="-exact-caption1", weight=400)
-            button appearance="none" press=likeMessage(message.id, message.liked) testId=`like-agent-${message.id}` aria-label=(message.liked ? "Unlike" : "Like") class=AgentAction
+            button appearance="none" press=likeMessage(message.id, message.liked) testId=`like-agent-${message.id}` aria-label=(message.liked ? "Unlike" : "Like") class=AgentAction -exact-hit-slop="12px 8px"
               box class=IconSlot font-size="0.764706rem"
                 image (message.liked ? "symbol:heart-fill" : "symbol:heart") aria-hidden=true color=(message.liked ? "-exact-system-red" : "-exact-secondary-label")
-            if message.steps.length > 0
-              button appearance="none" press=toggleSteps testId=`steps-toggle-${message.id}` aria-expanded=showSteps class=AgentAction
-                image "symbol:layers" aria-hidden=true font-size="0.705882rem" color="-exact-secondary-label"
-                text `${message.steps.length} ${message.steps.length == 1 ? "step" : "steps"}` font="-exact-caption1" class=Secondary
-            if message.model != ""
-              text (message.model.includes("mini") ? "Fast" : "Thinking") font="-exact-caption1" class=Secondary min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-        // The steps open as the thinking does
-        column height=(showSteps and message.steps.length > 0 ? "auto" : "0px") overflow="hidden" inert=(not showSteps) aria-hidden=(not showSteps) -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
-          column testId=`steps-list-${message.id}` gap=4 padding="8px 10px" border-radius=10 background-color="light-dark(#f6f7fa, #191b22)" border="1px solid -exact-separator"
-            for step in message.steps key=step.id
-              row align-items="center" gap=6
-                image (step.status == "succeeded" or step.status == "approved" ? "symbol:checkmark" : (step.status == "failed" or step.status == "denied" ? "symbol:close" : "symbol:timer")) aria-hidden=true font-size="0.705882rem" color=(step.status == "succeeded" or step.status == "approved" ? "-exact-system-green" : (step.status == "failed" or step.status == "denied" ? "-exact-system-red" : "-exact-system-blue"))
-                text (step.tool != "" ? `${step.tool}: ${step.label}` : step.label) font="-exact-caption1" class=Secondary flex=1 min-width=0
         // The suggestions stay with the newest answer: once another message
-        // follows, they fold away on the same spring, not at once
+        // follows, they fold away on the same spring, not at once. Each is 36
+        // points tall, its tap area 44, the two meeting in the gap between rows
         column height=(not live and message.last and message.followups.length > 0 ? "auto" : "0px") overflow="hidden" inert=(live or not message.last) aria-hidden=(live or not message.last) -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
-          row testId=`followups-${message.id}` gap=6 flex-wrap="wrap" padding-top=2
+          row testId=`followups-${message.id}` gap=8 flex-wrap="wrap" padding-top=4 padding-bottom=4
             for suggestion, i in message.followups key=suggestion
-              button appearance="none" press=sendPrompt(suggestion) testId=`followup-${message.id}-${i}` padding="5px 10px" border-radius=12 background-color="light-dark(#f4f6fb, #1b1e26)" border="1px solid -exact-separator"
-                text suggestion font="-exact-caption1" class=Ink
+              button appearance="none" press=sendPrompt(suggestion) testId=`followup-${message.id}-${i}` display="flex" align-items="center" min-height="2.25rem" box-sizing="border-box" padding="6px 12px" border-radius=18 background-color="light-dark(#f4f6fb, #1b1e26)" border="1px solid -exact-separator" text-align="left" -exact-hit-slop="4px 0px"
+                text suggestion font="-exact-footnote" class=Ink
 
 // The examples: twelve prompts that together use every kind of block Nova
 // can show, by area; one sends its prompt as a message to Nova
@@ -457,12 +463,14 @@ component AgentCatalogCard
         row align-items="center" gap=6
           image "symbol:sparkles" aria-hidden=true font-size="0.882353rem" color="-exact-system-indigo"
           text "Examples" font="-exact-footnote" font-weight=600 class=Ink
-        button appearance="none" press=exitCatalog testId="catalog-close" aria-label="Close examples gallery" width=26 height=26 border-radius=13 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
+        button appearance="none" press=exitCatalog testId="catalog-close" aria-label="Close Examples" -exact-hit-slop="9px" width=26 height=26 border-radius=13 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
           image "symbol:close" aria-hidden=true font-size="0.7rem" class=Ink
       input type="search" value=searchQuery input=setQuery placeholder="Search examples" aria-label="Search examples" testId="catalog-search" padding="7px 10px" border-radius=10 background-color="light-dark(#ffffff, #13111c)" border="1px solid -exact-separator" font="-exact-footnote" class=Ink
-      row testId="catalog-domains" gap=6 overflow-x="auto" padding-bottom=2
+      // The areas scroll out to the card's edges, each 32 points tall with a 44
+      // point tap area inside the scroller's clip
+      row testId="catalog-domains" gap=6 overflow-x="auto" scrollbar-width="none" margin="-6px -14px" padding="6px 14px"
         for d in domains key=d
-          button appearance="none" press=setDomain(d) testId=`catalog-domain-${d}` min-height=28 padding="4px 11px" border-radius=10 flex-shrink=0 display="flex" align-items="center" background-color=(selectedDomain == d ? "light-dark(#4338ca, #4f46e5)" : "light-dark(#ffffff, #231f36)") border=(selectedDomain == d ? "1px solid light-dark(#4338ca, #6366f1)" : "1px solid -exact-separator")
+          button appearance="none" press=setDomain(d) testId=`catalog-domain-${d}` min-height=32 box-sizing="border-box" -exact-hit-slop="6px 0px" padding="4px 12px" border-radius=10 flex-shrink=0 display="flex" align-items="center" background-color=(selectedDomain == d ? "light-dark(#4338ca, #4f46e5)" : "light-dark(#ffffff, #231f36)") border=(selectedDomain == d ? "1px solid light-dark(#4338ca, #6366f1)" : "1px solid -exact-separator")
             text d font="-exact-caption1" font-weight=600 color=(selectedDomain == d ? "light-dark(#ffffff, #ffffff)" : "-exact-label")
       column testId="catalog-list" max-height=220 overflow-y="auto" gap=6
         for item in items key=item.id
@@ -491,26 +499,24 @@ component AgentContextCard
   resource battery = getBattery() as shape BatteryManager else empty(level=-1)
   resource network = connection() as shape NetworkInformation else empty(type="unknown")
   resource power = powerState() as shape PowerState else empty()
-  derive batteryLabel = battery.level >= 0 ? `${round(battery.level * 100)}%${battery.charging ? " ⚡" : ""}` : "AC"
-  derive netLabel = network.type
-  derive timeLabel = formatTime(now, utcOffset, "short")
+  // What the phone says about itself, in words, leaving out what it cannot tell
+  derive phoneFacts = [platformName(platform), `it's ${formatTime(now, utcOffset, "short")}`].concat(battery.level >= 0 ? [`battery at ${round(battery.level * 100)}%${battery.charging ? " and charging" : ""}`] : []).concat(networkFact(network.type) != "" ? [networkFact(network.type)] : []).concat(power.lowPowerMode ? ["Low Power Mode on"] : []).concat(network.saveData ? ["saving data"] : [])
   action shareContext
-    let summary = `[context: platform=${platform} | time=${timeLabel} | battery=${batteryLabel} | network=${netLabel} | lowPower=${power.lowPowerMode ? "true" : "false"} | saveData=${network.saveData ? "true" : "false"} | threadMessages=${messageCount} | memoryFacts=${agent.memory.length}] Review my current context.`
-    sendPrompt(summary)
+    sendPrompt(`About this phone: ${phoneFacts.join(", ")}. What should I keep in mind?`)
     exitContext()
   action setApproval(on: bool)
     if on != agent.requireApproval
       toggleApproval()
   action testSecurity
-    sendPrompt("Explain Ibex capability security and try fetching https://evil.example/steal")
+    sendPrompt("Try to fetch https://evil.example/steal and tell me what stops you.")
     exitContext()
   view
     column testId="agent-context-card" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f2f7f4, #14211b)" border="1px solid light-dark(#bfe0cd, #254534)" gap=8
       row align-items="center" justify-content="space-between" gap=8
         row align-items="center" gap=6
-          image "symbol:lock" aria-hidden=true font-size="0.882353rem" color="-exact-system-green"
-          text "What Nova knows" font="-exact-footnote" font-weight=600 class=Ink
-        button appearance="none" press=exitContext testId="context-close" aria-label="Close context panel" width=26 height=26 border-radius=13 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
+          image "symbol:book" aria-hidden=true font-size="0.882353rem" color="-exact-system-green"
+          text "Memory" font="-exact-footnote" font-weight=600 class=Ink
+        button appearance="none" press=exitContext testId="context-close" aria-label="Close Memory" -exact-hit-slop="9px" width=26 height=26 border-radius=13 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
           image "symbol:close" aria-hidden=true font-size="0.7rem" class=Ink
       column gap=4 padding="8px 10px" border-radius=10 background-color="light-dark(#ffffffcc, #0f1914cc)"
         text `Nova reads this conversation (${messageCount} ${messageCount == 1 ? "message" : "messages"}) and remembers ${agent.memory.length == 0 ? "nothing yet" : (agent.memory.length == 1 ? "one thing" : `${agent.memory.length} things`)}.` testId="context-summary" font="-exact-caption1" class=Secondary
@@ -638,7 +644,7 @@ component AgentVoiceBar
               box width=3 height=15 border-radius=1.5 background-color=(listening ? "-exact-system-red" : "-exact-system-blue") animation="dot 0.9s ease-in-out 0.15s infinite alternate"
               box width=3 height=10 border-radius=1.5 background-color=(listening ? "-exact-system-red" : "-exact-system-blue") animation="dot 0.9s ease-in-out 0.3s infinite alternate"
         row align-items="center" gap=6
-          button appearance="none" press=dismissVoice testId="voice-close" aria-label="Close voice mode" width=28 height=28 border-radius=14 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
+          button appearance="none" press=dismissVoice testId="voice-close" aria-label="Close Voice" -exact-hit-slop="8px" width=28 height=28 border-radius=14 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
             image "symbol:close" aria-hidden=true font-size="0.75rem" class=Ink
       row align-items="center" justify-content="space-between" gap=8
         text "Read replies aloud" font="-exact-footnote" class=Ink
@@ -664,9 +670,9 @@ component AgentVoiceBar
           image (listening ? "symbol:send" : "symbol:microphone") aria-hidden=true font-size="0.823529rem" color="light-dark(#ffffff, #ffffff)"
           // Its three labels share one cell, as wide as the widest, so the button keeps its size
           box display="grid"
-            text "Speak" grid-row="1" grid-column="1" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)" opacity=(listening ? 0 : 1) aria-hidden=listening
-            text "Stop" grid-row="1" grid-column="1" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)" opacity=(listening and transcriptText == "" ? 1 : 0) aria-hidden=(not (listening and transcriptText == ""))
-            text "Send" grid-row="1" grid-column="1" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)" opacity=(listening and transcriptText != "" ? 1 : 0) aria-hidden=(not (listening and transcriptText != ""))
+            text "Speak" grid-row="1" grid-column="1" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)" visibility=(listening ? "hidden" : "visible")
+            text "Stop" grid-row="1" grid-column="1" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)" visibility=(listening and transcriptText == "" ? "visible" : "hidden")
+            text "Send" grid-row="1" grid-column="1" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)" visibility=(listening and transcriptText != "" ? "visible" : "hidden")
 
 // Inline Approve/Decline card for paused mutating tool calls.
 component AgentApprovalCard
@@ -688,12 +694,12 @@ component AgentApprovalCard
         button appearance="none" press=deny testId="inline-deny-agent" class=AgentSecondaryBtn
           image "symbol:close" aria-hidden=true font-size="0.764706rem" class=Ink
           text "Don't Allow" font="-exact-footnote" font-weight=600 class=Ink
-        button appearance="none" press=approve testId="inline-approve-agent" display="flex" flex-direction="row" align-items="center" gap=4 padding="6px 12px" border-radius=12 background-color="-exact-system-blue"
+        button appearance="none" press=approve testId="inline-approve-agent" class=AgentSecondaryBtn background-color="-exact-system-blue"
           image "symbol:checkmark" aria-hidden=true font-size="0.764706rem" color="light-dark(#ffffff, #ffffff)"
           text "Allow" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)"
 
 // The bar above the field in Nova's conversation: the examples, voice, what
-// Nova knows, thinking or fast answers, and a few starters
+// Nova remembers, a menu of thinking or fast answers, and a few starters
 component AgentToolbar
   inject
     platform: string
@@ -703,13 +709,14 @@ component AgentToolbar
     openCatalog: action
     openVoice: action
     openContext: action
-    toggleModel: action
     sendPrompt: action
   derive isFast = model == "mock-gpt-5-mini"
   view
     // It runs to the bar's edges, its chips resting in line with the field
-    // and scrolling out to the screen's edges, with no scroll bar
-    row testId="agent-starter-strip" gap=8 padding-bottom=8 overflow-x="auto" scrollbar-width="none" margin-left="calc(0px - var(--composer-side-left))" margin-right="calc(0px - var(--composer-side-right))" padding-left="var(--composer-side-left)" padding-right="var(--composer-side-right)"
+    // and scrolling out to the screen's edges, with no scroll bar; it pads
+    // its top as far as it reaches above, so the chips' tap areas lie
+    // inside its clip
+    row testId="agent-starter-strip" gap=8 padding-top=7 margin-top=-7 padding-bottom=8 box-sizing="border-box" overflow-x="auto" scrollbar-width="none" margin-left="calc(0px - var(--composer-side-left))" margin-right="calc(0px - var(--composer-side-right))" padding-left="var(--composer-side-left)" padding-right="var(--composer-side-right)"
       button appearance="none" press=openCatalog testId="open-catalog" class=AgentChip background-color="light-dark(#f1edff, #211c36)" border="1px solid light-dark(#cfc4f7, #3a3161)"
         image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="light-dark(#4338ca, #a5b4fc)"
         text "Examples" font="-exact-footnote" font-weight=600 color="light-dark(#4338ca, #a5b4fc)"
@@ -717,17 +724,19 @@ component AgentToolbar
         image "symbol:waveform" aria-hidden=true font-size="0.764706rem" color="light-dark(#0055b3, #70b5ff)"
         text "Voice" font="-exact-footnote" font-weight=600 color="light-dark(#0055b3, #70b5ff)"
       button appearance="none" press=openContext testId="open-context" class=AgentChip background-color="light-dark(#ebf7f0, #14261e)" border="1px solid light-dark(#b9dfc8, #244836)"
-        image "symbol:lock" aria-hidden=true font-size="0.764706rem" color="light-dark(#157347, #34d399)"
+        image "symbol:book" aria-hidden=true font-size="0.764706rem" color="light-dark(#157347, #34d399)"
         text "Memory" font="-exact-footnote" font-weight=600 color="light-dark(#157347, #34d399)"
-      button appearance="none" press=toggleModel testId="agent-model-toggle" class=AgentChip
-        image (isFast ? "symbol:speed" : "symbol:sparkles") aria-hidden=true font-size="0.764706rem" color="-exact-system-blue"
+      // How Nova answers, chosen from a menu (`agent-mode-menu`), as a
+      // platform pop-up button is: its choice and the up-down chevrons
+      button appearance="none" popovertarget="agent-mode-menu" testId="agent-model-toggle" aria-label=(isFast ? "Answers: Fast" : "Answers: Thinking") class=AgentChip
         Swap(on=isFast, onText="Fast", offText="Thinking", onColor="-exact-label", offColor="-exact-label", font="-exact-footnote", weight=600)
+        image "symbol:chooser" aria-hidden=true font-size="0.647059rem" color="-exact-secondary-label"
       if showStarters
-        button appearance="none" press=sendPrompt("poll: Which trail for Saturday? Ridge Trail, Lake Loop, Canyon Overlook") testId="chip-poll" class=AgentChip
-          text "Live Poll" font="-exact-footnote" class=Ink
+        button appearance="none" press=sendPrompt("Make a poll: Which trail for Saturday? Ridge Trail, Lake Loop or Canyon Overlook") testId="chip-poll" class=AgentChip
+          text "Poll" font="-exact-footnote" class=Ink
         button appearance="none" press=sendPrompt("Draft a weekend plan checklist") testId="chip-plan" class=AgentChip
           text "Checklist" font="-exact-footnote" class=Ink
-        button appearance="none" press=sendPrompt("remind us in 15 minutes to bring water") testId="chip-remind" class=AgentChip
+        button appearance="none" press=sendPrompt("Remind us in 15 minutes to bring water") testId="chip-remind" class=AgentChip
           text "Reminder" font="-exact-footnote" class=Ink
         button appearance="none" press=sendPrompt("Share a TypeScript code example") testId="chip-code" class=AgentChip
           text "Code" font="-exact-footnote" class=Ink

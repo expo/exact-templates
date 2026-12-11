@@ -85,22 +85,22 @@ export const READ = { 'sam-alex/alex': 'all', 'sam-priya/priya': 'all', 'sam-jor
 // Nova's welcome in Sam's conversation with it, sent a day before now
 export const WELCOME = {
   ago: 86400,
-  body: 'Hi Sam! I’m Nova. Ask me to search this thread, summarize messages, remember facts, draft a plan or code snippet, create polls, or schedule reminders.',
+  body: 'Hi Sam! I’m Nova. Ask me to search this conversation, sum it up, remember things for everyone, make a poll, set a reminder, or draft a plan or some code.',
   model: WELCOME_MODEL,
-  thinking: 'Welcoming Sam and summarizing the built-in agentic tools and rich responses available in this conversation.',
+  thinking: 'Saying hello to Sam, and what I can do here.',
   thinkingMs: 420,
   followups: ['Share a TypeScript code example', 'Draft a weekend plan checklist', 'Compare sync options in a table'],
   blocks: parseRichBlocks([
     '### Hi Sam, I’m Nova',
     '',
-    'I can run tools inside this chat and stream thinking steps and structured answers:',
+    'Here’s what I can do in this conversation:',
     '',
-    '- Search messages with citations (“search pastries”)',
-    '- Summarize discussions or remember shared facts',
-    '- Create polls, schedule reminders, or share code snippets & plans',
+    '- Search it, and show where I found things (“Search for pastries”)',
+    '- Sum it up, or remember things for everyone',
+    '- Make polls, set reminders, or draft plans and code',
     '',
     '> [!tip] Try it out',
-    '> Ask for a “code example”, “weekend plan”, or “compare options”.',
+    '> Ask for a code example, a weekend plan, or a comparison.',
   ].join('\n')),
 };
 

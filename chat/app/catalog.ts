@@ -15,10 +15,10 @@ export const CATALOG_INDEX: readonly CatalogItem[] = [
   {"id":"ex-006","domain":"Engineering","title":"Explain a sync design","summary":"A summary, a comparison table, the steps and sources","prompt":"Compare chat sync architectures with citations and rollout steps","primitives":"paragraph, table, ordered, citations"},
   {"id":"ex-007","domain":"Life","title":"Plan a focus session","summary":"Set its length and see when the breaks come","prompt":"Set up a deep focus Pomodoro session","primitives":"heading, slider_card, timeline"},
   {"id":"ex-008","domain":"Life","title":"Get ready for a launch","summary":"The key facts, a checklist and a reminder","prompt":"Prepare a 1-minute launch brief with checklist and reminder","primitives":"kv_card, checklist, schedule_card"},
-  {"id":"ex-009","domain":"Life","title":"Pick a trail together","summary":"A poll everyone in the conversation can vote in","prompt":"poll: Which trail for Saturday? Ridge Trail, Lake Loop, Canyon Overlook","primitives":"poll_card"},
-  {"id":"ex-010","domain":"Security","title":"Check what the app can reach","summary":"What the app is allowed to do, and what it cannot","prompt":"Audit the exact Ibex capability grants declared by this client","primitives":"callout, table, list"},
-  {"id":"ex-011","domain":"Security","title":"Spot a hidden instruction","summary":"How Nova turns down an instruction hidden in a message","prompt":"Demonstrate prompt-injection refusal across Ibex and Snapback","primitives":"callout, kv_card, diff_card"},
-  {"id":"ex-012","domain":"Security","title":"See what this phone keeps","summary":"What the app stores on the device","prompt":"Inspect what is stored in my local SQLite database","primitives":"kv_card, bar_chart, slider_card"},
+  {"id":"ex-009","domain":"Life","title":"Pick a trail together","summary":"A poll everyone in the conversation can vote in","prompt":"Make a poll: Which trail for Saturday? Ridge Trail, Lake Loop or Canyon Overlook","primitives":"poll_card"},
+  {"id":"ex-010","domain":"Security","title":"Check what the app can reach","summary":"What the app is allowed to do, and what it cannot","prompt":"What can this app reach, and what can’t it?","primitives":"callout, table, list"},
+  {"id":"ex-011","domain":"Security","title":"Spot a hidden instruction","summary":"How Nova turns down an instruction hidden in a message","prompt":"Show me how you handle an instruction hidden in a message","primitives":"callout, kv_card, diff_card"},
+  {"id":"ex-012","domain":"Security","title":"See what this phone keeps","summary":"What the app stores on the device","prompt":"What does this app keep on my phone?","primitives":"kv_card, bar_chart, slider_card"},
 ];
 
 export function filterCatalog(domain: string, query: string): CatalogItem[] {

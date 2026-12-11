@@ -198,16 +198,19 @@ export function toPlainText(markdown) {
   }).filter(Boolean).join('\n\n').slice(0, 4000);
 }
 
+// What to ask next, as a person would type it, about what the answer just did; each one is something Nova acts on
 export function suggestFollowups(blocks = [], toolResults = []) {
   const tools = new Set(toolResults.map((t) => t.name));
-  if (tools.has('search_messages')) return ['Summarize this thread', 'Remember the key takeaway'];
-  if (tools.has('summarize_thread')) return ['Draft an action checklist', 'Create a poll for next steps'];
+  if (tools.has('create_poll')) return ['Remind us in 15 minutes to vote'];
+  if (tools.has('schedule_message')) return ['Draft a weekend plan checklist'];
+  if (tools.has('search_messages')) return ['Summarize this conversation', 'Remember the key point'];
+  if (tools.has('summarize_thread')) return ['Draft an action checklist', 'What do you remember?'];
   if (tools.has('remember')) return ['What do you remember?', 'Share a code example'];
-  if (blocks.some((b) => b.kind === 'diff_card')) return ['Share a TypeScript code example', 'Run CI/CD deployment pipeline'];
+  if (blocks.some((b) => b.kind === 'diff_card')) return ['Share a TypeScript code example', 'Draft a rollout checklist'];
   if (blocks.some((b) => b.kind === 'slider_card')) return ['Show monthly spending breakdown', 'Draft a weekend plan checklist'];
-  if (blocks.some((b) => b.kind === 'choice_cards')) return ['poll: Which option wins? Option A, Option B, Option C', 'remind us in 15 minutes to confirm'];
+  if (blocks.some((b) => b.kind === 'choice_cards')) return ['Make a poll: Which option wins? Option A, Option B or Option C', 'Remind us in 15 minutes to confirm'];
   if (blocks.some((b) => b.kind === 'code')) return ['Compare sync options in a table', 'Draft a rollout checklist'];
-  if (blocks.some((b) => b.kind === 'checklist')) return ['poll: Which time works? 9am, 10am, Noon', 'remind us in 15 minutes to head out'];
+  if (blocks.some((b) => b.kind === 'checklist')) return ['Make a poll: Which time works? 9am, 10am or noon', 'Remind us in 15 minutes to head out'];
   if (blocks.some((b) => b.kind === 'table' || b.kind === 'kpi_grid' || b.kind === 'bar_chart')) return ['Share a TypeScript code example', 'Draft an action checklist'];
   return ['Share a TypeScript code example', 'Draft a weekend plan checklist', 'Compare sync options in a table'];
 }

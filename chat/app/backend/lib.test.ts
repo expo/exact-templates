@@ -85,10 +85,11 @@ describe('rich replies', () => {
   });
 
   test('follow-ups fit what the reply did, and an oversized reply\'s formatting shrinks within the budget', () => {
-    expect(suggestFollowups([], [{ name: 'search_messages' }])).toEqual(['Summarize this thread', 'Remember the key takeaway']);
-    expect(suggestFollowups([], [{ name: 'summarize_thread' }])).toEqual(['Draft an action checklist', 'Create a poll for next steps']);
+    expect(suggestFollowups([], [{ name: 'create_poll' }])).toEqual(['Remind us in 15 minutes to vote']);
+    expect(suggestFollowups([], [{ name: 'search_messages' }])).toEqual(['Summarize this conversation', 'Remember the key point']);
+    expect(suggestFollowups([], [{ name: 'summarize_thread' }])).toEqual(['Draft an action checklist', 'What do you remember?']);
     expect(suggestFollowups([], [{ name: 'remember' }])).toEqual(['What do you remember?', 'Share a code example']);
-    for (const [kind, first] of [['diff_card', 'Share a TypeScript code example'], ['slider_card', 'Show monthly spending breakdown'], ['choice_cards', 'poll: Which option wins? Option A, Option B, Option C'], ['code', 'Compare sync options in a table'], ['checklist', 'poll: Which time works? 9am, 10am, Noon'], ['table', 'Share a TypeScript code example']] as const) {
+    for (const [kind, first] of [['diff_card', 'Share a TypeScript code example'], ['slider_card', 'Show monthly spending breakdown'], ['choice_cards', 'Make a poll: Which option wins? Option A, Option B or Option C'], ['code', 'Compare sync options in a table'], ['checklist', 'Make a poll: Which time works? 9am, 10am or noon'], ['table', 'Share a TypeScript code example']] as const) {
       expect([kind, suggestFollowups([{ kind }], [])[0]]).toEqual([kind, first]);
     }
     expect(suggestFollowups([], []).length).toBe(3);
@@ -152,7 +153,7 @@ describe('the model client', () => {
 
     expect((await ask('search for pastries').turn).toolCalls).toEqual([{ name: 'search_messages', args: { query: 'pastries' } }]);
     const declined = await ask('search for pastries', { toolResults: [{ name: 'create_poll', args: {}, denied: true, reason: 'Not now' }] }).turn;
-    expect([declined.toolCalls, declined.text]).toEqual([undefined, expect.stringContaining('skipped `create_poll` (Not now)')]);
+    expect([declined.toolCalls, declined.text]).toEqual([undefined, expect.stringContaining('I won’t make a poll (Not now)')]);
   });
 
   test('retries a server that fails for a moment, gives up on one that keeps failing, and does not retry a refusal', async () => {

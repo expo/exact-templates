@@ -240,8 +240,9 @@ component ExactChat
   // key the answer is saved under, and once the transcript has that message
   // the saved one takes the same row, so nothing is removed and added
   derive liveKey = agentState.contact == openId ? agentState.streamKey : ""
-  // What Nova is doing, on its answer's status line while it answers
-  derive agentStatus = agentState.streamLabel != "" ? agentState.streamLabel : (agentState.activeSummary != "" ? agentState.activeSummary : (agentState.streamBody != "" ? "Writing" : "Thinking"))
+  // The step Nova is on (making a poll), beside its dots while it answers;
+  // its thinking and writing show as themselves, in the disclosure and the card
+  derive agentStatus = agentState.streamStatus == "tool_use" ? agentState.streamLabel : ""
   derive streamShown = liveKey != "" and flying == "" and not loaded.map(m => m.id).includes(liveKey)
   derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
   derive typingRow = typing and streamRow.length == 0 ? [Message(id="typing", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
@@ -562,6 +563,9 @@ component ExactChat
     if next
       contextOpen = false
       catalogOpen = false
+      // Reads aloud only the replies that come once it is open, not one
+      // already on the screen
+      lastSpokenId = match loaded.at(-1) { case some(m) => m.id, case none => lastSpokenId }
     if not next and tts.speaking
       speakingId = ""
       send speechStopped = cancelSpeech()
@@ -592,9 +596,8 @@ component ExactChat
       send agentActed = command(persona, "votePoll", openId, messageKey, `${choicePos}`, wasVoted ? "0" : "1", wall.epochAtZero + performanceNow(), "")
   action toggleAutoSpeak
     autoSpeak = not autoSpeak
-  action toggleAgentModel
-    if openId != ""
-      let nextModel = agentModel == "mock-gpt-5-mini" ? "mock-gpt-5-thinking" : "mock-gpt-5-mini"
+  action setAgentModel(nextModel: string)
+    if openId != "" and nextModel != agentModel
       agentModel = nextModel
       send agentActed = command(persona, "setAgentModel", openId, nextModel, "", "", wall.epochAtZero + performanceNow(), "")
   action likeMessage(id: string, wasLiked: bool)
@@ -1007,7 +1010,7 @@ component ExactChat
                     AgentContextCard(agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter, exitContext=toggleContext)
                 else if threadRoot == "" and conversation.isAgent
                   column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
-                    AgentToolbar(model=agentModel, showStarters=(draft == "" and not agentActive and not pending(changed)), openCatalog=toggleCatalog, openVoice=toggleVoice, openContext=toggleContext, toggleModel=toggleAgentModel, sendPrompt=sendStarter)
+                    AgentToolbar(model=agentModel, showStarters=(draft == "" and not agentActive and not pending(changed)), openCatalog=toggleCatalog, openVoice=toggleVoice, openContext=toggleContext, sendPrompt=sendStarter)
         if entry.name == "inbox"
           // Its ground is the platform's: beside the conversation, UIKit's
           // sidebar, from the first frame, before its rows have loaded
@@ -1131,26 +1134,32 @@ component ExactChat
       column id="conversation-menu" popover="auto" role="menu"
         if agentState.pendingStepId != ""
           button press=approveAgent popovertarget="conversation-menu" popovertargetaction="hide" testId="approve-agent"
-            text `Approve: ${agentState.pendingLabel}`
+            text `Allow: ${agentState.pendingLabel}`
             image "symbol:checkmark"
           button press=denyAgent popovertarget="conversation-menu" popovertargetaction="hide" destructive=true testId="deny-agent"
-            text "Decline agent action"
+            text "Don't Allow"
             image "symbol:close"
         if agentState.activeStatus == "queued" or agentState.activeStatus == "thinking" or agentState.activeStatus == "tool_use" or agentState.activeStatus == "responding"
           button press=cancelAgent popovertarget="conversation-menu" popovertargetaction="hide" destructive=true testId="cancel-agent"
-            text "Stop agent"
+            text "Stop Nova"
             image "symbol:stop"
         if agentState.canAdd
           button press=addNova popovertarget="conversation-menu" popovertargetaction="hide" testId="add-agent"
             text "Add Nova"
             image "symbol:sparkles"
         if conversation.isAgent or agentState.runs.length > 0
-          button press=toggleApprovalGate popovertarget="conversation-menu" popovertargetaction="hide" testId="toggle-approval-gate"
-            text (agentState.requireApproval ? "Allow agent actions automatically" : "Require approval for agent actions")
-            image "symbol:lock"
+          // A setting, checked when on, its words the same either way
+          button press=toggleApprovalGate popovertarget="conversation-menu" popovertargetaction="hide" aria-checked=agentState.requireApproval testId="toggle-approval-gate"
+            text "Ask Before Acting"
         button press=deleteConversation popovertarget="conversation-menu" popovertargetaction="hide" destructive=true testId="delete-conversation"
           text "Delete Conversation"
           image "symbol:delete"
+      // How Nova answers, from its chip in the bar above the field
+      column id="agent-mode-menu" popover="auto" role="menu"
+        button press=setAgentModel("mock-gpt-5-thinking") popovertarget="agent-mode-menu" popovertargetaction="hide" aria-checked=(agentModel != "mock-gpt-5-mini") testId="agent-mode-thinking"
+          text "Thinking"
+        button press=setAgentModel("mock-gpt-5-mini") popovertarget="agent-mode-menu" popovertargetaction="hide" aria-checked=(agentModel == "mock-gpt-5-mini") testId="agent-mode-fast"
+          text "Fast"
       column id="account-menu" popover="auto" role="menu"
         for p in people key=p.id
           button press=switchTo(p.id) popovertarget="account-menu" popovertargetaction="hide" testId=`account-${p.id}`

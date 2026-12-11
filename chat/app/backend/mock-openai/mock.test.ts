@@ -10,6 +10,8 @@ describe('the planner', () => {
   test('calls the tool a person asks for, past a mention of the agent, and otherwise answers', () => {
     const cases: Array<[string, string | null, Record<string, unknown>]> = [
       ['@nova poll: Lunch? Tacos, Ramen', 'create_poll', { question: 'Lunch?', choices: ['Tacos', 'Ramen'], multiple: false }],
+      ['Make a poll: Which time works? 9am, 10am or noon', 'create_poll', { question: 'Which time works?', choices: ['9am', '10am', 'noon'], multiple: false }],
+      ['poll: Order? 1. Soup, 2) Salad', 'create_poll', { question: 'Order?', choices: ['Soup', 'Salad'], multiple: false }],
       ['remind us in 15 minutes to bring water', 'schedule_message', { delayMinutes: 15, body: 'bring water' }],
       ['remember diet: vegetarian', 'remember', { key: 'diet', value: 'vegetarian' }],
       ['remember that Sam likes tea', 'remember', { key: 'sam-likes-tea', value: 'Sam likes tea' }],
@@ -27,7 +29,7 @@ describe('the planner', () => {
     }
   });
 
-  test('answers from its tools\' results, saying which were declined and which failed', () => {
+  test('answers from its tools\' results in plain words, saying which were declined and which failed', () => {
     const plan = planCompletion({
       messages: [{ role: 'user', content: 'Sam: poll and search, please' }],
       toolResults: [
@@ -37,8 +39,9 @@ describe('the planner', () => {
       ],
     });
     expect(plan.toolCalls).toEqual([]);
-    expect(plan.content).toContain('skipped `create_poll` (Not now)');
-    expect(plan.content).toContain('`remember` reported: remember requires a key and a value');
+    expect(plan.content).toContain('I won’t make a poll (Not now)');
+    expect(plan.content).toContain('I couldn’t remember it: remember requires a key and a value');
+    expect(plan.content).not.toMatch(/create_poll|search_messages|`remember`/);
   });
 
   test('the catalog\'s 12 examples, in 4 domains, are found by their prompts and together use every kind of block within the reply budget', () => {
@@ -47,7 +50,7 @@ describe('the planner', () => {
     for (const example of AGENT_CATALOG) {
       expect([example.id, matchCatalogExample(example.prompt, { exactOnly: true })?.id]).toEqual([example.id, example.id]);
       const plan = planCompletion({ messages: [{ role: 'user', content: `Sam: [example:${example.id}] ${example.prompt}` }] });
-      if (/^poll:/i.test(example.prompt)) {
+      if (/^(?:make a )?poll:/i.test(example.prompt)) {
         expect([example.id, plan.toolCalls[0]?.name]).toEqual([example.id, 'create_poll']);
         kinds.add('poll_card');
         continue;

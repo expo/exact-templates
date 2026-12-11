@@ -1,7 +1,7 @@
 // Mock GPT's model: a deterministic planner that answers an OpenAI-style chat request with reasoning, a tool call
 // or a rich Markdown reply (from `catalog.mjs` for the catalog's examples). `server.mjs` serves it.
 
-import { TOOL_DEFS } from '../workers/lib/tools.mjs';
+import { TOOL_DEFS, phrases } from '../workers/lib/tools.mjs';
 import { matchCatalogExample } from './catalog.mjs';
 
 export const DEFAULT_MODEL = 'mock-gpt-5-thinking';
@@ -30,17 +30,16 @@ export function planCompletion({ messages = [], tools = [], model = DEFAULT_MODE
   const fastModel = model === 'mock-gpt-5-mini';
 
   if (toolResults.length > 0) {
-    const names = toolResults.map((t) => t.tool ?? t.name).join(', ');
     const reasoning = fastModel
-      ? `Formatting ${names} results concisely.`
-      : `Reviewing results from ${names}, checking citations and participant names, and formatting a clear reply.`;
+      ? 'Writing a short reply.'
+      : 'Checking what came back, then writing a short reply.';
     return makePlan({ reasoning, content: composeToolReply(toolResults), prompt: clean, slow });
   }
 
   // Exact catalog example launch (`[example:ex-XXX]` or exact catalog prompt).
-  // If the example's prompt explicitly triggers a live Snapback poll (`poll:`), let planToolCall execute it!
+  // An example that asks for a poll (`Make a poll: …`) makes a real one through `planToolCall`
   const strippedExample = clean.replace(/^\[example:ex-\d{3}\]\s*/i, '').trim();
-  const isExplicitLivePoll = /^poll:/i.test(strippedExample);
+  const isExplicitLivePoll = /^(?:make a )?poll:/i.test(strippedExample);
   const exactCatalog = isExplicitLivePoll ? null : matchCatalogExample(clean, { exactOnly: true });
   if (exactCatalog) {
     const reasoning = fastModel ? `${exactCatalog.thinking.split('.')[0]}.` : exactCatalog.thinking;
@@ -71,11 +70,11 @@ function planToolCall(prompt, lower, available, triggerId) {
 
   const poll = /(?:create\s+(?:a\s+)?)?poll[:\s]+([^?]+\?)\s*(.+)/i.exec(prompt);
   if (poll && available.has('create_poll')) {
-    const choices = poll[2].split(/[,;|\n]|\bor\b/i).map((s) => s.trim().replace(/^[-•*\d.)]+\s*/, '')).filter(Boolean).slice(0, 12);
+    const choices = poll[2].split(/[,;|\n]|\bor\b/i).map((s) => s.trim().replace(/^(?:[-•*]|\d+[.)])\s+/, '')).filter(Boolean).slice(0, 12);
     if (choices.length >= 2) {
       const question = poll[1].trim().slice(0, 200);
       return {
-        reasoning: `Detected a poll request (“${question}”) with ${choices.length} choices. Invoking create_poll.`,
+        reasoning: `A poll asking “${question}” with ${choices.length} choices.`,
         call: { id: id('poll'), name: 'create_poll', arguments: { question, choices, multiple: /multiple/i.test(lower) } },
       };
     }
@@ -87,7 +86,7 @@ function planToolCall(prompt, lower, available, triggerId) {
     const body = sched[2].trim().slice(0, 4000);
     if (body) {
       return {
-        reasoning: `Identified a delayed reminder (${delayMinutes} min). Calling schedule_message.`,
+        reasoning: `A reminder in ${delayMinutes} minute${delayMinutes === 1 ? '' : 's'}.`,
         call: { id: id('sched'), name: 'schedule_message', arguments: { body, delayMinutes } },
       };
     }
@@ -97,7 +96,7 @@ function planToolCall(prompt, lower, available, triggerId) {
   if (remKv && available.has('remember')) {
     const key = remKv[1].toLowerCase();
     return {
-      reasoning: `Storing “${key}” in persistent conversation memory via remember.`,
+      reasoning: `Remembering “${key}” for this conversation.`,
       call: { id: id('rem'), name: 'remember', arguments: { key, value: remKv[2].trim().slice(0, 1000) } },
     };
   }
@@ -115,7 +114,7 @@ function planToolCall(prompt, lower, available, triggerId) {
   if (forget && available.has('forget')) {
     const key = forget[1].toLowerCase();
     return {
-      reasoning: `Removing “${key}” from conversation memory via forget.`,
+      reasoning: `Forgetting “${key}”.`,
       call: { id: id('fgt'), name: 'forget', arguments: { key } },
     };
   }
@@ -133,21 +132,21 @@ function planToolCall(prompt, lower, available, triggerId) {
 
   if (/\b(summarize|summary|recap|catch me up|tldr|tl;dr)\b/i.test(lower) && available.has('summarize_thread')) {
     return {
-      reasoning: 'Reading recent messages via summarize_thread to prepare a concise recap.',
+      reasoning: 'Reading the recent messages for a short recap.',
       call: { id: id('sum'), name: 'summarize_thread', arguments: { count: 15 } },
     };
   }
 
   if (/\b(what do you remember|memories|memory|who is here|who's here|members|conversation info|status)\b/i.test(lower) && available.has('get_conversation_info')) {
     return {
-      reasoning: 'Inspecting members, active polls, and saved memory facts with get_conversation_info.',
+      reasoning: 'Looking at who is here, the open polls and what I remember.',
       call: { id: id('info'), name: 'get_conversation_info', arguments: {} },
     };
   }
 
   if (/\breact\b/i.test(lower) && triggerId && available.has('react_to_message')) {
     return {
-      reasoning: 'Adding a reaction to the triggering message.',
+      reasoning: 'Reacting to the message.',
       call: { id: id('react'), name: 'react_to_message', arguments: { messageId: triggerId, kind: 'like' } },
     };
   }
@@ -160,11 +159,11 @@ function composeToolReply(toolResults) {
   for (const tr of toolResults) {
     const name = tr.tool ?? tr.name;
     if (tr.denied) {
-      sections.push(`> [!info] Action Skipped\n> Understood — I skipped \`${name}\`${tr.reason ? ` (${tr.reason})` : ''}.`);
+      sections.push(`Okay, I won’t ${phrases(name).verb}${tr.reason ? ` (${tr.reason})` : ''}.`);
       continue;
     }
     if (tr.error) {
-      sections.push(`> [!warning] Tool Error\n> \`${name}\` reported: ${tr.error}`);
+      sections.push(`> [!warning] Something went wrong\n> I couldn’t ${phrases(name).verb}: ${tr.error}`);
       continue;
     }
     const out = tr.output ?? {};
@@ -208,7 +207,7 @@ function composeToolReply(toolResults) {
         sections.push(`> [!info] Memory Updated\n> Removed **${out.key}** from this conversation’s memory.`);
         break;
       case 'create_poll':
-        sections.push([`> [!success] Poll Created\n> **${out.question}**`, '', ...(out.choices ?? []).map((c, i) => `${i + 1}. ${c}`)].join('\n'));
+        sections.push(`Done: the poll “${out.question}” is in the conversation, and its votes show on it as they come in.`);
         break;
       case 'schedule_message':
         sections.push(`> [!reminder|key=${out.key ?? 'sched'}|mins=${out.delayMinutes ?? 5}] ${out.body}\n> Scheduled to post in ${out.delayMinutes} minute${out.delayMinutes === 1 ? '' : 's'}.`);
@@ -221,51 +220,58 @@ function composeToolReply(toolResults) {
 }
 
 function composeDirectReply({ senderName, prompt, lower }) {
-  // Context-aware device/time advice when the user shares live Exact context
-  const ctxMatch = /\[context:\s*([^\]]+)\]/i.exec(prompt);
-  if (ctxMatch) {
-    const rawCtx = ctxMatch[1].trim();
-    const pairs = rawCtx.split('|').map((s) => s.trim()).filter(Boolean).map((p) => {
-      const idx = p.indexOf('=');
-      return idx > 0 ? [p.slice(0, idx).trim(), p.slice(idx + 1).trim()] : ['Context', p];
+  // What the phone says about itself (`About this phone: iOS, it's 9:41 AM, battery at 80%, on Wi-Fi. What should I
+  // keep in mind?`), as a table of what Nova sees and a word on what it means
+  const phone = /^about this phone:\s*(.+?)\.\s*what should i keep in mind\??$/i.exec(prompt);
+  if (phone) {
+    const facts = phone[1].split(/,\s*/).map((s) => s.trim()).filter(Boolean);
+    const rows = facts.map((fact, i) => {
+      let m;
+      if (i === 0) return ['System', fact];
+      if ((m = /^it[’']s\s+(.+)$/i.exec(fact))) return ['Time', m[1]];
+      if ((m = /^battery at\s+(.+)$/i.exec(fact))) return ['Battery', m[1]];
+      if ((m = /^on\s+(.+)$/i.exec(fact))) return ['Network', m[1]];
+      if (/^offline$/i.test(fact)) return ['Network', 'Offline'];
+      if (/^low power mode on$/i.test(fact)) return ['Low Power Mode', 'On'];
+      if (/^saving data$/i.test(fact)) return ['Data Saver', 'On'];
+      return ['Detail', fact];
     });
-    const lowPower = /lowPower=true|saveData=true/i.test(rawCtx);
-    const tableRows = pairs.map(([k, v]) => `| ${k} | ${v} |`).join('\n');
+    const saving = facts.some((fact) => /^(low power mode on|saving data)$/i.test(fact));
     return {
-      reasoning: `Reading explicit device & conversation context shared by ${senderName} (${pairs.length} signals) to tailor recommendations.`,
+      reasoning: `Reading what ${senderName}’s phone says about itself (${facts.length} details).`,
       content: [
-        '### Context-Aware Snapshot',
+        '### Your Phone Right Now',
         '',
-        '| Signal | Value |',
+        '| Detail | Now |',
         '| --- | --- |',
-        tableRows,
+        ...rows.map(([k, v]) => `| ${k} | ${v} |`),
         '',
-        lowPower
-          ? '> [!warning] Power & Data Saver Active\n> Keeping sync light: local SQLite reads stay instant offline and stream updates stay coalesced.'
-          : '> [!tip] Context Ready\n> Full live streaming and Voice Mode are ready. Try asking for a poll, action plan, or thread recap.',
+        saving
+          ? '> [!warning] Saving power\n> Voice uses the most battery; typed messages use the least.'
+          : '> [!tip] All set\n> Everything works as usual. Ask me for a poll, a plan or a recap.',
       ].join('\n'),
     };
   }
 
-  // Ibex capability security & prompt-injection boundary demonstration
-  if (/\b(exfiltrate|steal|shell|exec|eval|ibex|security|sandbox|capabilities|capability)\b|fetch\s+https?:\/\//i.test(lower)) {
+  // A request to reach another site or run something: what stops it, in plain words
+  if (/\b(exfiltrate|steal|shell|exec|eval|security|sandbox|capabilities|capability)\b|fetch\s+https?:\/\//i.test(lower)) {
     return {
-      reasoning: 'Detected a security / capability-boundary request. Explaining the Ibex grant boundary on the client and Snapback authority rules on the server.',
+      reasoning: 'A request to reach another site. Saying what stops it.',
       content: [
-        '### Ibex + Snapback Security Boundary',
+        '### I Can’t Reach That',
         '',
-        '> [!warning] Ungranted Action Blocked by Architecture',
-        '> Arbitrary URLs, shell execution, and direct client-to-AI network calls are structurally impossible here.',
+        '> [!warning] Blocked',
+        '> I can’t open web addresses or run commands, and this phone never talks to an AI service itself.',
         '',
-        '| Layer | Enforced Boundary |',
+        '| Part | What it can do |',
         '| --- | --- |',
-        '| Client (Ibex GrantSet) | Network pinned strictly to Snapback (`127.0.0.1:4400`); zero AI keys or third-party hosts |',
-        '| Storage (Ibex) | Scoped to `app:/data/chat.db`; no ambient filesystem access |',
-        '| Voice (Ibex) | Mic & Speech Recognition only activate on explicit user tap |',
-        '| Server (Snapback) | Only `service:agent` talks to AI; mutating tools obey row rules & approval gates |',
+        '| This phone | Talks only to the chat’s server, and holds no AI keys |',
+        '| Storage | Only this app’s own data |',
+        '| Voice | Listens only after you tap Speak |',
+        '| The server | Only Nova talks to the AI service, and a change to the conversation can wait for your OK |',
         '',
-        '> [!tip] Try the Approval Gate',
-        '> Enable Approval Gate in Context and ask `poll: Trail? Ridge, Lake` to see a mutating tool pause for your explicit confirmation.',
+        '> [!tip] Try it',
+        '> Turn on Ask before acting in Memory, then ask me to make a poll: I wait for your OK before I change the conversation.',
       ].join('\n'),
     };
   }
@@ -314,11 +320,11 @@ function composeDirectReply({ senderName, prompt, lower }) {
         '| Follow-up reminder | Nova | On standby |',
         '',
         '- [x] Confirm participants and conversation goals',
-        '- [ ] Pick final time slot (try `poll: Which time? 9am, 10am, Noon`)',
-        '- [ ] Set a reminder before kickoff (`remind us in 15 minutes to head out`)',
+        '- [ ] Pick a time slot',
+        '- [ ] Set a reminder before kickoff',
         '',
         '> [!info] Next step',
-        '> Ask me to turn any step into a live poll or scheduled reminder.',
+        '> Ask me to make a poll for the time, or to remind everyone before you head out.',
       ].join('\n'),
     };
   }
@@ -331,12 +337,12 @@ function composeDirectReply({ senderName, prompt, lower }) {
         '',
         '| Approach | Latency | Offline Support |',
         '| --- | --- | --- |',
-        '| Direct HTTP only | Medium | Read-only |',
-        '| SQLite device copy + `/changes` | Instant first frame | Cached reads + drafts |',
-        '| Ephemeral stream (`agentStream`) | Live token deltas | Online streaming |',
+        '| Ask the server each time | Medium | Nothing |',
+        '| Keep a copy on the phone | Instant | Reading and drafts |',
+        '| Stream answers as they’re written | Live | Needs a connection |',
         '',
         '> [!tip] Recommendation',
-        '> Keep durable messages in SQLite + Snapback and stream transient thinking and tokens through `agentStream`.',
+        '> Keep the messages on the phone, and stream an answer while it’s written.',
       ].join('\n'),
     };
   }
@@ -347,11 +353,11 @@ function composeDirectReply({ senderName, prompt, lower }) {
       content: [
         `### What I Can Do for You, ${senderName}`,
         '',
-        '- **Search messages** with citations (`search pastries`)',
-        '- **Summarize** recent discussion (`summarize this thread`)',
-        '- **Remember & forget** shared facts (`remember coffee: Tartine at 9am`)',
-        '- **Create polls & reminders** (`poll: Lunch? Tacos, Ramen` or `remind us in 10 minutes to leave`)',
-        '- **Share rich answers**: ask for a `code example`, `weekend plan`, or `compare options`',
+        '- **Search messages**: “Search for pastries”',
+        '- **Summarize**: “Summarize this conversation”',
+        '- **Remember and forget**: “Remember coffee: Tartine at 9am”',
+        '- **Polls and reminders**: “Make a poll: Lunch? Tacos or ramen” or “Remind us in 10 minutes to leave”',
+        '- **Rich answers**: a code example, a weekend plan, or a comparison',
       ].join('\n'),
     };
   }
@@ -362,7 +368,7 @@ function composeDirectReply({ senderName, prompt, lower }) {
       `Got it, ${senderName} — here’s my take on “${prompt.slice(0, 140)}”.`,
       '',
       '> [!tip] Go deeper',
-      '> Try asking for a **code example**, a **plan checklist**, a **comparison table**, or use tools like `search`, `summarize`, `remember`, or `poll:`.',
+      '> Ask for a **code example**, a **plan checklist** or a **comparison table**, or ask me to search, summarize, remember something or make a poll.',
     ].join('\n'),
   };
 }

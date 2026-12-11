@@ -11,7 +11,7 @@ import { EFFECTS, createServiceApi, partitions, serviceOps } from '../generated.
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './lib/providers.mjs';
 import { buildFormattingPayload, parseRichBlocks, suggestFollowups, toPlainText } from './lib/rich.mjs';
 import { logError, runFromEnvironment, watch } from './lib/service.mjs';
-import { APPROVALS } from './lib/tools.mjs';
+import { APPROVALS, phrases } from './lib/tools.mjs';
 
 const AGENT = 'service:agent';
 const ENDED = new Set(['completed', 'cancelled', 'failed']);
@@ -96,8 +96,8 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
       let thinkEndedAt = 0;
       let streamedBody = '';
       let turnThinking = '';
-      await updateRun(api, chat, run, { status: 'thinking', summary: 'Thinking…', model });
-      draft.replace({ status: 'thinking', label: 'Thinking…', thinking: thinking.slice(0, DRAFT_CHARS), body: '', startedAt });
+      await updateRun(api, chat, run, { status: 'thinking', summary: 'Thinking', model });
+      draft.replace({ status: 'thinking', label: 'Thinking', thinking: thinking.slice(0, DRAFT_CHARS), body: '', startedAt });
 
       const result = await turn({
         config: providerConfig,
@@ -115,8 +115,8 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
           cancelled.soon();
           if (thinkEndedAt === 0) {
             thinkEndedAt = Date.now();
-            draft.patch({ status: 'streaming', label: 'Responding…' });
-            void updateRun(api, chat, run, { status: 'responding', summary: 'Streaming reply…', model }).catch(() => {});
+            draft.patch({ status: 'streaming', label: 'Writing' });
+            void updateRun(api, chat, run, { status: 'responding', summary: 'Writing', model }).catch(() => {});
           }
           streamedBody += delta;
           appendCapped(draft, 'body', delta);
@@ -159,8 +159,8 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
           await draft.clear();
           return 'paused';
         }
-        await updateRun(api, chat, run, { status: 'tool_use', summary: `Running ${call.name}…`, model, thinking: thinking || null, thinkingMs });
-        draft.patch({ status: 'tool_use', label: `Running ${call.name}…` });
+        await updateRun(api, chat, run, { status: 'tool_use', summary: phrases(call.name).doing, model, thinking: thinking || null, thinkingMs });
+        draft.patch({ status: 'tool_use', label: phrases(call.name).doing });
         const outcome = await executeTool(tools, call.name, call.args, nextPos);
         nextPos = outcome.nextPos;
         toolResults.push(outcome.toolResult);
@@ -184,7 +184,7 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
         position: index,
         kind: result.denied ? 'approval' : 'tool_call',
         tool: result.name,
-        label: result.denied ? `Declined ${result.name}` : (result.error ? `${result.name} failed` : `Called ${result.name}`),
+        label: stepLabel(result),
         status: result.denied ? 'denied' : (result.error ? 'failed' : 'succeeded'),
         at: startedAt,
         finishedAt: Date.now(),
@@ -241,14 +241,20 @@ async function sendHeld(api, effect) {
   return 'already-sent';
 }
 
+/** A step an answer shows, in plain words: what the tool did, or that it was not allowed or did not work */
+function stepLabel(result) {
+  const said = phrases(result.name);
+  return result.denied ? `Not allowed to ${said.verb}` : (result.error ? `Couldn’t ${said.verb}` : said.done);
+}
+
 async function executeTool(tools, name, args, nextPos) {
   const { api, chat, run } = tools;
   const position = Math.min(nextPos, 48);
   let next = nextPos < 49 ? nextPos + 1 : nextPos;
-  await recordStep(api, chat, run, position, { kind: 'tool_call', tool: name, label: `Calling ${name}`, input: args ?? {}, status: 'running' });
+  await recordStep(api, chat, run, position, { kind: 'tool_call', tool: name, label: phrases(name).doing, input: args ?? {}, status: 'running' });
   try {
     const output = await runTool(tools, name, args ?? {});
-    await recordStep(api, chat, run, position, { kind: 'tool_call', tool: name, label: `Called ${name}`, input: args ?? {}, output, status: 'succeeded' });
+    await recordStep(api, chat, run, position, { kind: 'tool_call', tool: name, label: phrases(name).done, input: args ?? {}, output, status: 'succeeded' });
     if (name === 'search_messages' && Array.isArray(output?.matches)) {
       for (const hit of output.matches.slice(0, 3)) {
         tools.citations.push(hit);
@@ -266,7 +272,7 @@ async function executeTool(tools, name, args, nextPos) {
     return { nextPos: next, toolResult: { name, args: args ?? {}, output, error: null } };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
-    await recordStep(api, chat, run, position, { kind: 'tool_call', tool: name, label: `${name} failed`, input: args ?? {}, output: { error }, status: 'failed' });
+    await recordStep(api, chat, run, position, { kind: 'tool_call', tool: name, label: `Couldn’t ${phrases(name).verb}`, input: args ?? {}, output: { error }, status: 'failed' });
     return { nextPos: next, toolResult: { name, args: args ?? {}, output: null, error } };
   }
 }

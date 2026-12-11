@@ -531,7 +531,9 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   // The thinking is a disclosure, folded until its toggle opens it
   tap "thinking-toggle-seed-1"
   expect tree has "thinking-body-seed-1"
+  // How it answers is a menu, its choice checked
   tap "agent-model-toggle"
+  tap "agent-mode-fast"
   clock data
   expect state agentModel == "mock-gpt-5-mini"
   tap "open-context"

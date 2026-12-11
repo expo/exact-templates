@@ -1,9 +1,14 @@
 // The tools the agent offers the model, as OpenAI-compatible function definitions. A tool that changes the
 // conversation has `approval`, which says what a member is asked to approve where the conversation asks for approval.
+// `doing`, `done` and `verb` say what the tool does in plain words, for the status line while it runs and the steps
+// an answer shows: a person never sees a tool's name.
 
 export const TOOL_DEFS = [
   {
     name: 'search_messages',
+    doing: 'Searching the conversation',
+    done: 'Searched the conversation',
+    verb: 'search the conversation',
     description: 'Search messages in this conversation by word prefix and return matching excerpts.',
     mutating: false,
     parameters: {
@@ -14,6 +19,9 @@ export const TOOL_DEFS = [
   },
   {
     name: 'summarize_thread',
+    doing: 'Reading the conversation',
+    done: 'Read the conversation',
+    verb: 'read the conversation',
     description: 'Summarize the recent messages in this conversation.',
     mutating: false,
     parameters: {
@@ -23,12 +31,18 @@ export const TOOL_DEFS = [
   },
   {
     name: 'get_conversation_info',
+    doing: 'Looking at the conversation',
+    done: 'Looked at the conversation',
+    verb: 'look at the conversation',
     description: 'Inspect the conversation title, members, active polls, and remembered facts.',
     mutating: false,
     parameters: { type: 'object', properties: {} },
   },
   {
     name: 'remember',
+    doing: 'Remembering',
+    done: 'Remembered it',
+    verb: 'remember it',
     description: 'Save a persistent fact in this conversation’s agent memory.',
     mutating: false,
     parameters: {
@@ -42,6 +56,9 @@ export const TOOL_DEFS = [
   },
   {
     name: 'forget',
+    doing: 'Forgetting',
+    done: 'Forgot it',
+    verb: 'forget it',
     description: 'Delete a remembered fact from this conversation’s agent memory.',
     mutating: false,
     parameters: {
@@ -52,6 +69,9 @@ export const TOOL_DEFS = [
   },
   {
     name: 'create_poll',
+    doing: 'Making a poll',
+    done: 'Made a poll',
+    verb: 'make a poll',
     description: 'Create an interactive poll message in this conversation.',
     approval: args => `Create poll “${String(args?.question ?? '').slice(0, 100)}”`,
     parameters: {
@@ -66,6 +86,9 @@ export const TOOL_DEFS = [
   },
   {
     name: 'schedule_message',
+    doing: 'Scheduling a message',
+    done: 'Scheduled a message',
+    verb: 'schedule a message',
     description: 'Schedule a message to be sent in this conversation after a delay.',
     approval: args => `Schedule message in ${args?.delayMinutes ?? '?'} min: “${String(args?.body ?? '').slice(0, 80)}”`,
     parameters: {
@@ -79,6 +102,9 @@ export const TOOL_DEFS = [
   },
   {
     name: 'react_to_message',
+    doing: 'Reacting',
+    done: 'Reacted to a message',
+    verb: 'react to a message',
     description: 'Add a reaction to a message in this conversation.',
     mutating: false,
     parameters: {
@@ -95,3 +121,9 @@ export const TOOL_DEFS = [
 
 /** What each tool that changes the conversation asks a member to approve, by the tool's name */
 export const APPROVALS = new Map(TOOL_DEFS.filter(t => t.approval).map(t => [t.name, t.approval]));
+
+/** What a tool does in plain words, by its name; a name the agent does not offer reads as a generic step */
+export function phrases(name) {
+  const tool = TOOL_DEFS.find(t => t.name === name);
+  return tool ? { doing: tool.doing, done: tool.done, verb: tool.verb } : { doing: 'Working', done: 'Took a step', verb: 'take that step' };
+}
