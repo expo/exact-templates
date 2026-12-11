@@ -1,6 +1,6 @@
-use Message, Thread, Window, ChosenMessage, Found, Search, Change, Person, Typers, Feed, Live, AgentInfo, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom from "./types.contract"
+use Message, Thread, Window, ChosenMessage, Found, Search, Change, Person, Typers, Feed, Live, AgentInfo, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
-use AgentMessageRow, AgentPollRow, AgentStreamRow, AgentApprovalCard, AgentToolbar, AgentVoiceBar, AgentContextCard, AgentCatalogCard, AgentConnectionBanner from "./agent.contract"
+use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceBar, AgentContextCard, AgentCatalogCard from "./agent.contract"
 use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "@exact/speech-synthesis"
 use Composer, ChoiceBar from "./composer.contract"
 use SendFlight from "./flight.contract"
@@ -118,6 +118,12 @@ component ExactChat
   state catalogDomain = "All"
   state catalogQuery = ""
   state autoSpeak = true
+  state copiedKey = ""
+  // A question to Nova and the room left under it for the answer, in the
+  // conversation it was asked in (`asking`)
+  state askedKey = ""
+  state askedIn = ""
+  state answerRoom = 0
   state speakingId = ""
   state lastSpokenId = ""
   state agentModel = "mock-gpt-5-thinking"
@@ -166,12 +172,18 @@ component ExactChat
   mutation changed as shape Change queue refreshes inbox, moreThreads, recent, window, peekRows, matches, agentState, replies then afterChange
   mutation replied as shape Change queue refreshes inbox, recent, window, replies, agentState then afterReply
   mutation widgeted as shape Change queue refreshes recent, window
+  // A like, which the transcript shows from the press (`overlay` in app.ts)
+  // and the server takes in turn, without making the composer wait
+  mutation reacted as shape Change queue refreshes recent, window
   mutation drafted as shape Change queue refreshes inbox
   // The viewer's typing and read marker, and the other person's simulated
   // typing: the change poll and the live stream bring what they change
   mutation typed as shape Change queue
   mutation marked as shape Change queue refreshes inbox
   mutation acted as shape Change queue
+  // What a person asks of Nova or its cards apart from a message: approve,
+  // deny or stop a run, add Nova, its settings, a fact to forget, a vote
+  mutation agentActed as shape Change queue refreshes inbox, recent, window, agentState
   derive openId = top(nav).name == "thread" ? top(nav).params.id : ""
   // How far the transcript's drag has moved its balloons, in the conversation it began in (`timeTravel`)
   derive times = dragThread == openId ? timeTravel(pull) : 0
@@ -229,10 +241,22 @@ component ExactChat
   derive threadHeldTail = threadFlying != "" and not threadArrived and threadRows.length >= 2 and match threadRows.at(threadRows.length - 1) { case some(m) => m.id == threadFlying, case none => false } ? match threadRows.at(threadRows.length - 2) { case some(m) => m.id, case none => "" } : ""
   derive agentActive = agentState.contact == openId and (agentState.streaming or agentState.activeStatus == "queued" or agentState.activeStatus == "thinking" or agentState.activeStatus == "tool_use" or agentState.activeStatus == "responding")
   derive activeSpeakingId = tts.speaking ? speakingId : ""
-  derive streamRow = agentActive ? [Message(id="agent-live", body=agentState.streamBody, mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollTotalVotes=0, pollChoices=[])] : []
+  // Nova's answer is one row from the first frame of its draft: it takes the
+  // key the answer is saved under, and once the transcript has that message
+  // the saved one takes the same row, so nothing is removed and added
+  derive liveKey = agentState.contact == openId ? agentState.streamKey : ""
+  // What Nova is doing, on its answer's status line while it answers
+  derive agentStatus = agentState.streamLabel != "" ? agentState.streamLabel : (agentState.activeSummary != "" ? agentState.activeSummary : (agentState.streamBody != "" ? "Writing" : "Thinking"))
+  derive streamShown = liveKey != "" and not loaded.map(m => m.id).includes(liveKey)
+  derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollTotalVotes=0, pollChoices=[])] : []
   derive typingRow = typing and streamRow.length == 0 ? [Message(id="typing", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollTotalVotes=0, pollChoices=[])] : []
-  derive transcript = loaded.concat(streamRow).concat(typingRow)
-  derive newestRowId = match transcript.at(-1) { case some(m) => m.id, case none => "" }
+  // A question to Nova goes to the top of the transcript and its answer
+  // fills the room below it, which shrinks as the answer grows (`fitRoom`):
+  // the transcript keeps its height, so nothing on screen moves while Nova
+  // answers, and the list does not follow its end meanwhile
+  derive asking = askedKey != "" and askedIn == openId and conversation.isAgent and threadRoot == ""
+  derive roomRow = asking ? [Message(id="answer-room", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollTotalVotes=0, pollChoices=[])] : []
+  derive transcript = loaded.concat(streamRow).concat(typingRow).concat(roomRow)
 
   action edit(value: string)
     write(value)
@@ -304,8 +328,12 @@ component ExactChat
   task found when foundReady key=foundPress
     change(revealFound)
   action send
-    if draft.trim() != "" and not pending(changed) and hasRecent
-      submitted = draft
+    sendText(draft)
+  // A message sent from the field, or a starter, an example or a spoken
+  // prompt sent as one: the same flight to the same row
+  action sendText(text: string)
+    if text.trim() != "" and not pending(changed) and hasRecent
+      submitted = text
       let stamp = performanceNow()
       elapsed = stamp
       // The times go away as the send flies
@@ -319,7 +347,7 @@ component ExactChat
       let id = `sent-${floor(sentAt * 1000)}`
       let flies = not viewport.prefersReducedMotion
       flying = flies ? id : ""
-      flightBody = draft.trim()
+      flightBody = text.trim()
       flightArrived = false
       // Whether the conversation's end shows: its newest balloon lies in the
       // transcript's port
@@ -331,7 +359,7 @@ component ExactChat
       // away from it is let go for the latest
       if not atEnd
         latest()
-      send changed = command(persona, "send", openId, draft.trim(), "", "", sentAt, id)
+      send changed = command(persona, "send", openId, text.trim(), "", "", sentAt, id)
       // The send asks for the new row at the transcript's end, smoothly from
       // an end that shows: a smooth scroll the app asks for owns the list
       // until it rests, so the followed end does not jump to the new row
@@ -342,12 +370,24 @@ component ExactChat
       // it (`animate`).
       let last = typing ? "typing" : id
       revealedRow = last
-      if near and not viewport.prefersReducedMotion
+      if conversation.isAgent and threadRoot == ""
+        // A question to Nova goes to the top, with the transcript's height of
+        // room below it for the answer (`fitRoom`)
+        askedKey = id
+        askedIn = openId
+        answerRoom = rows.height
+        if near and not viewport.prefersReducedMotion
+          scrollIntoView("transcript", id, block="start", behavior="smooth")
+        else
+          scrollIntoView("transcript", id, block="start", behavior="instant")
+      else if near and not viewport.prefersReducedMotion
         scrollIntoView("transcript", last, block="end", behavior="smooth")
       else
         scrollIntoView("transcript", last, block="end", behavior="instant")
+      // With no flight to take it, the field gives up what was sent as the row
+      // shows (a starter leaves what was being typed)
       if not flies
-        write("")
+        write(draft == text ? "" : draft)
   // The field keeps only what was typed after the send
   action handOff
     write(draft == submitted ? "" : draft)
@@ -365,10 +405,8 @@ component ExactChat
     if sendError != ""
       flying = ""
       arrivedId = ""
-      if sendError.includes("Queued locally")
-        handOff()
-      else if draft == ""
-        // The flight took the draft from the field: it goes back
+      // The flight took the draft from the field: it goes back
+      if draft == ""
         write(submitted)
   // Live updates: ask the change poll again as soon as it answers, and with
   // capped exponential backoff after a failure
@@ -406,11 +444,6 @@ component ExactChat
     heard = newestTheirs
   task incoming when openId != "" and atEnd key=`${persona}/${openId}/${newestTheirs}`
     after(1, noteIncoming)
-  action scrollToNewest
-    if openId != "" and atEnd and newestRowId != ""
-      scrollIntoView("transcript", newestRowId, block="end")
-  task revealNewest when openId != "" and atEnd and conversation.isAgent and newestRowId != "" key=`${openId}/${newestRowId}`
-    after(24, scrollToNewest)
   // The send's scroll follows the transcript's end while the send flies:
   // a typing indicator that shows or goes, or a message that comes
   action followEnd
@@ -421,8 +454,18 @@ component ExactChat
         scrollIntoView("transcript", lastRow, block="end", behavior="instant")
       else
         scrollIntoView("transcript", lastRow, block="end", behavior="smooth")
-  task sending when flying != ""
+  task sending when flying != "" and not asking
     every(frame, followEnd)
+  // While Nova answers, the room under the question gives up what the answer
+  // takes: the distance from the question's top to the room is the answer
+  action fitRoom
+    let port = frame("transcript")
+    let asked = frame(`bubble-${askedKey}`)
+    let room = frame("answer-room")
+    if not port.unavailable and not asked.unavailable and not room.unavailable
+      answerRoom = max(0, port.height - (room.y - asked.y))
+  task roomFits when asking and answerRoom > 0 and (agentActive or streamShown)
+    every(frame, fitRoom)
   task keysAfterFlight when beganLater and flying == ""
     after(1, keysReveal, wait=scrollend, max=1000)
   // The field let go, or the conversation left: no scroll waits for the keys
@@ -489,44 +532,35 @@ component ExactChat
     send changed = command(persona, "clear", openId, "", "", "", wall.epochAtZero + performanceNow(), "")
   action approveAgent
     if agentState.pendingStepId != ""
-      send changed = command(persona, "approveStep", openId, agentState.pendingStepId, "", "", wall.epochAtZero + performanceNow(), "")
+      send agentActed = command(persona, "approveStep", openId, agentState.pendingStepId, "", "", wall.epochAtZero + performanceNow(), "")
   action denyAgent
     if agentState.pendingStepId != ""
-      send changed = command(persona, "denyStep", openId, agentState.pendingStepId, "", "", wall.epochAtZero + performanceNow(), "")
+      send agentActed = command(persona, "denyStep", openId, agentState.pendingStepId, "", "", wall.epochAtZero + performanceNow(), "")
   action cancelAgent
     if agentState.activeRunId != ""
-      send changed = command(persona, "cancelAgent", openId, agentState.activeRunId, "", "", wall.epochAtZero + performanceNow(), "")
+      send agentActed = command(persona, "cancelAgent", openId, agentState.activeRunId, "", "", wall.epochAtZero + performanceNow(), "")
   // Nova joins the group, answering whoever mentions it (`@nova`)
   action addNova
     if agentState.canAdd
-      send changed = command(persona, "addAgent", openId, "", "", "", wall.epochAtZero + performanceNow(), "")
+      send agentActed = command(persona, "addAgent", openId, "", "", "", wall.epochAtZero + performanceNow(), "")
   action toggleApprovalGate
     if openId != ""
       let nextApproval = not agentState.requireApproval
       let payload = `{"enabled":${agentState.enabled ? "true" : "false"},"mode":"${agentState.mode != "" ? agentState.mode : "mention"}","requireApproval":${nextApproval ? "true" : "false"}}`
-      send changed = command(persona, "configureAgent", openId, payload, "", "", wall.epochAtZero + performanceNow(), "")
+      send agentActed = command(persona, "configureAgent", openId, payload, "", "", wall.epochAtZero + performanceNow(), "")
   action sendStarter(prompt: string)
-    if openId != "" and not pending(changed)
-      latest()
-      let stamp = performanceNow()
-      let sentAt = wall.epochAtZero + stamp
-      let id = `sent-${floor(sentAt * 1000)}`
-      send changed = command(persona, "send", openId, prompt, "", "", sentAt, id)
-      let tail = match loaded.at(-1) { case some(m) => m.id, case none => "" }
-      if tail != ""
-        scrollIntoView("transcript", tail, block="end")
+    sendText(prompt)
   action sendVoicePrompt(spokenText: string)
-    if openId != "" and spokenText.trim() != "" and not pending(changed)
-      latest()
-      let stamp = performanceNow()
-      let sentAt = wall.epochAtZero + stamp
-      let id = `voice-${floor(sentAt * 1000)}`
-      send changed = command(persona, "send", openId, `[voice] ${spokenText.trim()}`, "", "", sentAt, id)
-      let tail = match loaded.at(-1) { case some(m) => m.id, case none => "" }
-      if tail != ""
-        scrollIntoView("transcript", tail, block="end")
-  action copyCode(code: string)
+    sendText(`[voice] ${spokenText.trim()}`)
+  // A copy says Copied for a moment, as the platform's copy buttons do: what
+  // was copied last (`answer:<message>` or `block:<message>:<block>`)
+  action copyCode(key: string, code: string)
     copyText(code)
+    copiedKey = key
+  action uncopy
+    copiedKey = ""
+  task copiedLapse when copiedKey != "" key=copiedKey
+    after(1500, uncopy)
   action speakMessage(id: string, body: string)
     if activeSpeakingId == id
       speakingId = ""
@@ -568,27 +602,20 @@ component ExactChat
       send widgeted = command(persona, "widget", openId, widgetKey, value, "", wall.epochAtZero + performanceNow(), "")
   action forgetFact(factKey: string)
     if openId != "" and factKey != ""
-      send changed = command(persona, "forget", openId, "", "", "", wall.epochAtZero + performanceNow(), factKey)
+      send agentActed = command(persona, "forget", openId, "", "", "", wall.epochAtZero + performanceNow(), factKey)
   action votePoll(messageKey: string, choicePos: number, wasVoted: bool)
     if openId != ""
-      send changed = command(persona, "votePoll", openId, messageKey, `${choicePos}`, wasVoted ? "0" : "1", wall.epochAtZero + performanceNow(), "")
+      send agentActed = command(persona, "votePoll", openId, messageKey, `${choicePos}`, wasVoted ? "0" : "1", wall.epochAtZero + performanceNow(), "")
   action toggleAutoSpeak
     autoSpeak = not autoSpeak
   action toggleAgentModel
     if openId != ""
       let nextModel = agentModel == "mock-gpt-5-mini" ? "mock-gpt-5-thinking" : "mock-gpt-5-mini"
       agentModel = nextModel
-      send changed = command(persona, "setAgentModel", openId, nextModel, "", "", wall.epochAtZero + performanceNow(), "")
+      send agentActed = command(persona, "setAgentModel", openId, nextModel, "", "", wall.epochAtZero + performanceNow(), "")
   action likeMessage(id: string, wasLiked: bool)
     if openId != ""
-      send changed = command(persona, "react", openId, id, wasLiked ? "clear" : "love", "", wall.epochAtZero + performanceNow(), "")
-  action regenerateLast
-    if openId != "" and not pending(changed) and not agentActive
-      let lastMine = match loaded.filter(m => m.mine).at(-1) { case some(m) => m.body, case none => "Summarize what you can do." }
-      let stamp = performanceNow()
-      let sentAt = wall.epochAtZero + stamp
-      let id = `regen-${floor(sentAt * 1000)}`
-      send changed = command(persona, "askAgent", openId, lastMine, "", "", sentAt, id)
+      send reacted = command(persona, "react", openId, id, wasLiked ? "clear" : "love", "", wall.epochAtZero + performanceNow(), "")
   // Auto-read Nova's newest reply aloud while Voice Mode + Auto-Speak are active
   derive autoSpeakTarget = voiceOpen and autoSpeak and not agentActive and openId != "" ? match loaded.at(-1) { case some(m) => (not m.mine and m.id != lastSpokenId and m.body != "" ? m.id : ""), case none => "" } : ""
   task autoSpeakReply when autoSpeakTarget != "" key=autoSpeakTarget
@@ -699,15 +726,12 @@ component ExactChat
   action threadFlightEnded
     threadFlying = ""
   // A reply the server refused stops flying, and its text goes back to the
-  // field the flight took it from; one queued while the server cannot be
-  // reached is sent later, so the field gives it up
+  // field the flight took it from
   action afterReply
     let error = match replied { case some(c) => c.error, case none => "" }
     if error != ""
       threadFlying = ""
-      if error.includes("Queued locally")
-        threadHandOff()
-      else if threadDraft == ""
+      if threadDraft == ""
         threadDraft = threadSubmitted
   // More… begins choosing, the balloon it came from chosen
   // The chosen messages' text is kept as each is chosen, as the rows shown
@@ -764,6 +788,7 @@ component ExactChat
     share(text=sortBy(picked, p => p.at).map(p => p.body).join("\n"))
   action follow(url: string)
     leaveTyping()
+    askedKey = ""
     beganLater = false
     // A drag in the transcript it leaves ends there: a host sends no release for a list that goes
     pull = 0
@@ -919,37 +944,39 @@ component ExactChat
                 // iOS's transcript has the drag until those honour `touch-action`
                 // (the template's queue)
                 if platform != "ios"
-                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=(atEnd and not asking) reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A row that leaves (a deleted message, the typing
                     // indicator) fades; on iOS it and the rows the removal moves
                     // ride to their places (LLP 1010 §6.12)
                     for message in transcript key=message.id
                       column -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
-                        if message.id == "typing"
+                        if message.id == "answer-room"
+                          box id="answer-room" height=answerRoom aria-hidden=true
+                        else if message.id == "typing"
                           Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
-                        else if message.id == "agent-live"
-                          AgentStreamRow(message=message, agent=agentState, reduced=viewport.prefersReducedMotion, cancel=cancelAgent, copyCode=copyCode, sendPrompt=sendStarter, widgetUpdate=widgetUpdate)
                         else if message.pollQuestion != ""
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
-                        else if message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, speakingId=activeSpeakingId, copyCode=copyCode, speakMessage=speakMessage, likeMessage=likeMessage, regenerate=regenerateLast, sendPrompt=sendStarter, widgetUpdate=widgetUpdate)
+                        // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
+                        else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
+                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate)
                         else
                           MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
                 else
-                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=(atEnd and not asking) reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A row that leaves (a deleted message, the typing
                     // indicator) fades; on iOS it and the rows the removal moves
                     // ride to their places (LLP 1010 §6.12)
                     for message in transcript key=message.id
                       column -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
-                        if message.id == "typing"
+                        if message.id == "answer-room"
+                          box id="answer-room" height=answerRoom aria-hidden=true
+                        else if message.id == "typing"
                           Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
-                        else if message.id == "agent-live"
-                          AgentStreamRow(message=message, agent=agentState, reduced=viewport.prefersReducedMotion, cancel=cancelAgent, copyCode=copyCode, sendPrompt=sendStarter, widgetUpdate=widgetUpdate)
                         else if message.pollQuestion != ""
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
-                        else if message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, speakingId=activeSpeakingId, copyCode=copyCode, speakMessage=speakMessage, likeMessage=likeMessage, regenerate=regenerateLast, sendPrompt=sendStarter, widgetUpdate=widgetUpdate)
+                        // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
+                        else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
+                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate)
                         else
                           MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
               // A reply's thread, over the transcript as the platform's
@@ -983,21 +1010,25 @@ component ExactChat
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              if not feed.ok or feed.queued > 0
-                AgentConnectionBanner(ok=feed.ok, queued=feed.queued, backoffMs=feed.backoffMs, retryNow=pollAgain)
-              // The agent's bars write to the conversation, so they stay hidden while
-              // the composer writes a thread's reply
-              if agentState.pendingStepId != ""
-                AgentApprovalCard(tool=agentState.pendingTool, label=agentState.pendingLabel, approve=approveAgent, deny=denyAgent)
-              else if threadRoot == "" and conversation.isAgent and catalogOpen
-                AgentCatalogCard(items=catalog, selectedDomain=catalogDomain, searchQuery=catalogQuery, setDomain=setCatalogDomain, setQuery=setCatalogQuery, launchExample=sendStarter, exitCatalog=toggleCatalog)
-              else if threadRoot == "" and conversation.isAgent and voiceOpen
-                AgentVoiceBar(agentActive=agentActive, speaking=tts.speaking, autoSpeak=autoSpeak, reduced=viewport.prefersReducedMotion, sendSpoken=sendVoicePrompt, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, exitVoice=toggleVoice)
-              else if threadRoot == "" and conversation.isAgent and contextOpen
-                AgentContextCard(agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter, exitContext=toggleContext)
-              else if threadRoot == "" and conversation.isAgent
-                AgentToolbar(model=agentModel, showStarters=(draft == "" and not agentActive and not pending(changed)), openCatalog=toggleCatalog, openVoice=toggleVoice, openContext=toggleContext, toggleModel=toggleAgentModel, sendPrompt=sendStarter)
-              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keysUp=(viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=menuOpened)
+              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keysUp=(viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=menuOpened)
+                // The agent's bars, above the field in the composer's bar: those that
+                // write to the conversation hide while the composer writes a thread's
+                // reply, and a panel that opens rises into place (`panelIn`)
+                if agentState.pendingStepId != ""
+                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
+                    AgentApprovalCard(tool=agentState.pendingTool, label=agentState.pendingLabel, approve=approveAgent, deny=denyAgent)
+                else if threadRoot == "" and conversation.isAgent and catalogOpen
+                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
+                    AgentCatalogCard(items=catalog, selectedDomain=catalogDomain, searchQuery=catalogQuery, setDomain=setCatalogDomain, setQuery=setCatalogQuery, launchExample=sendStarter, exitCatalog=toggleCatalog)
+                else if threadRoot == "" and conversation.isAgent and voiceOpen
+                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
+                    AgentVoiceBar(agentActive=agentActive, speaking=tts.speaking, autoSpeak=autoSpeak, reduced=viewport.prefersReducedMotion, sendSpoken=sendVoicePrompt, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, exitVoice=toggleVoice)
+                else if threadRoot == "" and conversation.isAgent and contextOpen
+                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
+                    AgentContextCard(agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter, exitContext=toggleContext)
+                else if threadRoot == "" and conversation.isAgent
+                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
+                    AgentToolbar(model=agentModel, showStarters=(draft == "" and not agentActive and not pending(changed)), openCatalog=toggleCatalog, openVoice=toggleVoice, openContext=toggleContext, toggleModel=toggleAgentModel, sendPrompt=sendStarter)
         if entry.name == "inbox"
           // Its ground is the platform's: beside the conversation, UIKit's
           // sidebar, from the first frame, before its rows have loaded
@@ -1015,8 +1046,6 @@ component ExactChat
               input type="search" value=query input=searchChats placeholder="Search" aria-label="Search conversations" testId="search"
               button popovertarget="account-menu" aria-label=`Account: ${me.name}` testId="account"
                 text me.short
-            if not feed.ok
-              text feed.error testId="connection-error" color="-exact-system-red" font="-exact-footnote" padding=16
             column flex=1 min-height=0 position="relative" display="flex" flex-direction="column" resize=listResized
               list appearance="auto" listStyle="plain" scroll=listScrolled keyboardDismissMode="on-drag" flex=1 min-height=0
                 if not searching

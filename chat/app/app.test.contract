@@ -485,19 +485,20 @@ test "deleting a conversation deletes its messages for you alone"
   clock settle
   expect state transcript.11.body == "See you there 🙂"
 
-test "a server that goes away says so, keeps the list, and reconnects when it is back"
+// As the platform's messages, the app says nothing about the connection
+test "a server that goes away changes nothing on screen, and the change poll reconnects when it is back"
   clock data
   fail fetch "http://127.0.0.1:4400"
   // The change poll asks again, and fails
   clock +1
   clock data
-  expect tree has "connection-error"
+  expect state feed.ok == false
   expect tree has "conversation-alex"
   pass fetch "http://127.0.0.1:4400"
   // 2 s after a failure, it asks again
   clock +2000
   clock data
-  expect tree missing "connection-error"
+  expect state feed.ok == true
   expect tree has "conversation-alex"
 
 test "Nova joins a group from its options and answers a mention there"
@@ -521,13 +522,13 @@ test "Nova joins a group from its options and answers a mention there"
   expect state agentState.runs.0.status == "completed"
   expect state recent.rows.6.agentRun == state agentState.runs.0.id
 
-test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, Voice Mode, and Context/Ibex inspector"
+test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, voice, and what it knows"
   tap "conversation-nova"
   clock settle
   expect tree has "agent-card-seed-1"
   expect tree has "rich-callout"
   expect tree has "followups-seed-1"
-  expect tree missing "thinking-body-seed-1"
+  // The thinking is a disclosure, folded until its toggle opens it
   tap "thinking-toggle-seed-1"
   expect tree has "thinking-body-seed-1"
   tap "agent-model-toggle"

@@ -219,6 +219,9 @@ shape AgentState
   streamThinking: string
   streamBody: string
   streamStartedAt: number
+  // The key Nova's answer will be saved under, which its live row takes from
+  // its first frame, so the saved message takes the same row
+  streamKey: string
   streamBlocks: RichBlock[]
   activeRunId: string
   activeStatus: string
@@ -328,6 +331,11 @@ keyframes receipt
 // The receipt's old words as they leave
 keyframes fade
   to opacity=0
+
+// A panel above the composer's field rises into place as it opens: half a
+// second on a curve close to UIKit's default spring (keyframes take no spring)
+keyframes panelIn
+  from opacity=0 translate="0px 12px"
 
 // A part of a new row that comes in where it is
 keyframes appear

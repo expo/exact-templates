@@ -135,11 +135,12 @@ describe('sending', () => {
     expect((await ask('loadReplies', ['sam', 'priya', 'seed-3'])).rows.map((m: any) => [m.id, m.reply, m.quoted])).toEqual([['seed-3', '', ''], ['sent-1', 'seed-3', '']]);
   });
 
-  test('a send with no server is kept and goes when the server is back', async () => {
+  test('a send with no server is kept, shown without a word, and goes when the server is back', async () => {
     const { ask } = await launch();
     await ask('loadInbox', ['sam', 0, 50, 0]);
     reachable = false;
-    expect((await ask('command', ['sam', 'send', 'alex', 'Later', '', '', 1, 'sent-1'])).error).toContain('Queued locally');
+    expect(await ask('command', ['sam', 'send', 'alex', 'Later', '', '', 1, 'sent-1'])).toEqual({ id: 'sent-1', error: '' });
+    expect((await ask('loadTranscript', ['sam', 'alex', '', '', '', 0])).rows.at(-1)).toMatchObject({ id: 'sent-1', body: 'Later', mine: true });
     expect((await ask('changes', ['sam', 0])).queued).toBe(1);
     reachable = true;
     expect(await ask('changes', ['sam', 1])).toMatchObject({ ok: true, queued: 0 });
@@ -174,9 +175,13 @@ describe('a conversation', () => {
     expect((await ask('loadTyping', ['sam', 'alex', 0, 0])).people).toEqual([]);
   });
 
-  test('a like, a vote and a card\'s choice show on the message they are for', async () => {
-    const { ask } = await launch();
-    expect(await ask('command', ['sam', 'react', 'weekend', 'seed-2', 'love', '', 1, ''])).toEqual({ id: 'seed-2', error: '' });
+  test('a like, a vote and a card\'s choice show on the message they are for, a like from its press', async () => {
+    const { app, ask } = await launch();
+    const press = { id: 1, mutation: 'reacted', source: 'command', args: ['sam', 'react', 'weekend', 'seed-2', 'love', '', 1, ''], answered: false, keep() {} };
+    const before = await ask('loadTranscript', ['sam', 'weekend', '', '', '', 0]);
+    const shown = app.overlay('loadTranscript' as never, ['sam', 'weekend', '', '', '', 0] as never, before, [press] as never) as any;
+    expect([before.rows.find((m: any) => m.id === 'seed-2').liked, shown.rows.find((m: any) => m.id === 'seed-2').liked]).toEqual([false, true]);
+    expect(await ask('command', press.args)).toEqual({ id: 'seed-2', error: '' });
     await dev.serviceApi(createServiceApi).ops.agentPoll('weekend', { key: 'poll-1', question: 'Which trail?', choices: ['Ridge', 'Lake'], multiple: false, run: null });
     await ask('changes', ['sam', 0]);
     expect(await ask('command', ['sam', 'votePoll', 'weekend', 'poll-1', '1', '1', 2, ''])).toEqual({ id: 'poll-1', error: '' });

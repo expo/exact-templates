@@ -184,10 +184,15 @@ const sources: Sources = {
     const config = read.agentConfig(room)[0];
     const memory = read.agentMemory(room).map((row): AgentMemoryInfo => ({ key: row._key, value: row.value, updatedBy: contactName(session, row.updated_by), updatedAt: row.updated_at }));
     const finished = (status: string): boolean => status === 'completed' || status === 'cancelled' || status === 'failed';
-    // The draft of a run still going: a finished run's reply has its own row
+    // The draft of a run still going, kept until its answer is saved, so the live row holds its place until the saved
+    // message takes it; a run stopped or failed leaves no answer to wait for
     const partition = partitionKey(room);
-    const draft = Object.values(getPartitionStreams<Draft>(liveState(persona, partition).streams, partition))
-      .find((entry): boolean => !entry.done && !finished(runs.find((run): boolean => run.id === entry.key)?.status ?? ''))?.payload;
+    const saved = new Set(read.messages(room).map((row): string => row._key));
+    const entry = Object.values(getPartitionStreams<Draft>(liveState(persona, partition).streams, partition)).find((item): boolean => {
+      const status = runs.find((run): boolean => run.id === item.key)?.status ?? '';
+      return item.messageKey ? !saved.has(item.messageKey) && status !== 'cancelled' && status !== 'failed' : !item.done && !finished(status);
+    });
+    const draft = entry?.payload;
     const active = runs.find((run): boolean => !finished(run.status)) ?? runs[0];
     const waiting = runs.flatMap((run) => run.steps).find((step): boolean => step.kind === 'approval' && step.status === 'waiting');
     const state: AgentState = {
@@ -198,6 +203,7 @@ const sources: Sources = {
       streamThinking: draft?.thinking ?? '',
       streamBody: draft?.body ?? '',
       streamStartedAt: draft?.startedAt ?? 0,
+      streamKey: entry?.messageKey ?? '',
       streamBlocks: draft?.body ? parseLiveBlocks(draft.body) : [],
       activeRunId: active?.id ?? '',
       activeStatus: active?.status ?? '',
@@ -308,10 +314,10 @@ async function perform([persona, operation, contact, body, reply, replyKey, at, 
             return { id: '', error: 'Write a message before sending.' };
           }
           await typing(session, room, false).catch((): void => {});
-          const sent = settle(await send(session, room, key, body.trim(), replyKey, operation === 'askAgent'), 'send the message');
-          return sent.pending
-            ? { id: '', error: 'The chat\'s server could not be reached. Queued locally and will send automatically on reconnect.' }
-            : { id: key, error: '' };
+          // One the server cannot take now (`sent.pending`) waits in the client's outbox, shown in its conversation, and
+          // goes once the server is back, without a word, as the platform's messages do
+          settle(await send(session, room, key, body.trim(), replyKey, operation === 'askAgent'), 'send the message');
+          return { id: key, error: '' };
         }
         case 'receive': {
           // While developing, the other person sends: their app received and read what came before, and answers it
@@ -399,7 +405,7 @@ export const answer: Answer = (source, args, store, storage, native): ReturnType
  * A sent message shows in its conversation from the send, before the store has it, under the key the send gives
  * it, so the transcript makes room for it at once and its balloon flies to its row: in a transcript's window that
  * reaches the conversation's end, in its thread's replies, and as its conversation's latest message at the top of the
- * list's first page.
+ * list's first page. A like shows from its press too, on its message in any window.
  */
 export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overlay> => {
   if (source !== 'loadTranscript' && source !== 'loadReplies' && (source !== 'loadInbox' || args[1] !== 0)) {
@@ -407,11 +413,18 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
   }
   const persona = String(args[0]);
   const pending = new Map<string, SavedMessage[]>();
+  // Each message's like as the latest press in flight leaves it, by conversation
+  const likes = new Map<string, Map<string, boolean>>();
   for (const write of writes) {
     if (write.answered || write.source !== 'command') {
       continue;
     }
     const [from, operation, contact, body, , replyKey, at, key] = write.args;
+    if (from === persona && operation === 'react') {
+      const kind = String(write.args[4]);
+      likes.set(contact, (likes.get(contact) ?? new Map()).set(body, kind === 'love' || kind === 'like'));
+      continue;
+    }
     if (from !== persona || (operation !== 'send' && operation !== 'askAgent' && operation !== 'receive') || body.trim() === '') {
       continue;
     }
@@ -420,20 +433,25 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
     const row = sending(key, body, at, replyKey);
     pending.set(contact, [...pending.get(contact) ?? [], operation === 'receive' ? { ...row, mine: false } : row]);
   }
-  if (pending.size === 0) {
+  if (pending.size === 0 && likes.size === 0) {
     return undefined;
   }
   const unsaved = (contact: string, rows: { id: string }[]): SavedMessage[] =>
     (pending.get(contact) ?? []).filter((item): boolean => !rows.some((row): boolean => row.id === item.id));
   if (source === 'loadTranscript') {
     const part = answer as Window;
-    // A reply quotes its thread's first message
-    const shown = unsaved(String(args[1]), part.rows).map((item): SavedMessage =>
-      item.reply === '' ? item : { ...item, quoted: part.rows.find((row): boolean => row.id === item.reply)?.body ?? '' });
-    if (part.contact !== args[1] || shown.length === 0 || part.hasLater) {
+    if (part.contact !== args[1]) {
       return undefined;
     }
-    return { ...part, rows: shown.reduce(append, part.rows) } as never;
+    const liked = likes.get(part.contact);
+    const rows = liked === undefined ? part.rows : part.rows.map((row): typeof row => liked.has(row.id) ? { ...row, liked: liked.get(row.id)! } : row);
+    // A reply quotes its thread's first message; sends show where the window reaches the conversation's end
+    const shown = part.hasLater ? [] : unsaved(part.contact, part.rows).map((item): SavedMessage =>
+      item.reply === '' ? item : { ...item, quoted: part.rows.find((row): boolean => row.id === item.reply)?.body ?? '' });
+    if (shown.length === 0 && liked === undefined) {
+      return undefined;
+    }
+    return { ...part, rows: shown.reduce(append, rows) } as never;
   }
   if (source === 'loadReplies') {
     // A thread shows the sends in flight that reply in it

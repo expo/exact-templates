@@ -22,6 +22,18 @@ component Composer
     ended: action
     send: action
     menuOpened: action
+    // Nova is answering in its own conversation: the send button stops it,
+    // where the platform's AI chat puts Stop, still while the answer moves
+    answering: bool
+    stop: action
+  action pressed
+    if answering
+      stop()
+    else
+      send()
+  // What the conversation puts above the field, in the bar: it docks and
+  // rises with the field, and the transcript scrolls under it as under the field
+  slot
   // A flick down on the bar, or on its field while its text fits, puts the
   // keys away at once; on a field whose text overflows the flick scrolls it
   action hideKeys
@@ -48,6 +60,7 @@ component Composer
     // pill 24 points from the bottom of the closed iPhone Duo); before it,
     // the bar lies above that band.
     column id="composer-bar" testId="composer-bar" -exact-safe-area-bar=(platform == "ios" ? "bottom edge-effect region" : "none") resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667 padding-left=(keysUp ? "var(--route-margin-left)" : "calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))") padding-right=(keysUp ? "var(--route-margin-right)" : "calc(var(--route-margin-right) + max(0px, min(12px, var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) - var(--exact-safe-area-inset-right))))") padding-bottom=(keysUp ? "15px" : (platform == "ios" ? "0px" : "var(--route-dock-bottom)"))
+      children
       if error != ""
         text error testId="send-error" position="relative" color="-exact-system-red" font="-exact-footnote" margin-left=52 margin-bottom=8
       // One glass group: a press swells either glass, and
@@ -61,9 +74,11 @@ component Composer
         row id="composer-pill" testId="composer-pill" position="relative" flex=1 min-width=0 min-height=40.3333 border-radius=20 backgroundMaterial="glass" padding-right=6.5 align-items="flex-end" box-sizing="border-box"
           textarea appearance="none" id="composer" testId="composer" aria-label=(replying ? "Reply" : "Message") value=draft input=edit focus=began blur=ended placeholder=(replying ? "Reply" : "Message") font-size="1rem" font-family="system-ui" line-height="1.193359rem" field-sizing="content" min-height=40.3333 max-height=maximumHeight flex=1 min-width=0 padding-left=16 padding-right=5 padding-top=10.0231 padding-bottom=10.0231 border-width=0 box-sizing="border-box" background-color="transparent" caret-color="light-dark(#0088ff, #0091ff)" class=Ink
           box width=38 height=40.3333 flex-shrink=0
-          button appearance="none" position="absolute" right=0.6667 bottom=-2 press=send retainFocus=true disabled=(draft.trim() == "" or busy) testId="send" aria-label="Send message" width=44 height=44
-            row position="absolute" left=0 top=8 width=38 height=28 border-radius=14 background-color=(draft.trim() != "" ? "light-dark(#0088ff, #0091ff)" : "transparent") align-items="center" justify-content="center"
-              if draft.trim() != ""
+          button appearance="none" position="absolute" right=0.6667 bottom=-2 press=pressed retainFocus=true disabled=(not answering and (draft.trim() == "" or busy)) testId=(answering ? "stop-agent" : "send") aria-label=(answering ? "Stop" : "Send message") width=44 height=44
+            row position="absolute" left=0 top=8 width=38 height=28 border-radius=14 background-color=(answering or draft.trim() != "" ? "light-dark(#0088ff, #0091ff)" : "transparent") align-items="center" justify-content="center"
+              if answering
+                box width=10 height=10 border-radius=2 background-color="light-dark(#ffffff, #ffffff)" aria-hidden=true
+              else if draft.trim() != ""
                 svg width=18 height=20 viewBox="0 0 18 20" aria-hidden=true
                   path d="M 9 17 L 9 2 M 3.5 7.5 L 9 2 L 14.5 7.5" fill="none" stroke="#ffffff" stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
               else

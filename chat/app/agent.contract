@@ -37,10 +37,11 @@ component RichContent
     copyCode: action
     sendPrompt: action
     widgetUpdate: action
-  state copiedBlockId = ""
+    // What was copied last, for a moment (`copiedKey`)
+    copied: string
+  derive copiedBlockId = copied.startsWith(`block:${messageId}:`) ? copied.slice(`block:${messageId}:`.length) : ""
   action copyBlock(id: string, text: string)
-    copiedBlockId = id
-    copyCode(text)
+    copyCode(`block:${messageId}:${id}`, text)
   action toggleCheck(itemId: string, wasChecked: bool)
     if messageId != ""
       widgetUpdate(`chk:${messageId}:${itemId}`, wasChecked ? "0" : "1")
@@ -296,7 +297,11 @@ component AgentPollRow
               row height=4 border-radius=2 overflow="hidden" background-color="light-dark(#e5e8f0, #252936)"
                 box height=4 border-radius=2 width=`${votePercent(choice.votes, message.pollTotalVotes)}%` background-color=(choice.voted ? "-exact-system-blue" : "light-dark(#8fa4c8, #4d5f80)")
 
-// Completed agent message with collapsible thinking trace, rich card, action bar, and follow-up chips.
+// Nova's answer, the same row from its first frame of thinking to the saved
+// message (`live` while it answers), laid out alike in both: its thinking
+// as a disclosure, the answer's card from its first word, and one line of
+// fixed height that says what Nova is doing while it answers and then holds
+// Copy, Read and the like, so finishing moves nothing
 component AgentMessageRow
   inject
     platform: string
@@ -305,122 +310,100 @@ component AgentMessageRow
     now: number
     utcOffset: number
     reduced: bool
+    // Nova is still answering, and what it is doing
+    live: bool
+    status: string
     speakingId: string
     copyCode: action
+    copied: string
     speakMessage: action
     likeMessage: action
-    regenerate: action
     sendPrompt: action
     widgetUpdate: action
   state showThinking = false
   state showSteps = false
-  state copiedAll = false
   derive duration = formatThinkingTime(message.thinkingMs)
   derive isSpeaking = speakingId == message.id
   action toggleThinking
     showThinking = not showThinking
   action toggleSteps
     showSteps = not showSteps
+  derive copiedAll = copied == `answer:${message.id}`
   action copyAnswer
-    copiedAll = true
-    copyCode(message.body)
+    copyCode(`answer:${message.id}`, message.body)
   view
     column testId=`agent-row-${message.id}` position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=(message.stamped ? 0 : 4) padding-bottom=(message.endsRun and not message.last ? 10 : 6) box-sizing="border-box"
       if message.stamped
         text testId=`stamp-${message.id}` class=Secondary text-align="center" font-size="0.647059rem" line-height="0.764706rem" margin-bottom=9
           text stampDay(message.at, now, utcOffset) font-weight=600
           text ` ${formatTime(message.at, utcOffset, "short")}`
-      if message.reply != ""
+      if message.quoted != ""
         row justify-content="flex-start" margin-bottom=6
-          text message.reply class=Secondary border-left="2px solid -exact-separator" padding-left=8 max-width="85%" font-size="0.764706rem" line-clamp=2
+          text message.quoted class=Secondary border-left="2px solid -exact-separator" padding-left=8 max-width="85%" font-size="0.764706rem" line-clamp=2
       column max-width="92%" gap=6
         if message.thinking != ""
           column gap=4
-            button appearance="none" press=toggleThinking testId=`thinking-toggle-${message.id}` display="flex" flex-direction="row" align-items="center" gap=6 padding="4px 8px" border-radius=10 align-self="flex-start" background-color="light-dark(#eef1f7, #1e2128)"
+            button appearance="none" press=toggleThinking testId=`thinking-toggle-${message.id}` aria-expanded=showThinking display="flex" flex-direction="row" align-items="center" gap=6 padding="4px 8px" border-radius=10 align-self="flex-start" background-color="light-dark(#eef1f7, #1e2128)"
               image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="-exact-system-blue"
-              text (duration != "" ? `Thought for ${duration}` : "Reasoning") font="-exact-caption1" font-weight=600 class=Secondary
-              image (showThinking ? "symbol:close" : "symbol:forward-chevron") aria-hidden=true font-size="0.647059rem" color="-exact-secondary-label"
-            if showThinking
+              text (live ? "Thinking" : (duration != "" ? `Thought for ${duration}` : "Thoughts")) font="-exact-caption1" font-weight=600 class=Secondary
+              image "symbol:forward-chevron" aria-hidden=true font-size="0.647059rem" color="-exact-secondary-label" rotate=(showThinking ? "90deg" : "0deg") transition=(reduced ? "none" : "rotate -exact-spring(157.914, 25.1327, 1)")
+            // Its height follows on the same spring as the chevron (UIKit's
+            // default: 0.5 s, no bounce), and the rows below ride along
+            column height=(showThinking ? "auto" : "0px") overflow="hidden" inert=(not showThinking) aria-hidden=(not showThinking) -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
               row testId=`thinking-body-${message.id}` gap=8 align-items="stretch" padding="8px 10px" border-radius=10 background-color="light-dark(#f4f6fb, #181b22)"
                 box width=2 border-radius=1 flex-shrink=0 background-color="-exact-system-blue"
                 text message.thinking font="-exact-footnote" class=Secondary white-space="pre-wrap" flex=1 min-width=0
-        column testId=`agent-card-${message.id}` padding="12px 14px" border-radius=18 background-color="light-dark(#f2f3f7, #1f2229)" border="1px solid -exact-separator" gap=8
-          if message.blocks.length > 0
-            RichContent(messageId=message.id, blocks=message.blocks, copyCode=copyCode, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
+        if message.blocks.length > 0 or message.body != ""
+          // It and the parts below slide on the disclosure's spring as the
+          // thinking or steps open above them
+          column testId=`agent-card-${message.id}` padding="12px 14px" border-radius=18 background-color="light-dark(#f2f3f7, #1f2229)" border="1px solid -exact-separator" gap=8 -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
+            if message.blocks.length > 0
+              RichContent(messageId=(live ? "" : message.id), blocks=message.blocks, copyCode=copyCode, copied=copied, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
+            else
+              text message.body testId=`incoming-text-bubble-${message.id}` font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+        // One line of fixed height: a label that changes (Copy, Copied, or
+        // what Nova is doing) moves nothing below it
+        row testId=(live ? "agent-live-status" : `agent-actions-${message.id}`) align-items="center" gap=10 padding-left=4 height="1.75rem" flex-wrap="nowrap" overflow="hidden" -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
+          if live
+            row align-items="center" gap=6 min-width=0
+              text status font="-exact-caption1" font-weight=600 color="-exact-system-blue" min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+              if not reduced
+                row gap=3 align-items="center" aria-hidden=true flex-shrink=0
+                  box width=4 height=4 border-radius=2 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out infinite alternate"
+                  box width=4 height=4 border-radius=2 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out 0.2s infinite alternate"
+                  box width=4 height=4 border-radius=2 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out 0.4s infinite alternate"
           else
-            text message.body testId=`incoming-text-bubble-${message.id}` font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
-        row align-items="center" gap=10 padding-left=4 flex-wrap="wrap"
-          button appearance="none" press=copyAnswer testId=`copy-agent-${message.id}` aria-label="Copy response" class=AgentAction
-            image (copiedAll ? "symbol:checkmark" : "symbol:copy") aria-hidden=true font-size="0.764706rem" color=(copiedAll ? "-exact-system-green" : "-exact-secondary-label")
-            text (copiedAll ? "Copied" : "Copy") font="-exact-caption1" class=Secondary
-          button appearance="none" press=speakMessage(message.id, message.body) testId=`speak-agent-${message.id}` aria-label=(isSpeaking ? "Stop reading aloud" : "Read aloud") class=AgentAction
-            image (isSpeaking ? "symbol:stop-fill" : "symbol:speaker") aria-hidden=true font-size="0.764706rem" color=(isSpeaking ? "-exact-system-blue" : "-exact-secondary-label")
-            text (isSpeaking ? "Stop" : "Read") font="-exact-caption1" color=(isSpeaking ? "-exact-system-blue" : "-exact-secondary-label")
-          button appearance="none" press=likeMessage(message.id, message.liked) testId=`like-agent-${message.id}` aria-label=(message.liked ? "Remove helpful reaction" : "Mark helpful") class=AgentAction
-            image (message.liked ? "symbol:heart-fill" : "symbol:heart") aria-hidden=true font-size="0.764706rem" color=(message.liked ? "-exact-system-red" : "-exact-secondary-label")
-          if message.last
-            button appearance="none" press=regenerate testId=`regen-agent-${message.id}` aria-label="Regenerate response" class=AgentAction
-              image "symbol:refresh" aria-hidden=true font-size="0.764706rem" color="-exact-secondary-label"
-              text "Retry" font="-exact-caption1" class=Secondary
-          if message.steps.length > 0
-            button appearance="none" press=toggleSteps testId=`steps-toggle-${message.id}` class=AgentAction
-              image "symbol:layers" aria-hidden=true font-size="0.705882rem" color="-exact-secondary-label"
-              text `${message.steps.length} ${message.steps.length == 1 ? "step" : "steps"}` font="-exact-caption1" class=Secondary
-          if message.model != ""
-            text message.model font="-exact-caption1" class=Secondary
-        if showSteps and message.steps.length > 0
+            button appearance="none" press=copyAnswer testId=`copy-agent-${message.id}` aria-label="Copy response" class=AgentAction
+              image (copiedAll ? "symbol:checkmark" : "symbol:copy") aria-hidden=true font-size="0.764706rem" color=(copiedAll ? "-exact-system-green" : "-exact-secondary-label")
+              text (copiedAll ? "Copied" : "Copy") font="-exact-caption1" class=Secondary
+            button appearance="none" press=speakMessage(message.id, message.body) testId=`speak-agent-${message.id}` aria-label=(isSpeaking ? "Stop reading aloud" : "Read aloud") class=AgentAction
+              image (isSpeaking ? "symbol:stop-fill" : "symbol:speaker") aria-hidden=true font-size="0.764706rem" color=(isSpeaking ? "-exact-system-blue" : "-exact-secondary-label")
+              text (isSpeaking ? "Stop" : "Read") font="-exact-caption1" color=(isSpeaking ? "-exact-system-blue" : "-exact-secondary-label")
+            button appearance="none" press=likeMessage(message.id, message.liked) testId=`like-agent-${message.id}` aria-label=(message.liked ? "Unlike" : "Like") class=AgentAction
+              image (message.liked ? "symbol:heart-fill" : "symbol:heart") aria-hidden=true font-size="0.764706rem" color=(message.liked ? "-exact-system-red" : "-exact-secondary-label")
+            if message.steps.length > 0
+              button appearance="none" press=toggleSteps testId=`steps-toggle-${message.id}` aria-expanded=showSteps class=AgentAction
+                image "symbol:layers" aria-hidden=true font-size="0.705882rem" color="-exact-secondary-label"
+                text `${message.steps.length} ${message.steps.length == 1 ? "step" : "steps"}` font="-exact-caption1" class=Secondary
+            if message.model != ""
+              text (message.model.includes("mini") ? "Fast" : "Thinking") font="-exact-caption1" class=Secondary min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+        // The steps open as the thinking does
+        column height=(showSteps and message.steps.length > 0 ? "auto" : "0px") overflow="hidden" inert=(not showSteps) aria-hidden=(not showSteps) -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
           column testId=`steps-list-${message.id}` gap=4 padding="8px 10px" border-radius=10 background-color="light-dark(#f6f7fa, #191b22)" border="1px solid -exact-separator"
             for step in message.steps key=step.id
               row align-items="center" gap=6
                 image (step.status == "succeeded" or step.status == "approved" ? "symbol:checkmark" : (step.status == "failed" or step.status == "denied" ? "symbol:close" : "symbol:timer")) aria-hidden=true font-size="0.705882rem" color=(step.status == "succeeded" or step.status == "approved" ? "-exact-system-green" : (step.status == "failed" or step.status == "denied" ? "-exact-system-red" : "-exact-system-blue"))
                 text (step.tool != "" ? `${step.tool}: ${step.label}` : step.label) font="-exact-caption1" class=Secondary flex=1 min-width=0
-        if message.last and message.followups.length > 0
+        // The suggestions stay with the newest answer: once another message
+        // follows, they fold away on the same spring, not at once
+        column height=(not live and message.last and message.followups.length > 0 ? "auto" : "0px") overflow="hidden" inert=(live or not message.last) aria-hidden=(live or not message.last) -exact-layout-transition=(reduced ? "none" : "-exact-spring(157.914, 25.1327, 1)")
           row testId=`followups-${message.id}` gap=6 flex-wrap="wrap" padding-top=2
             for suggestion in message.followups key=suggestion
               button appearance="none" press=sendPrompt(suggestion) padding="5px 10px" border-radius=12 background-color="light-dark(#f4f6fb, #1b1e26)" border="1px solid -exact-separator"
                 text suggestion font="-exact-caption1" class=Ink
 
-// Live in-flight streaming row while Nova thinks, runs tools, or streams tokens.
-component AgentStreamRow
-  inject
-    platform: string
-  props
-    message: Message
-    agent: AgentState
-    reduced: bool
-    cancel: action
-    copyCode: action
-    sendPrompt: action
-    widgetUpdate: action
-  derive isToolUse = agent.streamStatus == "tool_use" or agent.activeStatus == "tool_use"
-  derive statusText = agent.streamLabel != "" ? agent.streamLabel : (agent.activeSummary != "" ? agent.activeSummary : "Thinking…")
-  view
-    column testId="agent-live-row" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=6 padding-bottom=8 box-sizing="border-box"
-      column max-width="92%" gap=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f2f5fc, #1b1f29)" border="1px solid light-dark(#cfe0ff, #2a3a5c)"
-        row align-items="center" justify-content="space-between" gap=8
-          row align-items="center" gap=6 flex=1 min-width=0
-            image (isToolUse ? "symbol:layers" : "symbol:sparkles") aria-hidden=true font-size="0.882353rem" color="-exact-system-blue"
-            text statusText testId="agent-live-status" font="-exact-footnote" font-weight=600 color="-exact-system-blue" line-clamp=1
-            if not reduced
-              row gap=3 align-items="center" aria-hidden=true
-                box width=5 height=5 border-radius=2.5 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out infinite alternate"
-                box width=5 height=5 border-radius=2.5 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out 0.2s infinite alternate"
-                box width=5 height=5 border-radius=2.5 background-color="-exact-system-blue" animation="dot 1.2s ease-in-out 0.4s infinite alternate"
-          if agent.activeRunId != ""
-            button appearance="none" press=cancel testId="stop-agent-inline" aria-label="Stop agent" display="flex" flex-direction="row" align-items="center" gap=4 padding="4px 10px" border-radius=12 background-color="light-dark(#e3e9f6, #283044)"
-              image "symbol:stop-fill" aria-hidden=true font-size="0.705882rem" color="-exact-system-red"
-              text "Stop" font="-exact-caption1" font-weight=600 class=Ink
-        if message.thinking != ""
-          row testId="agent-live-thinking" gap=8 align-items="stretch" padding="8px 10px" border-radius=10 background-color="light-dark(#ffffffb0, #121620b0)"
-            box width=2 border-radius=1 flex-shrink=0 background-color="-exact-system-blue"
-            text message.thinking font="-exact-footnote" class=Secondary white-space="pre-wrap" flex=1 min-width=0
-        if message.blocks.length > 0
-          RichContent(messageId="", blocks=message.blocks, copyCode=copyCode, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
-        else if message.body != ""
-          text message.body testId="agent-live-body" font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
-
-// Browsable 12-Example Agentic UI Gallery covering all 20 primitives across 4
-// domains; launching any example sends its prompt through Snapback in 1 tap.
+// The examples: twelve prompts that together use every kind of block Nova
+// can show, by area; one sends its prompt as a message to Nova
 component AgentCatalogCard
   inject
     platform: string
@@ -432,20 +415,19 @@ component AgentCatalogCard
     setQuery: action
     launchExample: action
     exitCatalog: action
-  derive domains = ["All", "Work", "Engineering", "Life", "Security & Ibex"]
+  derive domains = ["All", "Work", "Engineering", "Life", "Security"]
   action pickExample(id: string, prompt: string)
     launchExample(prompt)
     exitCatalog()
   view
-    column testId="agent-catalog-card" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f5f3ff, #1b1829)" border="1px solid light-dark(#d4cbf7, #342c54)" gap=8
+    column testId="agent-catalog-card" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f5f3ff, #1b1829)" border="1px solid light-dark(#d4cbf7, #342c54)" gap=8
       row align-items="center" justify-content="space-between" gap=8
         row align-items="center" gap=6
           image "symbol:sparkles" aria-hidden=true font-size="0.882353rem" color="-exact-system-indigo"
-          text "Agentic UI Gallery" font="-exact-footnote" font-weight=600 class=Ink
-          text `${items.length} of 12` testId="catalog-count" font="-exact-caption1" font-weight=600 color="light-dark(#4338ca, #a5b4fc)" padding="2px 7px" border-radius=6 background-color="light-dark(#e8e2ff, #2a224a)"
+          text "Examples" font="-exact-footnote" font-weight=600 class=Ink
         button appearance="none" press=exitCatalog testId="catalog-close" aria-label="Close examples gallery" width=26 height=26 border-radius=13 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
           image "symbol:close" aria-hidden=true font-size="0.7rem" class=Ink
-      input type="search" value=searchQuery input=setQuery placeholder="Filter examples (KPI, diff, slider, poll, Ibex…)" aria-label="Search agentic UI examples" testId="catalog-search" padding="7px 10px" border-radius=10 background-color="light-dark(#ffffff, #13111c)" border="1px solid -exact-separator" font="-exact-footnote" class=Ink
+      input type="search" value=searchQuery input=setQuery placeholder="Search examples" aria-label="Search examples" testId="catalog-search" padding="7px 10px" border-radius=10 background-color="light-dark(#ffffff, #13111c)" border="1px solid -exact-separator" font="-exact-footnote" class=Ink
       row testId="catalog-domains" gap=6 overflow-x="auto" padding-bottom=2
         for d in domains key=d
           button appearance="none" press=setDomain(d) testId=`catalog-domain-${d}` min-height=28 padding="4px 11px" border-radius=10 flex-shrink=0 display="flex" align-items="center" background-color=(selectedDomain == d ? "light-dark(#4338ca, #4f46e5)" : "light-dark(#ffffff, #231f36)") border=(selectedDomain == d ? "1px solid light-dark(#4338ca, #6366f1)" : "1px solid -exact-separator")
@@ -457,31 +439,11 @@ component AgentCatalogCard
               text item.title font="-exact-footnote" font-weight=600 class=Ink flex=1 min-width=0 line-clamp=1
               text item.domain font="-exact-caption1" color="-exact-system-indigo" padding="1px 6px" border-radius=5 background-color="light-dark(#efeaff, #261f42)" flex-shrink=0
             text item.summary font="-exact-caption1" class=Secondary line-clamp=1
-            text item.primitives font="-exact-caption1" color="-exact-system-blue" line-clamp=1
         if items.length == 0
-          text "No matching examples. Try another keyword or tap All." testId="catalog-empty" font="-exact-caption1" class=Secondary padding="12px 4px" text-align="center"
+          text "No examples match." testId="catalog-empty" font="-exact-caption1" class=Secondary padding="12px 4px" text-align="center"
 
-// Compact offline / queued outbox reconnect status strip inside the conversation.
-component AgentConnectionBanner
-  inject
-    platform: string
-  props
-    ok: bool
-    queued: number
-    backoffMs: number
-    retryNow: action
-  view
-    row testId="agent-connection-banner" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=6 padding="7px 12px" border-radius=12 align-items="center" justify-content="space-between" gap=8 background-color=(ok ? "light-dark(#eaf4ff, #15243b)" : "light-dark(#fff4e5, #2e2212)") border=(ok ? "1px solid light-dark(#c5ddff, #273e66)" : "1px solid light-dark(#f2cf8d, #5e4722)")
-      row align-items="center" gap=6 flex=1 min-width=0
-        image (ok ? "symbol:timer" : "symbol:alert") aria-hidden=true font-size="0.823529rem" color=(ok ? "-exact-system-blue" : "-exact-system-orange")
-        text (ok ? `Syncing ${queued} queued ${queued == 1 ? "message" : "messages"}…` : (queued > 0 ? `Offline · ${queued} queued locally (retrying in ${max(1, round(backoffMs / 1000))}s)` : `Offline · Reconnecting in ${max(1, round(backoffMs / 1000))}s`)) testId="connection-banner-text" font="-exact-caption1" font-weight=600 class=Ink line-clamp=1
-      if not ok
-        button appearance="none" press=retryNow testId="connection-retry" padding="3px 8px" border-radius=8 background-color="light-dark(#00000010, #ffffff18)" flex-shrink=0
-          text "Retry" font="-exact-caption1" font-weight=600 class=Ink
-
-// Live Context & Ibex Capability Security Inspector: shows exact device/thread
-// context Nova can see, remembered facts with Forget, and enforced Ibex grants
-// (Snapback-only network, zero direct AI client access, approval gate toggle).
+// What Nova knows: the conversation and the facts it remembers, each of which
+// can be forgotten, whether it asks before acting, and where it runs
 component AgentContextCard
   inject
     platform: string
@@ -508,16 +470,16 @@ component AgentContextCard
     sendPrompt("Explain Ibex capability security and try fetching https://evil.example/steal")
     exitContext()
   view
-    column testId="agent-context-card" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f2f7f4, #14211b)" border="1px solid light-dark(#bfe0cd, #254534)" gap=8
+    column testId="agent-context-card" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f2f7f4, #14211b)" border="1px solid light-dark(#bfe0cd, #254534)" gap=8
       row align-items="center" justify-content="space-between" gap=8
         row align-items="center" gap=6
           image "symbol:lock" aria-hidden=true font-size="0.882353rem" color="-exact-system-green"
-          text "Context & Ibex Security" font="-exact-footnote" font-weight=600 class=Ink
+          text "What Nova knows" font="-exact-footnote" font-weight=600 class=Ink
         button appearance="none" press=exitContext testId="context-close" aria-label="Close context panel" width=26 height=26 border-radius=13 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
           image "symbol:close" aria-hidden=true font-size="0.7rem" class=Ink
       column gap=4 padding="8px 10px" border-radius=10 background-color="light-dark(#ffffffcc, #0f1914cc)"
-        text `Thread: ${messageCount} ${messageCount == 1 ? "msg" : "msgs"} · ${agent.memory.length} ${agent.memory.length == 1 ? "fact" : "facts"} · ${platform} · ${timeLabel} · ${batteryLabel} · ${netLabel}` testId="context-summary" font="-exact-caption1" class=Secondary
-        text "Ibex Grants: Snapback only (127.0.0.1:4400) — client cannot reach AI directly" testId="ibex-boundary" font="-exact-caption1" font-weight=600 color="-exact-system-green"
+        text `Nova reads this conversation (${messageCount} ${messageCount == 1 ? "message" : "messages"}) and remembers ${agent.memory.length == 0 ? "nothing yet" : (agent.memory.length == 1 ? "one thing" : `${agent.memory.length} things`)}.` testId="context-summary" font="-exact-caption1" class=Secondary
+        text "Nova runs on the chat's server. This phone never talks to an AI service itself." testId="ibex-boundary" font="-exact-caption1" class=Secondary
       if agent.memory.length > 0
         row testId="context-memory-list" gap=6 flex-wrap="wrap"
           for fact in agent.memory key=fact.key
@@ -527,13 +489,13 @@ component AgentContextCard
       row gap=6 flex-wrap="wrap" align-items="center"
         button appearance="none" press=toggleApproval testId="context-approval-toggle" class=AgentSecondaryBtn
           image (agent.requireApproval ? "symbol:lock" : "symbol:alert") aria-hidden=true font-size="0.75rem" color=(agent.requireApproval ? "-exact-system-green" : "-exact-system-orange")
-          text (agent.requireApproval ? "Approvals: ON" : "Approvals: OFF") font="-exact-caption1" font-weight=600 class=Ink
+          text (agent.requireApproval ? "Asks before acting" : "Acts without asking") font="-exact-caption1" font-weight=600 class=Ink
         button appearance="none" press=shareContext testId="share-context" class=AgentSecondaryBtn
           image "symbol:sparkles" aria-hidden=true font-size="0.75rem" color="-exact-system-blue"
-          text "Share Context" font="-exact-caption1" font-weight=600 class=Ink
+          text "Tell Nova about this phone" font="-exact-caption1" font-weight=600 class=Ink
         button appearance="none" press=testSecurity testId="test-security-boundary" class=AgentSecondaryBtn
           image "symbol:lock" aria-hidden=true font-size="0.75rem" color="-exact-system-green"
-          text "Test Security" font="-exact-caption1" font-weight=600 class=Ink
+          text "Try a blocked request" font="-exact-caption1" font-weight=600 class=Ink
 
 // Native cross-platform Voice Mode bar (`@exact/media-capture` + `@exact/speech-recognition`).
 component AgentVoiceBar
@@ -623,12 +585,12 @@ component AgentVoiceBar
   action openSettings
     openURL("app-settings:")
   view
-    column testId="agent-voice-bar" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#edf3ff, #161d2e)" border="1px solid light-dark(#bdd4ff, #2a3d66)" gap=8
+    column testId="agent-voice-bar" margin-bottom=8 padding="12px 14px" border-radius=18 background-color="light-dark(#edf3ff, #161d2e)" border="1px solid light-dark(#bdd4ff, #2a3d66)" gap=8
       row align-items="center" justify-content="space-between" gap=8
         row align-items="center" gap=8 flex=1 min-width=0
           image (listening ? "symbol:microphone" : "symbol:waveform") aria-hidden=true font-size="1rem" color=(listening ? "-exact-system-red" : "-exact-system-blue")
           column flex=1 min-width=0 gap=1
-            text "Voice Mode" font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+            text "Voice" font="-exact-caption1" font-weight=600 color="-exact-system-blue"
             text statusLabel testId="voice-status" font="-exact-footnote" class=Ink line-clamp=1
           if (listening or speaking) and not reduced
             row gap=3 align-items="center" aria-hidden=true
@@ -638,7 +600,7 @@ component AgentVoiceBar
         row align-items="center" gap=6
           button appearance="none" press=toggleAutoSpeak testId="voice-autospeak" aria-label=(autoSpeak ? "Auto-speak replies on" : "Auto-speak replies off") display="flex" flex-direction="row" align-items="center" gap=4 padding="4px 8px" border-radius=10 background-color="light-dark(#ffffffb0, #232d45)"
             image (autoSpeak ? "symbol:speaker" : "symbol:speaker-mute") aria-hidden=true font-size="0.764706rem" color=(autoSpeak ? "-exact-system-blue" : "-exact-secondary-label")
-            text (autoSpeak ? "Auto" : "Muted") font="-exact-caption1" class=Secondary
+            text (autoSpeak ? "Reads replies" : "Silent") font="-exact-caption1" class=Secondary
           button appearance="none" press=dismissVoice testId="voice-close" aria-label="Close voice mode" width=28 height=28 border-radius=14 display="flex" align-items="center" justify-content="center" background-color="light-dark(#00000010, #ffffff18)"
             image "symbol:close" aria-hidden=true font-size="0.75rem" class=Ink
       if transcriptText != ""
@@ -672,23 +634,24 @@ component AgentApprovalCard
     approve: action
     deny: action
   view
-    column testId="agent-approval-card" margin-left="var(--route-margin-left)" margin-right="var(--route-margin-right)" margin-bottom=8 padding="12px 14px" border-radius=16 background-color="light-dark(#fff8eb, #2a2214)" border="1px solid light-dark(#f2cf8d, #5e4722)" gap=8
+    column testId="agent-approval-card" margin-bottom=8 padding="12px 14px" border-radius=16 background-color="light-dark(#fff8eb, #2a2214)" border="1px solid light-dark(#f2cf8d, #5e4722)" gap=8
       row align-items="center" gap=8
         image "symbol:alert-fill" aria-hidden=true font-size="1rem" color="-exact-system-orange"
         column flex=1 min-width=0 gap=2
-          text "Approval Required" font="-exact-footnote" font-weight=600 class=Ink
+          text "Allow this?" font="-exact-footnote" font-weight=600 class=Ink
           text label testId="agent-approval-label" font="-exact-subheadline" class=Secondary line-clamp=2
         if tool != ""
           text tool font="-exact-caption1" class=Secondary padding="2px 6px" border-radius=6 background-color="light-dark(#00000010, #ffffff15)"
       row gap=8 justify-content="flex-end"
         button appearance="none" press=deny testId="inline-deny-agent" class=AgentSecondaryBtn
           image "symbol:close" aria-hidden=true font-size="0.764706rem" class=Ink
-          text "Decline" font="-exact-footnote" font-weight=600 class=Ink
+          text "Don't Allow" font="-exact-footnote" font-weight=600 class=Ink
         button appearance="none" press=approve testId="inline-approve-agent" display="flex" flex-direction="row" align-items="center" gap=4 padding="6px 12px" border-radius=12 background-color="-exact-system-blue"
           image "symbol:checkmark" aria-hidden=true font-size="0.764706rem" color="light-dark(#ffffff, #ffffff)"
-          text "Approve" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)"
+          text "Allow" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)"
 
-// Agent toolbar above the composer: 100-Example Gallery, Voice, Context & Ibex Security, Model switch, and quick demos.
+// The bar above the field in Nova's conversation: the examples, voice, what
+// Nova knows, thinking or fast answers, and a few starters
 component AgentToolbar
   inject
     platform: string
@@ -702,7 +665,7 @@ component AgentToolbar
     sendPrompt: action
   derive isFast = model == "mock-gpt-5-mini"
   view
-    row testId="agent-starter-strip" gap=8 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-bottom=8 overflow-x="auto"
+    row testId="agent-starter-strip" gap=8 padding-bottom=8 overflow-x="auto"
       button appearance="none" press=openCatalog testId="open-catalog" class=AgentChip background-color="light-dark(#f1edff, #211c36)" border="1px solid light-dark(#cfc4f7, #3a3161)"
         image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="light-dark(#4338ca, #a5b4fc)"
         text "Examples" font="-exact-footnote" font-weight=600 color="light-dark(#4338ca, #a5b4fc)"
@@ -711,7 +674,7 @@ component AgentToolbar
         text "Voice" font="-exact-footnote" font-weight=600 color="light-dark(#0055b3, #70b5ff)"
       button appearance="none" press=openContext testId="open-context" class=AgentChip background-color="light-dark(#ebf7f0, #14261e)" border="1px solid light-dark(#b9dfc8, #244836)"
         image "symbol:lock" aria-hidden=true font-size="0.764706rem" color="light-dark(#157347, #34d399)"
-        text "Context" font="-exact-footnote" font-weight=600 color="light-dark(#157347, #34d399)"
+        text "Memory" font="-exact-footnote" font-weight=600 color="light-dark(#157347, #34d399)"
       button appearance="none" press=toggleModel testId="agent-model-toggle" class=AgentChip
         image (isFast ? "symbol:speed" : "symbol:sparkles") aria-hidden=true font-size="0.764706rem" color="-exact-system-blue"
         text (isFast ? "Fast" : "Thinking") font="-exact-footnote" font-weight=600 class=Ink
