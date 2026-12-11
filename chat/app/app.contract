@@ -481,11 +481,12 @@ component ExactChat
   // drag toward the trailing side from rest is the platform's (Back), as the
   // transcript's `touch-action` says, and while choosing every pan is
   action drag(dx: number, dy: number)
-    // Choosing messages, or while a send flies (its row's balloon is the
-    // flying copy's to take), the rows hold still; a drag in another
-    // conversation than the last starts from rest
+    // Choosing messages or flying a send holds the rows still
     let still = choosing or flying != ""
-    pull = still ? 0 : max(0, (dragThread == openId ? pull : 0) - dx)
+    // Start at recognition so the distance UIKit reports for the first
+    // delta does not move the rows all at once
+    let continuing = dragging and dragThread == openId
+    pull = still or not continuing ? 0 : pull - dx
     dragging = not still
     releaseVx = 0
     dragThread = openId
