@@ -19,3 +19,24 @@ test "Back in the side strip with Info open pops the landmark and closes Info, a
   expect tree missing "route-info"
   expect tree has "featured"
   expect state visitDepth == 2
+
+test "Clearing search starts the next results at the top" on ios
+  at "/"
+  fold 180
+  clock settle
+  tap "search"
+  clock settle
+  type "search" "e"
+  clock settle
+  // Both queries start with the Alps at the same inset below the list top
+  expect layout "result-1015" top == layout "search-list" top + 40 within 0.5
+  tap "app" drag 0 -240 from 600 315
+  clock settle
+  expect layout "result-1011" top <= layout "search-list" top + 340
+  // UIKit's clear button after the drag puts the keyboard away
+  tap "app" at 227 621
+  clock settle
+  expect state query == ""
+  type "search" "a"
+  clock settle
+  expect layout "result-1015" top == layout "search-list" top + 40 within 0.5
