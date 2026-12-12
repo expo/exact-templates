@@ -26,9 +26,16 @@ component Composer
     // where the platform's AI chat puts Stop, still while the answer moves
     answering: bool
     stop: action
+    // With the field empty, its button opens Voice (Nova's conversation); in
+    // others it waits for text
+    voiceable: bool
+    voice: action
+  derive voicing = not answering and draft.trim() == "" and voiceable
   action pressed
     if answering
       stop()
+    else if voicing
+      voice()
     else
       send()
   // What the conversation puts above the field, in the bar: it docks and
@@ -75,7 +82,7 @@ component Composer
         row id="composer-pill" testId="composer-pill" position="relative" flex=1 min-width=0 min-height=40.3333 border-radius=20 backgroundMaterial="glass" padding-right=6.5 align-items="flex-end" box-sizing="border-box"
           textarea appearance="none" id="composer" testId="composer" aria-label=(replying ? "Reply" : "Message") value=draft input=edit focus=began blur=ended placeholder=(replying ? "Reply" : "Message") font-size="1rem" font-family="system-ui" line-height="1.193359rem" field-sizing="content" min-height=40.3333 max-height=maximumHeight flex=1 min-width=0 padding-left=16 padding-right=5 padding-top=10.0231 padding-bottom=10.0231 border-width=0 box-sizing="border-box" background-color="transparent" caret-color="light-dark(#0088ff, #0091ff)" class=Ink
           box width=38 height=40.3333 flex-shrink=0
-          button appearance="none" position="absolute" right=0.6667 bottom=-2 press=pressed retainFocus=true disabled=(not answering and (draft.trim() == "" or busy)) testId=(answering ? "stop-agent" : "send") aria-label=(answering ? "Stop" : "Send message") width=44 height=44
+          button appearance="none" position="absolute" right=0.6667 bottom=-2 press=pressed retainFocus=true disabled=(not answering and not voicing and (draft.trim() == "" or busy)) testId=(answering ? "stop-agent" : (voicing ? "open-voice" : "send")) aria-label=(answering ? "Stop" : (voicing ? "Voice" : "Send message")) width=44 height=44
             row position="absolute" left=0 top=8 width=38 height=28 border-radius=14 background-color=(answering or draft.trim() != "" ? "light-dark(#0088ff, #0091ff)" : "transparent") align-items="center" justify-content="center"
               if answering
                 box width=10 height=10 border-radius=2 background-color="light-dark(#ffffff, #ffffff)" aria-hidden=true
@@ -83,12 +90,13 @@ component Composer
                 svg width=18 height=20 viewBox="0 0 18 20" aria-hidden=true
                   path d="M 9 17 L 9 2 M 3.5 7.5 L 9 2 L 14.5 7.5" fill="none" stroke="#ffffff" stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
               else
+                // The waveform: in the + button's grey where it opens Voice
                 row align-items="center" gap=2 margin-right=5.4 aria-hidden=true
-                  box width=2 height=4 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
-                  box width=2 height=8 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
-                  box width=2 height=16 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
-                  box width=2 height=8 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
-                  box width=2 height=4 border-radius=1 background-color="light-dark(#b4b8bf, #4a4b4d)"
+                  box width=2 height=4 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
+                  box width=2 height=8 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
+                  box width=2 height=16 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
+                  box width=2 height=8 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
+                  box width=2 height=4 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
 
 // The bar that stands for the composer while messages are chosen: Delete
 // leading, which asks first (`delete-messages`), and Share trailing, each in

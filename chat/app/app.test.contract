@@ -536,19 +536,22 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   tap "agent-mode-fast"
   clock data
   expect state agentModel == "mock-gpt-5-mini"
+  // What it knows is a sheet from its chip, and Voice a sheet from the field's
+  // button while the field is empty
   tap "open-context"
-  expect tree has "agent-context-card"
+  expect open "agent-memory"
   expect tree has "ibex-boundary"
   expect tree has "context-summary"
   tap "context-close"
-  expect tree missing "agent-context-card"
+  expect closed "agent-memory"
   tap "open-voice"
-  expect tree has "agent-voice-bar"
-  expect tree has "voice-mic"
+  expect open "agent-voice"
+  expect state voiceOpen == true
   tap "voice-autospeak"
   expect state autoSpeak == false
   tap "voice-close"
-  expect tree missing "agent-voice-bar"
+  expect closed "agent-voice"
+  expect state voiceOpen == false
 
 test "Nova runs interactive Agentic UI end-to-end: Context share, interactive Checklist, and live Poll"
   tap "conversation-nova"
@@ -586,7 +589,7 @@ test "the examples filter by area and search, and a card's number sets its butto
   tap "conversation-nova"
   clock settle
   tap "open-catalog"
-  expect tree has "agent-catalog-card"
+  expect open "agent-examples"
   expect state catalog.length == 12
   tap "catalog-domain-Engineering"
   clock data
@@ -598,7 +601,7 @@ test "the examples filter by area and search, and a card's number sets its butto
   clock data
   expect tree has "catalog-item-ex-007"
   tap "catalog-item-ex-007"
-  expect tree missing "agent-catalog-card"
+  expect closed "agent-examples"
   clock data
   clock +1500 real
   clock +1

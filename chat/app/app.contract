@@ -1,11 +1,15 @@
 use Message, Thread, Window, ChosenMessage, Found, Search, Change, Person, Typers, Feed, Live, AgentInfo, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
-use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceBar, AgentContextCard, AgentCatalogCard from "./agent.contract"
-use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "@exact/speech-synthesis"
+use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, AgentMemorySheet, AgentExamplesSheet from "./agent.contract"
+use speak, cancelSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice, SpeechSynthesisVoices from "@exact/speech-synthesis"
 use Composer, ChoiceBar from "./composer.contract"
 use SendFlight from "./flight.contract"
 use EmptyState from "exact:content"
 
+
+// A voice's quality and whether it is a novelty voice, as Apple's voices say
+fn quality(v: SpeechSynthesisVoice): string = match v.apple { case some(a) => a.quality, case none => "default" }
+fn novelty(v: SpeechSynthesisVoice): bool = match v.apple { case some(a) => a.isNoveltyVoice, case none => false }
 // The conversation is pushed over the list of conversations, so it has the
 // platform's Back. A wide window (an iPad, the iPhone Duo open) shows
 // the list beside it, its rows links so the split marks the open one selected.
@@ -111,10 +115,9 @@ component ExactChat
   // may have lapsed
   state asks = 0
   state typingTick = 0
-  // ChatGPT-style Voice Mode, Context/Security inspector, Agentic UI Gallery, and Read Aloud state
+  // Nova's sheets (Voice, Memory, Examples) and reading aloud: Voice reads
+  // Nova's replies aloud while it is open
   state voiceOpen = false
-  state contextOpen = false
-  state catalogOpen = false
   state catalogDomain = "All"
   state catalogQuery = ""
   state autoSpeak = true
@@ -124,6 +127,13 @@ component ExactChat
   state agentModel = "mock-gpt-5-thinking"
   resource catalog = loadCatalog(catalogDomain, catalogQuery) as shape CatalogItem[] else empty()
   resource tts = speechSynthesisState(interval=150) as shape SpeechSynthesisState else empty()
+  // Reading aloud takes the most natural English voice the device has: a
+  // premium voice, else an enhanced one (both downloaded in Settings), in US
+  // English first, never a novelty voice. With neither, the platform chooses
+  // the language's default, which is the compact, more robotic voice
+  resource voices = speechSynthesisVoices() as shape SpeechSynthesisVoices else empty()
+  derive englishVoices = voices.voices.filter(v => v.lang.startsWith("en-") and not novelty(v))
+  derive readingVoice = match englishVoices.filter(v => v.lang == "en-US" and quality(v) == "premium").concat(englishVoices.filter(v => v.lang == "en-US" and quality(v) == "enhanced")).concat(englishVoices.filter(v => quality(v) == "premium")).concat(englishVoices.filter(v => quality(v) == "enhanced")).at(0) { case some(v) => v.voiceURI, case none => "" }
   mutation spoken as shape SpeechUtteranceInfo
   mutation speechStopped as shape SpeechSynthesisState
   resource viewport = exactViewport() as shape Viewport
@@ -252,6 +262,14 @@ component ExactChat
   // message does, the list scrolling to them (Nova's answer among them)
   derive flyingAt = flying == "" ? -1 : loaded.map(m => m.id).indexOf(flying)
   derive transcript = (flyingAt < 0 ? loaded : loaded.slice(0, flyingAt + 1)).concat(streamRow).concat(typingRow)
+  // The transcript follows its end while the reader is there, so a message
+  // that comes and an answer that grows show. A disclosure the reader opens
+  // or closes grows or shrinks its row under their finger instead: following
+  // stops until the end changes (a row comes, or Nova starts or ends an
+  // answer), so the row they tapped stays and what is below it moves
+  derive endKey = `${match transcript.at(-1) { case some(m) => m.id, case none => "" }}:${agentActive}`
+  state heldEnd = ""
+  derive following = atEnd and heldEnd != endKey
 
   action edit(value: string)
     write(value)
@@ -425,6 +443,8 @@ component ExactChat
     after(4100, checkTyping)
   // Opening a conversation at its end, or receiving a new message there, marks
   // it read on the server
+  action holdEnd
+    heldEnd = endKey
   action markSeen
     if openId != ""
       send marked = command(persona, "read", openId, "", "", "", wall.epochAtZero + performanceNow(), "")
@@ -553,34 +573,34 @@ component ExactChat
     else if body.trim() != ""
       speakingId = id
       lastSpokenId = id
+      readAloud(body)
+  action readAloud(body: string)
+    if readingVoice != ""
+      send spoken = speak(text=body.slice(0, 2000), lang="en-US", voice=readingVoice)
+    else
       send spoken = speak(text=body.slice(0, 2000), lang="en-US")
   action stopSpeaking
     speakingId = ""
     send speechStopped = cancelSpeech()
-  action toggleVoice
-    let next = not voiceOpen
-    voiceOpen = next
-    if next
-      contextOpen = false
-      catalogOpen = false
-      // Reads aloud only the replies that come once it is open, not one
-      // already on the screen
-      lastSpokenId = match loaded.at(-1) { case some(m) => m.id, case none => lastSpokenId }
-    if not next and tts.speaking
+  action openVoice
+    voiceOpen = true
+    // Reads aloud only the replies that come once it is open, not one
+    // already on the screen
+    lastSpokenId = match loaded.at(-1) { case some(m) => m.id, case none => lastSpokenId }
+    showModal("agent-voice")
+  action voiceClosed
+    voiceOpen = false
+    if tts.speaking
       speakingId = ""
       send speechStopped = cancelSpeech()
-  action toggleContext
-    let next = not contextOpen
-    contextOpen = next
-    if next
-      voiceOpen = false
-      catalogOpen = false
-  action toggleCatalog
-    let next = not catalogOpen
-    catalogOpen = next
-    if next
-      voiceOpen = false
-      contextOpen = false
+  action openMemory
+    showModal("agent-memory")
+  action openExamples
+    showModal("agent-examples")
+  // The examples open fresh each time, as a sheet UIKit presents again does
+  action examplesClosed
+    catalogQuery = ""
+    catalogDomain = "All"
   action setCatalogDomain(domain: string)
     catalogDomain = domain
   action setCatalogQuery(value: string)
@@ -614,7 +634,7 @@ component ExactChat
           if not m.mine and m.id != lastSpokenId and m.body != ""
             speakingId = m.id
             lastSpokenId = m.id
-            send spoken = speak(text=m.body.slice(0, 2000), lang="en-US")
+            readAloud(m.body)
         case none
           speakingId = speakingId
   action switchTo(who: string)
@@ -930,7 +950,7 @@ component ExactChat
                 // iOS's transcript has the drag until those honour `touch-action`
                 // (the template's queue)
                 if platform != "ios"
-                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=following reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A row that leaves (a deleted message, the typing
                     // indicator) fades; on iOS it and the rows the removal moves
                     // ride to their places (LLP 1010 §6.12)
@@ -942,11 +962,11 @@ component ExactChat
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
                         // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate)
+                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
                           MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
                 else
-                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=atEnd reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
+                  list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=following reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A row that leaves (a deleted message, the typing
                     // indicator) fades; on iOS it and the rows the removal moves
                     // ride to their places (LLP 1010 §6.12)
@@ -958,9 +978,16 @@ component ExactChat
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
                         // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate)
+                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
                           MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+              // Nothing to show, as the server did not answer and the device
+              // keeps none of this conversation: the platform's
+              // content-unavailable view, centred over the transcript (a
+              // scroller, which UIKit insets clear of the bars)
+              if failed(recent) and loaded.length == 0
+                column testId="load-error" position="absolute" inset=0 display="flex" flex-direction="column"
+                  EmptyState(symbol="symbol:alert", title="Can’t Load Conversation", message="The chat’s server didn’t answer. The conversation shows here once it does.")
               // A reply's thread, over the transcript as the platform's
               // replies show one: the transcript blurred and washed behind
               // it, the keys' region too, and held where it was; the thread's
@@ -981,8 +1008,6 @@ component ExactChat
                       row testId=`thread-row-${m.id}` justify-content=(m.mine ? "flex-end" : "flex-start") padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=2 padding-bottom=(m.endsRun and not m.last ? 8 : 2) box-sizing="border-box"
                         box max-width=`min(85%, calc(100% - ${balloonRoom()}px))` opacity=(threadFlying == m.id ? 0 : 1)
                           Balloon(body=m.body, labelledBy="", mine=m.mine, tail=(m.endsRun or m.id == threadHeldTail), bodySize=bodySize, identifier=`thread-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
-            if failed(recent)
-              text "Could not load this conversation from the server. Check that it is running and try again." testId="load-error" color="-exact-system-red" font="-exact-footnote" padding=16 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)"
             // The bottom edge of the box the flight is placed in, which the
             // send measures it from, not the route, whose frame can span the
             // window beside the list
@@ -992,25 +1017,16 @@ component ExactChat
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keysUp=(viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=menuOpened)
-                // The agent's bars, above the field in the composer's bar: those that
-                // write to the conversation hide while the composer writes a thread's
-                // reply, and a panel that opens rises into place (`panelIn`)
+              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keysUp=(viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=menuOpened, voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice)
+                // Nova's bars, above the field in the composer's bar, which hide
+                // while the composer writes a thread's reply: a question to allow
+                // a step rises into place above the chips (`panelIn`), and the
+                // chips are there from the conversation's first frame
                 if agentState.pendingStepId != ""
                   column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
                     AgentApprovalCard(tool=agentState.pendingTool, label=agentState.pendingLabel, approve=approveAgent, deny=denyAgent)
-                else if threadRoot == "" and conversation.isAgent and catalogOpen
-                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
-                    AgentCatalogCard(items=catalog, selectedDomain=catalogDomain, searchQuery=catalogQuery, setDomain=setCatalogDomain, setQuery=setCatalogQuery, launchExample=sendStarter, exitCatalog=toggleCatalog)
-                else if threadRoot == "" and conversation.isAgent and voiceOpen
-                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
-                    AgentVoiceBar(agentActive=agentActive, speaking=tts.speaking, autoSpeak=autoSpeak, reduced=viewport.prefersReducedMotion, sendSpoken=sendVoicePrompt, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, exitVoice=toggleVoice)
-                else if threadRoot == "" and conversation.isAgent and contextOpen
-                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
-                    AgentContextCard(agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter, exitContext=toggleContext)
-                else if threadRoot == "" and conversation.isAgent
-                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
-                    AgentToolbar(model=agentModel, showStarters=(draft == "" and not agentActive and not pending(changed)), openCatalog=toggleCatalog, openVoice=toggleVoice, openContext=toggleContext, sendPrompt=sendStarter)
+                if threadRoot == "" and conversation.isAgent
+                  AgentToolbar(model=agentModel, answering=(agentActive or pending(changed)), openCatalog=openExamples, openContext=openMemory, sendPrompt=sendStarter)
         if entry.name == "inbox"
           // Its ground is the platform's: beside the conversation, UIKit's
           // sidebar, from the first frame, before its rows have loaded
@@ -1069,6 +1085,11 @@ component ExactChat
               if noResults
                 column position="absolute" top=0 left=0 right=0 bottom=0 display="flex" justify-content="center" testId="no-results"
                   EmptyState(symbol="symbol:search", title="No Results", message=`Nothing matches “${query.trim()}”.`)
+      // Nova's sheets, opened from its chips and the composer's waveform
+      if conversation.isAgent
+        AgentExamplesSheet(items=catalog, selectedDomain=catalogDomain, searchQuery=catalogQuery, setDomain=setCatalogDomain, setQuery=setCatalogQuery, launchExample=sendStarter, closed=examplesClosed)
+        AgentMemorySheet(agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter)
+        AgentVoiceSheet(agentActive=agentActive, speaking=tts.speaking, autoSpeak=autoSpeak, naturalVoice=(readingVoice != ""), reduced=viewport.prefersReducedMotion, sendSpoken=sendVoicePrompt, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, closed=voiceClosed)
       // The + menu: opened from the + glass button, which transforms natively
       // into UIKit's menu on iOS
       column id="add-menu" popover="auto" role="menu" aria-label="Add to conversation"
