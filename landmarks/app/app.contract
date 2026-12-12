@@ -463,6 +463,7 @@ component Landmarks
         if e.name == "landmark"
           for l in data.landmarks.filter((x) => x.id == e.params.id) key=l.id
             column navigationKey=`${e.id}` navigationScroll="detail-scroll" navigationBar="transparent" testId="route-landmark" position="absolute" inset=0 display="flex" flex-direction="column"
+              // On the open Duo, UIKit 27.1 hides the side strip’s buttons, including Back, while the sidebar search field has focus.
               header
                 text "" role="heading" aria-level=2
                 row role="group"
@@ -807,6 +808,7 @@ component CollectionPage
           button press=askDelete destructive=true aria-label="Delete" color="-exact-system-red" testId="delete-collection"
             image "symbol:delete"
         text "" role="heading" aria-level=2
+        // On the open Duo, UIKit 27.1 can briefly shrink the sidebar search field when Edit and Done animate in quick succession.
         if editing
           button press=stopEditing aria-label="Done" testId="done-editing"
             image "symbol:checkmark"
