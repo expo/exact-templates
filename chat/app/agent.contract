@@ -25,6 +25,15 @@ fn markInk(s: string): string = s == "done" or s == "added" ? "-exact-system-gre
 fn stepDown(val: number, lo: number, step: number): number = max(lo, round((val - step) * 100) / 100)
 fn stepUp(val: number, hi: number, step: number): number = min(hi, round((val + step) * 100) / 100)
 
+// Keep the fill on the children. Even a transparent background on the
+// dialog itself tells iOS to replace the native sheet with a custom overlay.
+fn sheetFill(platform: string): string = platform == "ios" ? "transparent" : "light-dark(#f2f2f7, #1c1c1e)"
+
+// UIKit takes the heading and close button into its sheet bar. Lay them
+// out in one row on hosts that draw the header inside the dialog.
+style SheetHeader
+  display="flex" flex-direction="row" align-items="center" justify-content="space-between" padding="12px 16px"
+
 // A symbol's place beside a line of text: a square of the symbol's size,
 // which a symbol is centred in, so the symbols of a column of rows (steps,
 // checks, marks) line up and a taller one moves nothing, at any text size
@@ -426,7 +435,10 @@ component AgentMessageRow
 // prompt as a message to Nova and closes the sheet. It opens at half height,
 // and drags up to full height (UIKit's medium and large detents)
 component AgentExamplesSheet
+  inject
+    platform: string
   props
+    overConversation: bool
     items: CatalogItem[]
     selectedDomain: string
     searchQuery: string
@@ -439,18 +451,18 @@ component AgentExamplesSheet
     close("agent-examples")
     launchExample(prompt)
   view
-    dialog id="agent-examples" testId="agent-examples" navigationDetent="medium large" close=closed width="100%" height="100%" box-sizing="border-box" display="flex" flex-direction="column"
-      header
+    dialog id="agent-examples" hatch="nova-sheet" max-width=(platform == "macos" ? "540px" : "100%") data-over-conversation=(overConversation ? "true" : "false") testId="agent-examples" navigationDetent="medium large" close=closed width="100%" height=(platform == "macos" ? "75vh" : "100%") box-sizing="border-box" display="flex" flex-direction="column"
+      header class=SheetHeader background-color=sheetFill(platform)
         text "Examples" role="heading" aria-level=2
         button commandfor="agent-examples" command="close" aria-label="Close" testId="catalog-close"
           image "symbol:close"
-      column gap=12 padding="4px 16px 0px"
+      column gap=12 padding="4px 16px 0px" background-color=sheetFill(platform)
         input type="search" value=searchQuery input=setQuery placeholder="Search" aria-label="Search examples" testId="catalog-search"
         row role="radiogroup" aria-label="Area" testId="catalog-domains"
           for d in domains key=d
             button role="radio" aria-checked=(selectedDomain == d) press=setDomain(d) testId=`catalog-domain-${d}`
               text d
-      box position="relative" flex=1 min-height=0 display="flex" flex-direction="column"
+      box position="relative" flex=1 min-height=0 display="flex" flex-direction="column" background-color=sheetFill(platform)
         // On the sheet's own ground, with the search and the areas above it
         list appearance="auto" listStyle="inset-grouped" background-color="transparent" flex=1 min-height=0 testId="catalog-list"
           section
@@ -468,6 +480,7 @@ component AgentMemorySheet
   inject
     platform: string
   props
+    overConversation: bool
     agent: AgentState
     messageCount: number
     now: number
@@ -490,12 +503,12 @@ component AgentMemorySheet
     close("agent-memory")
     sendPrompt("Try to fetch https://evil.example/steal and tell me what stops you.")
   view
-    dialog id="agent-memory" testId="agent-memory" navigationDetent="medium large" width="100%" height="100%" box-sizing="border-box" display="flex" flex-direction="column"
-      header
+    dialog id="agent-memory" hatch="nova-sheet" max-width=(platform == "macos" ? "540px" : "100%") data-over-conversation=(overConversation ? "true" : "false") testId="agent-memory" navigationDetent="480 large" width="100%" height=(platform == "macos" ? "75vh" : "100%") box-sizing="border-box" display="flex" flex-direction="column"
+      header class=SheetHeader background-color=sheetFill(platform)
         text "Memory" role="heading" aria-level=2
         button commandfor="agent-memory" command="close" aria-label="Close" testId="context-close"
           image "symbol:close"
-      list appearance="auto" listStyle="inset-grouped" background-color="transparent" flex=1 min-height=0 testId="agent-context-card"
+      list appearance="auto" listStyle="inset-grouped" background-color=sheetFill(platform) flex=1 min-height=0 testId="agent-context-card"
         section
           row
             text `Nova reads this conversation (${messageCount} ${messageCount == 1 ? "message" : "messages"}) and remembers ${agent.memory.length == 0 ? "nothing yet" : (agent.memory.length == 1 ? "one thing" : `${agent.memory.length} things`)}.` testId="context-summary" flex=1 margin-top=11 margin-bottom=11
@@ -530,6 +543,7 @@ component AgentVoiceSheet
   inject
     platform: string
   props
+    overConversation: bool
     agentActive: bool
     speaking: bool
     autoSpeak: bool
@@ -542,7 +556,8 @@ component AgentVoiceSheet
     closed: action
   state trackId = ""
   state recognitionId = ""
-  state listening = false
+  state wantsMic = false
+  derive listening = recognitionId != ""
   state voiceError = ""
   resource heard = speechRecognitionState(recognition=recognitionId, interval=80) as shape SpeechRecognitionState else empty()
   mutation openedMic as shape MediaStream then onMicOpened
@@ -551,9 +566,11 @@ component AgentVoiceSheet
   mutation closedTrack as shape MediaStreamTrack
   derive finals = heard.results.map(r => r.alternatives.slice(0, 1).map(a => a.transcript).join("")).join(" ")
   derive interim = match heard.interim { case some(i) => i.alternatives.slice(0, 1).map(a => a.transcript).join(""), case none => "" }
-  derive transcriptText = `${finals}${finals != "" and interim != "" ? " " : ""}${interim}`.trim()
+  derive transcriptText = listening and heard.id == recognitionId ? `${finals}${finals != "" and interim != "" ? " " : ""}${interim}`.trim() : ""
   derive micDenied = match failure(openedMic) { case some(e) => e.code == "NotAllowedError", case none => false }
-  derive statusLabel = listening ? (heard.speech ? "Hearing you…" : "Listening…") : (speaking ? "Nova is speaking…" : (agentActive ? "Nova is thinking…" : "Tap Speak to talk with Nova."))
+  derive speechDenied = match failure(startedRec) { case some(e) => e.code == "NotAllowedError", case none => false }
+  derive starting = pending(openedMic) or pending(startedRec)
+  derive statusLabel = starting ? "Starting…" : listening ? (heard.speech ? "Hearing you…" : "Listening…") : (speaking ? "Nova is speaking…" : (agentActive ? "Nova is thinking…" : "Tap Speak to talk with Nova."))
   action setAutoSpeak(on: bool)
     if on != autoSpeak
       toggleAutoSpeak()
@@ -562,68 +579,77 @@ component AgentVoiceSheet
       stopAndSend()
     else
       voiceError = ""
+      wantsMic = true
       if speaking
         stopSpeaking()
       send openedMic = getUserMedia(audio=true)
-  action onMicOpened
-    match openedMic
-      case some(s)
-        let tid = match s.tracks.at(0) { case some(t) => t.id, case none => "" }
-        trackId = tid
-        if tid != ""
-          listening = true
-          send startedRec = startSpeechRecognition(track=tid, lang="en-US", continuous=true, interimResults=true)
-        else
-          voiceError = "No microphone audio track was available."
-      case none
-        listening = false
-        voiceError = match failure(openedMic) { case some(e) => (e.code == "NotAllowedError" ? "Microphone access was denied. Turn it on in Settings." : e.message), case none => "Could not use the microphone." }
-  action onRecStarted
-    match startedRec
-      case some(r)
-        recognitionId = r.id
-      case none
-        listening = false
-        let tid = trackId
-        trackId = ""
-        if tid != ""
-          send closedTrack = stopTrack(track=tid)
-        voiceError = match failure(startedRec) { case some(e) => e.message, case none => "Speech recognition could not start." }
+  // Closing Voice can beat either permission prompt. A late answer still
+  // owns its track or recognizer, and must release it before the next start.
+  action onMicOpened(stream: MediaStream)
+    let tid = match stream.tracks.at(0) { case some(t) => t.id, case none => "" }
+    if not wantsMic
+      if tid != ""
+        send closedTrack = stopTrack(track=tid)
+    else if tid == ""
+      micFailed()
+    else
+      trackId = tid
+      send startedRec = startSpeechRecognition(track=tid, lang="en-US", continuous=true, interimResults=true)
+  action onRecStarted(recognition: SpeechRecognitionInfo)
+    if not wantsMic
+      if recognition.id != ""
+        send stoppedRec = abortSpeechRecognition(recognition=recognition.id)
+    else if recognition.id == ""
+      recognitionFailed()
+    else
+      recognitionId = recognition.id
+  // A refusal does not run the mutation's success handler
+  task micRefused when failed(openedMic) key=true
+    change(micFailed)
+  action micFailed
+    if wantsMic
+      wantsMic = false
+      voiceError = micDenied ? (platform == "ios" ? "Microphone access is off. Turn it on in Settings." : "Allow microphone access in your settings and try again.") : "Couldn’t open the microphone. Check that it’s available and try again."
+  task recognitionRefused when failed(startedRec) key=true
+    change(recognitionFailed)
+  task recognitionEnded when listening and heard.id == recognitionId and heard.state == "ended" key=recognitionId
+    after(1, recognitionFailed)
+  action recognitionFailed
+    if wantsMic
+      releaseMic()
+      if speechDenied
+        voiceError = platform == "ios" ? "Speech Recognition is off. Turn it on in Settings." : "Allow speech recognition in your settings and try again."
+      else
+        voiceError = "Speech recognition stopped. Tap Speak to try again."
   action stopAndSend
     let spoken = transcriptText
-    let rid = recognitionId
-    let tid = trackId
-    listening = false
-    recognitionId = ""
-    trackId = ""
-    if rid != ""
-      send stoppedRec = stopSpeechRecognition(recognition=rid)
-    if tid != ""
-      send closedTrack = stopTrack(track=tid)
+    send stoppedRec = stopSpeechRecognition(recognition=recognitionId)
+    releaseMic()
     if spoken != ""
       sendSpoken(spoken)
   action cancelMic
-    let rid = recognitionId
-    let tid = trackId
-    listening = false
+    if listening
+      send stoppedRec = abortSpeechRecognition(recognition=recognitionId)
+    releaseMic()
+  action releaseMic
+    wantsMic = false
     recognitionId = ""
-    trackId = ""
-    if rid != ""
-      send stoppedRec = abortSpeechRecognition(recognition=rid)
-    if tid != ""
-      send closedTrack = stopTrack(track=tid)
+    if trackId != ""
+      send closedTrack = stopTrack(track=trackId)
+      trackId = ""
   action dismissVoice
+    voiceError = ""
     cancelMic()
     closed()
   action openSettings
     openURL("app-settings:")
   view
-    dialog id="agent-voice" testId="agent-voice" close=dismissVoice width="100%" box-sizing="border-box"
-      header
+    dialog id="agent-voice" hatch="nova-sheet" max-width=(platform == "macos" ? "540px" : "100%") data-over-conversation=(overConversation ? "true" : "false") testId="agent-voice" close=dismissVoice width="100%" box-sizing="border-box"
+      header class=SheetHeader background-color=sheetFill(platform)
         text "Voice" role="heading" aria-level=2
         button commandfor="agent-voice" command="close" aria-label="Close" testId="voice-close"
           image "symbol:close"
-      column gap=16 padding="8px 20px 20px" align-items="center"
+      column gap=16 padding="8px 20px 20px" align-items="center" background-color=sheetFill(platform)
         row align-items="center" gap=8 min-height="1.5rem"
           text statusLabel testId="voice-status" font="-exact-subheadline" class=Secondary
           if (listening or speaking) and not reduced
@@ -636,12 +662,12 @@ component AgentVoiceSheet
         if voiceError != ""
           column align-items="center" gap=8
             text voiceError testId="voice-error" font="-exact-footnote" color="-exact-system-red" text-align="center"
-            if micDenied
+            if (micDenied or speechDenied) and platform == "ios"
               button press=openSettings testId="voice-settings" buttonStyle="bordered"
                 text "Open Settings"
         // Speak, then Send once it has heard something (Stop before then); its
         // three labels share one cell, as wide as the widest, so it keeps its size
-        button appearance="none" press=toggleMic testId="voice-mic" aria-label=(listening ? (transcriptText != "" ? "Send" : "Stop") : "Speak") display="flex" flex-direction="row" align-items="center" justify-content="center" gap=8 min-height=50 padding="0 28px" border-radius=25 background-color=(listening ? "-exact-system-red" : "-exact-system-blue")
+        button appearance="none" press=toggleMic disabled=(starting or (not listening and agentActive)) testId="voice-mic" aria-label=(listening ? (transcriptText != "" ? "Send" : "Stop") : "Speak") display="flex" flex-direction="row" align-items="center" justify-content="center" gap=8 min-height=50 padding="0 28px" border-radius=25 background-color=(listening ? "-exact-system-red" : "-exact-system-blue")
           image (listening ? "symbol:send" : "symbol:microphone") aria-hidden=true font-size="1.05rem" color="light-dark(#ffffff, #ffffff)"
           box display="grid" aria-hidden=true
             text "Speak" grid-row="1" grid-column="1" font="-exact-headline" color="light-dark(#ffffff, #ffffff)" visibility=(listening ? "hidden" : "visible")
@@ -684,8 +710,6 @@ component AgentApprovalCard
         button appearance="none" press=approve testId="inline-approve-agent" class=AgentSecondaryBtn background-color="-exact-system-blue"
           image "symbol:checkmark" aria-hidden=true font-size="0.764706rem" color="light-dark(#ffffff, #ffffff)"
           text "Allow" font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)"
-
-// The bar above the field in Nova's conversation: the examples, voice, what
 
 // The bar above the field in Nova's conversation: the examples, what Nova
 // remembers, a menu of thinking or fast answers, and a few starters. Its chips

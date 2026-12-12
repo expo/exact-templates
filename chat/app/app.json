@@ -53,5 +53,27 @@
         "why": "The initials fill the list's fixed 45-point avatar, which the list leaves out at the accessibility text sizes."
       }
     ]
-  }
+  },
+  "hatches": {
+    "nova-sheet": [
+      "ios"
+    ],
+    "inbox-list": [
+      "ios"
+    ],
+    "composer-editor": [
+      "ios"
+    ],
+    "receive-message": [
+      "ios"
+    ],
+    "typing-indicator": [
+      "ios"
+    ]
+  },
+  "data": [
+    "over-conversation",
+    "panel-height",
+    "action-title"
+  ]
 }

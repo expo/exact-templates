@@ -65,6 +65,7 @@ component ExactChat
   // The composer's field has the focus, so the keys up are its own
   // (`began`, `keysEnded`): the list's search beside it raises them too
   state composerFocused = false
+  state actionsOpen = false
   // The row the send's scroll last aimed at
   state revealedRow = ""
   // The keys came up while a send flew in, whose scroll they left it: theirs
@@ -477,8 +478,15 @@ component ExactChat
   action keysEnded
     beganLater = false
     composerFocused = false
+    actionsOpen = false
+  // UIKit opens a popover above the keys, covering the draft. While this
+  // field owns the software keyboard, show the actions in its place.
+  derive useInputPanel = platform == "ios" and composerFocused and viewport.keyboardHeight > 0
+  derive receiveTitle = "Receive a message"
+  derive typingTitle = typing ? "Stop typing indicator" : "Show typing indicator"
   action menuOpened
     elapsed = performanceNow()
+    actionsOpen = useInputPanel and not actionsOpen
   action contactPressed
     elapsed = performanceNow()
     showPopover("conversation-menu")
@@ -487,6 +495,7 @@ component ExactChat
   task arrival when arrivedId != "" key=arrivedId
     after(300, landed)
   action receive
+    actionsOpen = false
     // Guard on `not pending(changed) and hasRecent` so serial/id prediction
     // cannot race with an in-flight write such as `reset`.
     if not pending(changed) and hasRecent
@@ -515,6 +524,7 @@ component ExactChat
   action searchChats(value: string)
     query = value
   action toggleTyping
+    actionsOpen = false
     let next = not theirTyping
     theirTyping = next
     send acted = command(persona, "theirTyping", openId, next ? "1" : "", "", "", wall.epochAtZero + performanceNow(), "")
@@ -555,8 +565,6 @@ component ExactChat
       send agentActed = command(persona, "configureAgent", openId, payload, "", "", wall.epochAtZero + performanceNow(), "")
   action sendStarter(prompt: string)
     sendText(prompt)
-  action sendVoicePrompt(spokenText: string)
-    sendText(`[voice] ${spokenText.trim()}`)
   // A copy says Copied for a moment, as the platform's copy buttons do: what
   // was copied last (`answer:<message>` or `block:<message>:<block>`)
   action copyCode(key: string, code: string)
@@ -576,7 +584,7 @@ component ExactChat
       readAloud(body)
   action readAloud(body: string)
     if readingVoice != ""
-      send spoken = speak(text=body.slice(0, 2000), lang="en-US", voice=readingVoice)
+      send spoken = speak(text=body.slice(0, 2000), lang="en-US", voice=readingVoice, apple.prefersAssistiveTechnologySettings=false)
     else
       send spoken = speak(text=body.slice(0, 2000), lang="en-US")
   action stopSpeaking
@@ -590,9 +598,8 @@ component ExactChat
     showModal("agent-voice")
   action voiceClosed
     voiceOpen = false
-    if tts.speaking
-      speakingId = ""
-      send speechStopped = cancelSpeech()
+    if speakingId != "" or tts.speaking
+      stopSpeaking()
   action openMemory
     showModal("agent-memory")
   action openExamples
@@ -701,6 +708,7 @@ component ExactChat
     else
       edit(value)
   action composerSent
+    actionsOpen = false
     if threadRoot != ""
       sendInThread()
     else
@@ -814,7 +822,7 @@ component ExactChat
     // The composer stays while its visit stays on top (`navigationKey`): a
     // new visit, or the list, takes the field, its keys with it
     if not open or top(next).id != was
-      composerFocused = false
+      keysEnded()
     leftOpen = open
     if open
       selected = top(next).params.id
@@ -1017,7 +1025,7 @@ component ExactChat
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keysUp=(viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=menuOpened, voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice)
+              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keyboardHeight=viewport.keyboardHeight, barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=menuOpened, useInputPanel=useInputPanel, actionsOpen=(useInputPanel and actionsOpen), voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice)
                 // Nova's bars, above the field in the composer's bar, which hide
                 // while the composer writes a thread's reply: a question to allow
                 // a step rises into place above the chips (`panelIn`), and the
@@ -1045,7 +1053,7 @@ component ExactChat
               button popovertarget="account-menu" aria-label=`Account: ${me.name}` testId="account"
                 text me.short
             column flex=1 min-height=0 position="relative" display="flex" flex-direction="column" resize=listResized
-              list appearance="auto" listStyle="plain" scroll=listScrolled keyboardDismissMode="on-drag" flex=1 min-height=0
+              list hatch="inbox-list" appearance="auto" listStyle="plain" scroll=listScrolled keyboardDismissMode="on-drag" flex=1 min-height=0
                 if not searching
                   section
                     for person in threads key=person.id
@@ -1087,17 +1095,16 @@ component ExactChat
                   EmptyState(symbol="symbol:search", title="No Results", message=`Nothing matches “${query.trim()}”.`)
       // Nova's sheets, opened from its chips and the composer's waveform
       if conversation.isAgent
-        AgentExamplesSheet(items=catalog, selectedDomain=catalogDomain, searchQuery=catalogQuery, setDomain=setCatalogDomain, setQuery=setCatalogQuery, launchExample=sendStarter, closed=examplesClosed)
-        AgentMemorySheet(agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter)
-        AgentVoiceSheet(agentActive=agentActive, speaking=tts.speaking, autoSpeak=autoSpeak, naturalVoice=(readingVoice != ""), reduced=viewport.prefersReducedMotion, sendSpoken=sendVoicePrompt, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, closed=voiceClosed)
-      // The + menu: opened from the + glass button, which transforms natively
-      // into UIKit's menu on iOS
+        AgentExamplesSheet(overConversation=(foldColumn > 0), items=catalog, selectedDomain=catalogDomain, searchQuery=catalogQuery, setDomain=setCatalogDomain, setQuery=setCatalogQuery, launchExample=sendStarter, closed=examplesClosed)
+        AgentMemorySheet(overConversation=splitOpen, agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter)
+        AgentVoiceSheet(overConversation=splitOpen, agentActive=agentActive, speaking=tts.speaking, autoSpeak=autoSpeak, naturalVoice=(readingVoice != ""), reduced=viewport.prefersReducedMotion, sendSpoken=sendStarter, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, closed=voiceClosed)
+      // The input panel invokes these same two buttons
       column id="add-menu" popover="auto" role="menu" aria-label="Add to conversation"
-        button press=receive popovertarget="add-menu" popovertargetaction="hide" testId="receive"
-          text "Receive a message"
+        button hatch="receive-message" data-action-title=receiveTitle press=receive popovertarget="add-menu" popovertargetaction="hide" testId="receive"
+          text receiveTitle
           image "symbol:messages"
-        button press=toggleTyping popovertarget="add-menu" popovertargetaction="hide" testId="toggle-typing"
-          text (typing ? "Stop typing indicator" : "Show typing indicator")
+        button hatch="typing-indicator" data-action-title=typingTitle press=toggleTyping popovertarget="add-menu" popovertargetaction="hide" testId="toggle-typing"
+          text typingTitle
           image "symbol:ellipsis"
       // The peek: the conversation's latest balloons, which open it, and
       // what can be done to it

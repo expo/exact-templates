@@ -553,11 +553,11 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   expect closed "agent-voice"
   expect state voiceOpen == false
 
-test "Nova runs interactive Agentic UI end-to-end: Context share, interactive Checklist, and live Poll"
+test "Nova answers a shared device summary, a checklist request and a live poll"
   tap "conversation-nova"
   clock settle
-  // 1. Share explicit device/thread context -> Nova streams a context-aware table via Snapback
   tap "open-context"
+  clock settle
   tap "share-context"
   clock data
   clock +1500 real
@@ -566,7 +566,6 @@ test "Nova runs interactive Agentic UI end-to-end: Context share, interactive Ch
   clock settle
   expect state recent.rows.length == 3
   expect tree has "rich-table"
-  // 2. Tap Checklist chip -> Nova returns interactive checklist and toggling checks an item off
   tap "chip-plan"
   clock data
   clock +1500 real
@@ -575,7 +574,6 @@ test "Nova runs interactive Agentic UI end-to-end: Context share, interactive Ch
   clock settle
   expect state recent.rows.length == 5
   expect tree has "rich-checklist"
-  // 3. Tap Live Poll chip -> Nova creates a real Snapback poll card in the transcript
   tap "chip-poll"
   clock data
   clock +1500 real
@@ -686,3 +684,45 @@ test "a non-tailed balloon replies from its menu and gains a tail when the messa
   tap "reply-message"
   clock data
   expect state threadRoot == "seed-11"
+
+test "Voice explains microphone access and stops listening when dismissed"
+  prefer permission.microphone denied
+  tap "conversation-nova"
+  clock settle
+  tap "open-voice"
+  clock settle
+  tap "voice-mic"
+  clock data
+  expect tree has "voice-error"
+  prefer permission.microphone granted
+  prefer permission.speech-recognition denied
+  tap "voice-mic"
+  clock data
+  expect tree has "voice-error"
+  expect tree missing "voice-cancel"
+  prefer permission.speech-recognition granted
+  tap "voice-mic"
+  clock data
+  expect tree missing "voice-error"
+  expect tree has "voice-cancel"
+  prefer extension speech-recognition.heard="Hello Nova"
+  clock +1200
+  clock data
+  expect text "voice-transcript" == "Hello Nova"
+  tap "voice-close"
+  clock settle
+  tap "open-voice"
+  clock settle
+  expect tree missing "voice-cancel"
+  expect tree missing "voice-transcript"
+  expect state recent.rows.length == 1
+  tap "voice-mic"
+  clock data
+  prefer extension speech-recognition.heard="Make a checklist"
+  clock +1500
+  clock data
+  expect text "voice-transcript" == "Make a checklist"
+  tap "voice-mic"
+  clock data
+  expect state recent.rows.1.body == "Make a checklist"
+  expect tree missing "voice-cancel"
