@@ -3,8 +3,7 @@
 // unfurl workers. `--fresh` starts from an empty store, seeded again, as a change to `schema.ts` or `seed.mjs` does,
 // since the store and its seed's snapshot keep the schema they were made with. The store it replaces is set aside in
 // `data/snapback6.previous`, beside its `.made`, so what someone was testing with can be moved back by hand.
-// `--memory` keeps the store in a temporary directory, gone when it stops, with Mock GPT on a free port, as a test
-// that runs a server of its own wants.
+// `--memory` gives the server its own temporary store, notification log and Mock GPT port.
 //
 // The app's tests begin each test with `fresh`, which Exact's test runner does through a development server's
 // `GET /dev/status` and `POST /dev/reset`, as `snapback4 dev` answers them. This answers those two here, putting the
@@ -14,7 +13,9 @@
 
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
@@ -28,14 +29,22 @@ import { startUnfurl } from './workers/unfurl.mjs';
 
 const backend = import.meta.dirname;
 const { values: options } = parseArgs({ options: { fresh: { type: 'boolean', default: false }, memory: { type: 'boolean', default: false }, port: { type: 'string', default: '4400' } } });
-const store = `${backend}/data/snapback6`;
+// Workers outlive module initialization. Release their directory when the server exits.
+const temporary = options.memory ? mkdtempDisposableSync(join(tmpdir(), 'chat-workers-')) : undefined;
+if (temporary) {
+  process.once('exit', () => temporary.remove());
+} else {
+  mkdirSync(join(backend, 'data'), { recursive: true });
+}
+const projectDir = temporary?.path ?? backend;
+const store = join(projectDir, 'data', 'snapback6');
 // The store as the seed left it, which a reset restores
 const seeded = 'seeded';
 // The schema and seed the store was seeded with, beside it: a restore brings back the release its snapshot was taken
 // under, whose ops current clients would reach by their ids (expo/snapback6#5)
 const made = `${store}.made`;
 const making = createHash('sha256').update(readFileSync(`${backend}/schema.ts`)).update(readFileSync(`${backend}/seed.mjs`)).digest('hex');
-if (options.fresh || (!options.memory && readFileSync(made, { encoding: 'utf8', flag: 'a+' }) !== making)) {
+if (!options.memory && (options.fresh || readFileSync(made, { encoding: 'utf8', flag: 'a+' }) !== making)) {
   const previous = `${store}.previous`;
   rmSync(previous, { recursive: true, force: true });
   rmSync(`${previous}.made`, { force: true });
@@ -92,7 +101,7 @@ if (options.memory) {
 // A worker's wait for effects holds `snapback6 dev`'s admission barrier, which a reset waits on: a second at most
 // (expo/snapback6#4)
 const waitMs = 1000;
-const workers = [startAgent({ service, projectDir: backend, waitMs }), startNotify({ service, projectDir: backend, waitMs }), startUnfurl({ service, waitMs })];
+const workers = [startAgent({ service, projectDir, waitMs }), startNotify({ service, projectDir, waitMs }), startUnfurl({ service, waitMs })];
 console.log(`Chat's backend: ${front.url.origin}, Mock GPT: ${mock.v1Url}`);
 
 const stop = async () => {

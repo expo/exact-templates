@@ -24,7 +24,7 @@ const snapback6 = join(here, '.snapback6', 'checkout', 'target', 'release', 'sna
 const outcomes = join(mkdtempSync(join(tmpdir(), 'coverage-')), 'outcomes.jsonl');
 
 run(snapback6, ['codegen', '--schema', 'schema.ts', '--out', 'generated.ts'], { stdio: 'ignore' });
-const tested = run('bun', ['test', '--coverage', '--preload', './test/outcomes.ts', 'schema.test.ts', 'seed.test.ts', 'agent.test.ts', 'workers.test.ts', 'lib.test.ts', 'mock-openai/mock.test.ts'], {
+const tested = run('bun', ['test', '--coverage', '--preload', './test/outcomes.ts', 'dev.test.ts', 'schema.test.ts', 'seed.test.ts', 'agent.test.ts', 'workers.test.ts', 'lib.test.ts', 'mock-openai/mock.test.ts'], {
   stdio: 'inherit',
   env: { ...process.env, SNAPBACK6_OUTCOMES: outcomes },
 });

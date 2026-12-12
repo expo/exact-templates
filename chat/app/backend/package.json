@@ -6,7 +6,7 @@
     "setup": "bun snapback6.mjs",
     "codegen": ".snapback6/checkout/target/release/snapback6 codegen --schema schema.ts --out generated.ts && cp generated.ts ../server.generated.ts",
     "dev": "bun dev.mjs",
-    "test": "bun run codegen && bun test schema.test.ts seed.test.ts agent.test.ts workers.test.ts lib.test.ts mock-openai/mock.test.ts",
+    "test": "bun run codegen && bun test dev.test.ts schema.test.ts seed.test.ts agent.test.ts workers.test.ts lib.test.ts mock-openai/mock.test.ts",
     "coverage": "bun coverage.mjs",
     "verify": ".snapback6/checkout/target/release/snapback6 verify --schema schema.ts --strict --seeds 100 --steps 200",
     "mock-openai": "bun mock-openai/server.mjs"
