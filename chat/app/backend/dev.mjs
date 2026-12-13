@@ -19,7 +19,20 @@ import { startNotify } from './workers/notify.mjs';
 import { startUnfurl } from './workers/unfurl.mjs';
 
 const backend = import.meta.dirname;
-const { values: options } = parseArgs({ options: { fresh: { type: 'boolean', default: false }, memory: { type: 'boolean', default: false }, port: { type: 'string', default: '4400' } } });
+const { values: options } = parseArgs({ options: {
+  apple: { type: 'boolean', default: false },
+  fresh: { type: 'boolean', default: false },
+  memory: { type: 'boolean', default: false },
+  port: { type: 'string', default: '4400' },
+} });
+
+// Check availability before the launcher can replace a persistent store.
+const apple = options.apple ? await (await import('./apple-model/server.mjs')).startAppleModel({ port: 0 }) : undefined;
+if (apple) {
+  process.env.AGENT_API_KEY = '';
+  process.env.AGENT_BASE_URL = apple.v1Url;
+  process.env.AGENT_MODEL = 'apple-foundation';
+}
 // Workers outlive module initialization. Release their directory when the server exits.
 const temporary = options.memory ? mkdtempDisposableSync(join(tmpdir(), 'chat-workers-')) : undefined;
 if (temporary) {
@@ -85,19 +98,19 @@ const front = Bun.serve({
   },
 });
 
-const mock = await startMockOpenAI(options.memory ? { port: 0 } : {});
-if (options.memory) {
-  process.env.AGENT_BASE_URL = mock.v1Url;
+const provider = apple ?? await startMockOpenAI(options.memory ? { port: 0 } : {});
+if (options.memory && !apple) {
+  process.env.AGENT_BASE_URL = provider.v1Url;
 }
 // A worker's wait for effects holds `snapback6 dev`'s admission barrier, which a reset waits on: a second at most
 // (expo/snapback6#4)
 const waitMs = 1000;
 const workers = [startAgent({ service, projectDir, waitMs }), startNotify({ service, projectDir, waitMs }), startUnfurl({ service, waitMs })];
-console.log(`Chat's backend: ${front.url.origin}, Mock GPT: ${mock.v1Url}`);
+console.log(`Chat's backend: ${front.url.origin}, ${apple ? 'Apple Intelligence' : 'Mock GPT'}: ${provider.v1Url}`);
 
 const stop = async () => {
   await Promise.all(workers.map(worker => worker.stop()));
-  await mock.close();
+  await provider.close();
   front.stop(true);
   server.kill('SIGTERM');
 };
