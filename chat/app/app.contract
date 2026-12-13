@@ -200,6 +200,7 @@ component ExactChat
   // else its transcript's, for one the list has not loaded
   derive hasRecent = recent.contact == openId and openId != ""
   derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", isAgent=false, members=[], draft="", latestAt=0, latestBody="", seen=true) }
+  derive mentionPeople = people.filter(p => conversation.members.length > 0 and p.id != persona and (p.isAgent ? (agentState.contact == openId and not agentState.canAdd and agentState.enabled) : conversation.members.includes(p.id)))
   derive me = match people.filter(p => p.id == persona).at(0) { case some(p) => p, case none => Person(id=persona, name=persona, short=persona, initials="", phone="", email="", isAgent=false) }
   // A message from the other person that has just arrived takes the indicator's
   // place, until the server has heard they stopped
@@ -248,8 +249,8 @@ component ExactChat
   // its thinking and writing show as themselves, in the disclosure and the card
   derive agentStatus = agentState.streamStatus == "tool_use" ? agentState.streamLabel : ""
   derive streamShown = liveKey != "" and atEnd and flying == "" and not loaded.map(m => m.id).includes(liveKey)
-  derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
-  derive typingRow = typing and streamRow.length == 0 ? [Message(id="typing", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
+  derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, author=(conversation.members.length > 0 ? "Nova" : ""), at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
+  derive typingRow = typing and streamRow.length == 0 ? [Message(id="typing", body="", mine=false, author="", at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
   // While a send flies, what came after it waits until the flight ends, its
   // copy gone, so the flight lands on a row that holds still and the copy is
   // never drawn over what comes; then the rows come in below it as any
@@ -1008,25 +1009,21 @@ component ExactChat
               if failed(recent) and loaded.length == 0
                 column testId="load-error" position="absolute" inset=0 display="flex" flex-direction="column"
                   EmptyState(symbol="symbol:alert", title="Can’t Load Conversation", message="The chat’s server didn’t answer. The conversation shows here once it does.")
-              // A reply's thread, over the transcript as the platform's
-              // replies show one: the transcript blurred and washed behind
-              // it, the keys' region too, and held where it was; the thread's
-              // first message and its replies, the latest above the composer,
-              // which writes the reply. Its rows line up with the
-              // transcript's. A tap beside them closes it. It takes the bands
-              // the conversation clears: the top, as the transcript, a
-              // scroller, reaches under the bar unasked, so the blur covers
-              // what shows through the bar; and the sides (an iPhone Duo's
-              // side strip, a split's sidebar), so it reaches the screen's
-              // edges. It pads its sides by how far they reach past the
-              // conversation's, so its rows stay where the transcript's are.
+              // Extend only the wash behind the bars and keyboard. Reply rows
+              // still end in the space above the composer.
               if threadRoot != ""
-                column id="reply-thread" testId="reply-thread" -exact-safe-area-ignore="container top left right" position="absolute" left=0 right=0 top=0 bottom=0 padding-left="calc(var(--exact-safe-area-inset-left) - var(--route-safe-left))" padding-right="calc(var(--exact-safe-area-inset-right) - var(--route-safe-right))" display="flex" flex-direction="column" background-color="light-dark(rgba(255, 255, 255, 0.6), rgba(0, 0, 0, 0.4))" backdrop-filter="blur(10px)"
+                // iOS resizes the app viewport to the top of the keys. Extend
+                // from the bottom of the bar to the bottom of that window.
+                box position="absolute" inset=0 -exact-safe-area-ignore="container keyboard" pointer-events="none"
+                  box testId="reply-backdrop" position="absolute" left=0 right=0 top=0 bottom=(platform == "ios" ? 0 - viewport.keyboardHeight : 0) background-color="light-dark(rgba(255, 255, 255, 0.6), rgba(0, 0, 0, 0.4))" backdrop-filter="blur(10px)" pointer-events="none"
+                column id="reply-thread" testId="reply-thread" -exact-safe-area-ignore="container top left right" position="absolute" inset=0 padding-left="calc(var(--exact-safe-area-inset-left) - var(--route-safe-left))" padding-right="calc(var(--exact-safe-area-inset-right) - var(--route-safe-right))" display="flex" flex-direction="column"
                   list id="thread-rows" testId="thread-rows" appearance="none" virtualized=true press=closeThread scroll-start="end" align-content="end" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A reply's row shows once its flight reaches it
                     for m in threadRows key=m.id
                       row testId=`thread-row-${m.id}` justify-content=(m.mine ? "flex-end" : "flex-start") padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=2 padding-bottom=(m.endsRun and not m.last ? 8 : 2) box-sizing="border-box"
-                        box max-width=`min(85%, calc(100% - ${balloonRoom()}px))` opacity=(threadFlying == m.id ? 0 : 1)
+                        column max-width=`min(85%, calc(100% - ${balloonRoom()}px))` align-items="flex-start" opacity=(threadFlying == m.id ? 0 : 1)
+                          if m.author != ""
+                            text m.author testId=`thread-author-${m.id}` class=Secondary font="-exact-caption1" margin-left=13 margin-bottom=3
                           Balloon(body=m.body, labelledBy="", mine=m.mine, tail=(m.endsRun or m.id == threadHeldTail), bodySize=bodySize, identifier=`thread-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
             // The bottom edge of the box the flight is placed in, which the
             // send measures it from, not the route, whose frame can span the
@@ -1037,7 +1034,7 @@ component ExactChat
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keyboardHeight=viewport.keyboardHeight, barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=addPressed, overKeyboard=overKeyboard, actionsOpen=(overKeyboard and actionsOpen), voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice)
+              Composer(members=mentionPeople, draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keyboardHeight=viewport.keyboardHeight, barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=addPressed, overKeyboard=overKeyboard, actionsOpen=(overKeyboard and actionsOpen), voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice)
                 // Nova's bars, above the field in the composer's bar, which hide
                 // while the composer writes a thread's reply: a question to allow
                 // a step rises into place above the chips (`panelIn`), and the

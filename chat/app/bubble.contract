@@ -267,6 +267,8 @@ component MessageRow
         text testId=`stamp-${message.id}` class=Secondary text-align="center" font-size="0.647059rem" line-height="0.764706rem" margin-bottom=9 animation=(hidden and not reduced ? "appear 300ms ease-out both" : "none")
           text stampDay(message.at, now, utcOffset) font-weight=600
           text ` ${formatTime(message.at, utcOffset, "short")}`
+      if message.author != ""
+        text message.author testId=`author-${message.id}` class=Secondary font="-exact-caption1" margin-bottom=3 margin-left=(choosing ? "calc(70px + var(--route-safe-left) - var(--route-margin-left))" : "13px") -exact-layout-transition=chooseMotion
       if message.quoted != ""
         row justify-content=(message.mine ? "flex-end" : "flex-start") margin-bottom=6 aria-hidden=choosing margin-left=(choosing and not message.mine ? "calc(57px + var(--route-safe-left) - var(--route-margin-left))" : "0px") -exact-layout-transition=chooseMotion translate=(message.mine ? `${0 - balloonTravel(travel, true, column)}px 0px` : "0px 0px") -exact-translate-velocity=(message.mine and released ? sentVelocity : none) transition=(message.mine ? release : "none")
           button appearance="none" press=openThread(message.reply) testId=`quote-${message.id}` max-width="85%" text-align="left"

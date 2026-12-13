@@ -526,6 +526,8 @@ component AgentPollRow
         text testId=`stamp-${message.id}` class=Secondary text-align="center" font-size="0.647059rem" line-height="0.764706rem" margin-bottom=9
           text stampDay(message.at, now, utcOffset) font-weight=600
           text ` ${formatTime(message.at, utcOffset, "short")}`
+      if message.author != ""
+        text message.author testId=`author-${message.id}` class=Secondary font="-exact-caption1" margin-bottom=3 margin-left=13
       column max-width="92%" gap=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f4f6fc, #1c202a)" border="1px solid light-dark(#d2dff7, #2b354b)"
         row align-items="center" justify-content="space-between" gap=8
           row align-items="center" gap=6
@@ -594,6 +596,8 @@ component AgentMessageRow
         text testId=`stamp-${message.id}` class=Secondary text-align="center" font-size="0.647059rem" line-height="0.764706rem" margin-bottom=9
           text stampDay(message.at, now, utcOffset) font-weight=600
           text ` ${formatTime(message.at, utcOffset, "short")}`
+      if message.author != ""
+        text message.author testId=`author-${message.id}` class=Secondary font="-exact-caption1" margin-bottom=3 margin-left=13
       if message.quoted != ""
         row justify-content="flex-start" margin-bottom=6
           text message.quoted class=AgentDetail border-left="2px solid -exact-separator" padding-left=8 max-width="85%" font-size="0.764706rem" line-clamp=2

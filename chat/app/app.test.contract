@@ -526,6 +526,27 @@ test "a server that goes away changes nothing on screen, and the change poll rec
   expect state feed.ok == true
   expect tree has "conversation-alex"
 
+test "group names complete at the caret and leave the field ready for the message"
+  tap "conversation-weekend"
+  clock settle
+  expect text "author-seed-2" == "Alex Morgan"
+  expect tree missing "author-seed-3"
+  type "composer" "Hi 🌿 Pri"
+  expect tree has "mention-priya"
+  expect tree missing "mention-sam"
+  expect tree missing "mention-jordan"
+  tap "mention-priya"
+  expect text "composer" == "Hi 🌿 @priya "
+  expect focused "composer"
+  expect tree missing "mention-choices"
+  type "composer" "and @al" append
+  tap "mention-alex"
+  expect text "composer" == "Hi 🌿 @priya and @alex "
+  tap "send"
+  clock data
+  clock settle
+  expect state recent.rows.4.body == "Hi 🌿 @priya and @alex"
+
 test "Nova joins a group from its options and answers a mention there"
   tap "conversation-weekend"
   clock settle
@@ -545,7 +566,9 @@ test "Nova joins a group from its options and answers a mention there"
   clock settle
   expect state agentState.canAdd == false
   expect state recent.rows.4.body == "Sam added Nova to the conversation."
-  type "composer" "@nova help"
+  type "composer" "@no"
+  tap "mention-nova"
+  type "composer" "help" append
   tap "send"
   clock data
   clock +1500 real

@@ -99,6 +99,7 @@ shape Message
   id: string
   body: string
   mine: bool
+  author: string
   at: number
   // The id of the message whose thread it replies in, the thread's first
   // message (empty for none), and that message's text (empty where it was
