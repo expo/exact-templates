@@ -202,33 +202,31 @@ const sources: Sources = {
     try {
       session = await connect(persona, storage);
       const { client } = session.api;
-      const after = client.getPosition();
       const held = polled.has(persona) && failures === 0;
       polled.add(persona);
-      // Show new messages as soon as the poll answers. The next poll
-      // acknowledges them before it waits. Use the cursor from before
-      // these writes so that messages synced with them still wake the poll.
       if (held) {
+        // Capture the position before acknowledging deliveries. A message
+        // synced with those writes must still wake this poll.
+        const after = client.getPosition();
         await acknowledgeDeliveries(session);
-      }
-      const hint = await fetch(`${origin}/v1/hint?after=${after}&timeout_ms=${held ? 25000 : 0}`, {
-        headers: { authorization: `Bearer ${client.getAuthState().bearerToken ?? ''}` },
-        exactHeld: held,
-        exactIndependentHttp: { maxResponseBytes: 4096 },
-      });
-      if (!hint.ok && hint.status !== 401) {
-        throw new Error(`HTTP ${hint.status}`);
-      }
-      // A wait that ends with nothing new answers with no body
-      const text = hint.ok ? await hint.text() : '';
-      const { position } = (text === '' ? {} : JSON.parse(text)) as { position?: number | string };
-      if (!held || hint.status === 401 || (position !== undefined && BigInt(position) > after) || client.getOfflineStatus().pendingActions > 0) {
-        await synced(session);
-        // On launch or reconnect, confirm the server is reachable first.
-        // Offline, a receipt should not join the user's unsent messages.
-        if (!held) {
-          await acknowledgeDeliveries(session);
+        const hint = await fetch(`${origin}/v1/hint?after=${after}&timeout_ms=25000`, {
+          headers: { authorization: `Bearer ${client.getAuthState().bearerToken ?? ''}` },
+          exactHeld: true,
+          exactIndependentHttp: { maxResponseBytes: 4096 },
+        });
+        if (!hint.ok && hint.status !== 401) {
+          throw new Error(`HTTP ${hint.status}`);
         }
+        const text = hint.ok ? await hint.text() : '';
+        const { position } = (text === '' ? {} : JSON.parse(text)) as { position?: number | string };
+        if (hint.status === 401 || (position !== undefined && BigInt(position) > after) || client.getOfflineStatus().pendingActions > 0) {
+          await synced(session);
+        }
+      } else {
+        // Launch and reconnect always need a sync. It also confirms the
+        // server is reachable before receipts can enter the outbox.
+        await synced(session);
+        await acknowledgeDeliveries(session);
       }
       failures = 0;
       return { ok: true, error: '', answer: feedAnswers, durable: Number(client.getPosition()), queued: client.getOfflineStatus().pendingActions, backoffMs: 0 };
@@ -502,7 +500,7 @@ let failures = 0;
 /** The people whose change poll has answered once */
 const polled = new Set<string>();
 
-/** The person's session, made once: its client opened from its store, signed in, and synced where the server answers */
+/** Share the same client between the change poll and all reads for this account. */
 function connect(persona: string, storage: Storage): Promise<Session> {
   let made = sessions.get(persona);
   if (made === undefined) {
@@ -526,16 +524,16 @@ async function start(persona: string, storage: Storage): Promise<Session> {
   for (const [room, at, accounts] of known.rows) {
     session.members.set(String(room), { at: Number(at), accounts: JSON.parse(String(accounts)) as string[] });
   }
+  // Let the change poll catch up in the background when the device
+  // already has a synced copy, including any pending sends.
+  if (client.getAuthState().bearerToken !== null && client.getPosition() > 0n) {
+    return session;
+  }
   if (client.getAuthState().bearerToken === null) {
     await signIn(session);
   }
-  // Offline, the person's store answers until the server is back
-  await synced(session).catch((e: unknown): void => {
-    if (e instanceof SnapbackHttpError) {
-      throw e;
-    }
-  });
-  await everyRoom(session).catch((): void => {});
+  await synced(session);
+  await everyRoom(session);
   return session;
 }
 
@@ -649,10 +647,12 @@ function readConversation<T>(persona: string, contact: string, durable: number, 
   })();
 }
 
-/** Reads the members of each of the person's rooms the session has not */
+// Fetch independent membership lists together while bounding the number of requests in flight
 async function everyRoom(session: Session): Promise<void> {
-  for (const room of rooms(session)) {
-    await membersOf(session, room);
+  const ids = rooms(session);
+  const batchSize = 6;
+  for (let i = 0; i < ids.length; i += batchSize) {
+    await Promise.all(ids.slice(i, i + batchSize).map((room): Promise<string[]> => membersOf(session, room)));
   }
 }
 
