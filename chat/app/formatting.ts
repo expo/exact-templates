@@ -1,11 +1,10 @@
-// What the app reads from a message's `formatting`, the JSON its sender's app or the agent wrote with it; what a person
-// sets in its cards applies through `applyCardState` (`blocks.ts`)
+// Decode shared message content before applying the reader’s own card state.
 
 import { readBlock } from './blocks';
 import type { AgentStepInfo, PollChoiceInfo, RichBlock } from './model';
 
 const emptyFormatting = {
-  blocks: [] as RichBlock[], thinking: '', thinkingMs: 0, model: '', steps: [] as AgentStepInfo[], followups: [] as string[], liked: false,
+  blocks: [] as RichBlock[], thinking: '', thinkingMs: 0, model: '', steps: [] as AgentStepInfo[], followups: [] as string[],
   pollQuestion: '', pollClosed: false, pollTotalVotes: 0, pollChoices: [] as PollChoiceInfo[],
 };
 
@@ -26,14 +25,12 @@ export function parseFormatting(raw: unknown): typeof emptyFormatting {
     blocks,
     steps: asRecs(rec.steps).map((s, i): AgentStepInfo => ({
       id: typeof s.id === 'string' && s.id ? s.id : `s-${i}`,
-      position: Number(s.position ?? i), kind: String(s.kind ?? 'tool_call'), tool: String(s.tool ?? ''),
-      label: String(s.label ?? ''), status: String(s.status ?? 'succeeded'), at: Number(s.at ?? 0), finishedAt: Number(s.finishedAt ?? 0),
+      label: String(s.label ?? ''), status: String(s.status ?? 'succeeded'),
     })),
     thinking: typeof rec.thinking === 'string' ? rec.thinking : '',
     thinkingMs: typeof rec.thinkingMs === 'number' ? rec.thinkingMs : 0,
     model: typeof rec.model === 'string' ? rec.model : '',
     followups: nextStep(parts, blocks),
-    liked: Boolean(rec.liked),
     pollQuestion: typeof rec.pollQuestion === 'string' ? rec.pollQuestion : '',
     pollClosed: Boolean(rec.pollClosed),
     pollTotalVotes: typeof rec.pollTotalVotes === 'number' ? rec.pollTotalVotes : 0,

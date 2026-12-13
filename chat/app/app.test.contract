@@ -588,9 +588,9 @@ test "Nova joins a group from its options and answers a mention there"
   clock +1
   clock data
   clock settle
-  expect state agentState.runs.0.triggerMessage == state recent.rows.5.id
-  expect state agentState.runs.0.status == "completed"
-  expect state recent.rows.6.agentRun == state agentState.runs.0.id
+  expect state agentState.triggerMessage == state recent.rows.5.id
+  expect state agentState.activeStatus == "completed"
+  expect state recent.rows.6.agentRun == state agentState.activeRunId
 
 test "Nova renders rich blocks, expandable thinking, model switch, voice, and what it knows"
   tap "conversation-nova"

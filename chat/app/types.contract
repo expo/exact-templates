@@ -86,7 +86,6 @@ shape RichBlock
   rows: RichRow[]
   lines: UiLine[]
 
-// One runnable entry in the distilled 12-example Agentic UI catalog
 shape CatalogItem
   id: string
   domain: string
@@ -118,19 +117,16 @@ shape Message
   agentRun: string
   // Structured rich blocks (empty for plain text messages)
   blocks: RichBlock[]
-  // Agent reasoning trace and duration for collapsible "Thought for X.Xs" UI
   thinking: string
   thinkingMs: number
   model: string
   steps: AgentStepInfo[]
   // Suggested follow-up prompts for the latest agent reply
   followups: string[]
-  // Whether the current viewer reacted positively to this message
   liked: bool
   // Interactive poll fields (populated when this message is a poll)
   pollQuestion: string
   pollClosed: bool
-  // A vote for another choice adds to the person's, rather than replacing it
   pollMultiple: bool
   pollTotalVotes: number
   pollChoices: PollChoiceInfo[]
@@ -144,6 +140,7 @@ shape Person
   // Fictional, as `model.ts` says
   phone: string
   email: string
+  bio: string
   isAgent: bool
 
 // A conversation as the list shows it: its person or group, its unsent draft,
@@ -157,6 +154,7 @@ shape Thread
   // Fictional, as `model.ts` says
   phone: string
   email: string
+  bio: string
   isAgent: bool
   members: string[]
   draft: string
@@ -227,58 +225,15 @@ shape Live
   presence: number
   streams: number
 
-// An AI agent registered on the server
-shape AgentInfo
-  principal: string
-  handle: string
-  name: string
-  short: string
-  initials: string
-  bio: string
-  model: string
-  tools: string[]
-  defaultMode: string
-  requireApproval: bool
-
-// One step of an agentic run
 shape AgentStepInfo
   id: string
-  position: number
-  kind: string
-  tool: string
   label: string
   status: string
-  at: number
-  finishedAt: number
 
-// One agentic run in a conversation
-shape AgentRunInfo
-  id: string
-  agent: string
-  triggerMessage: string
-  requestedBy: string
-  status: string
-  model: string
-  summary: string
-  thinking: string
-  thinkingMs: number
-  replyMessage: string
-  error: string
-  promptTokens: number
-  completionTokens: number
-  reasoningTokens: number
-  startedAt: number
-  finishedAt: number
-  steps: AgentStepInfo[]
-
-// A remembered fact for a conversation
 shape AgentMemoryInfo
   key: string
   value: string
-  updatedBy: string
-  updatedAt: number
 
-// Live and durable agentic chat state for a conversation
 shape AgentState
   contact: string
   streaming: bool
@@ -286,24 +241,20 @@ shape AgentState
   streamLabel: string
   streamThinking: string
   streamBody: string
-  streamStartedAt: number
   // The key Nova's answer will be saved under, which its live row takes from
   // its first frame, so the saved message takes the same row
   streamKey: string
   streamBlocks: RichBlock[]
   activeRunId: string
   activeStatus: string
-  activeSummary: string
+  triggerMessage: string
   pendingStepId: string
-  pendingTool: string
   pendingLabel: string
   enabled: bool
   mode: string
-  instructions: string
   requireApproval: bool
   // A group Nova is not in yet, which its options can add Nova to
   canAdd: bool
-  runs: AgentRunInfo[]
   memory: AgentMemoryInfo[]
 
 // A message chosen to share, its text kept as it is chosen

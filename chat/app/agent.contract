@@ -568,8 +568,6 @@ component RichContent
 
 // Interactive live Poll Card rendered in the transcript (for polls created by Nova or members).
 component AgentPollRow
-  inject
-    platform: string
   props
     message: Message
     now: number
@@ -607,7 +605,6 @@ component AgentPollRow
 // Keep its last line, actions and optional next step in the same flow.
 component AgentMessageRow
   inject
-    platform: string
     bodySize: number
   props
     message: Message
@@ -997,10 +994,7 @@ component AgentVoiceSheet
 
 // Inline Approve/Decline card for paused mutating tool calls.
 component AgentApprovalCard
-  inject
-    platform: string
   props
-    tool: string
     label: string
     approve: action
     deny: action
@@ -1024,8 +1018,6 @@ component AgentApprovalCard
 // are there from the conversation's first frame and stay: while Nova answers,
 // the starters are off and faded, as the send button is Stop then
 component AgentToolbar
-  inject
-    platform: string
   props
     model: string
     answering: bool

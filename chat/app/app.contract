@@ -1,4 +1,4 @@
-use Message, Thread, Peek, PeekMessage, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentInfo, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, appear, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
+use Message, Thread, Peek, PeekMessage, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, appear, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
 use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, AgentMemorySheet, AgentExamplesSheet, SheetHeader, SheetPlacement, sheetFill from "./agent.contract"
 use speak, cancelSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice, SpeechSynthesisVoices from "@exact/speech-synthesis"
@@ -146,7 +146,6 @@ component ExactChat
   // resources that read what it counts are asked again with it
   resource feed = changes(persona, asks) as shape Feed else empty(ok=true) transient
   resource people = loadPeople(persona) with feed.durable as shape Person[] else empty()
-  resource agents = loadAgents(persona) with feed.durable as shape AgentInfo[] else empty()
   // The list's first conversations, the most recent first, synced into the
   // device's SQLite copy; then more, each time the list reaches its end
   resource inbox = loadInbox(persona, 0, inboxPage()) with feed.durable as shape Thread[] else empty()
@@ -199,9 +198,9 @@ component ExactChat
   // The open conversation: the list's row, whose draft each key refreshes,
   // else its transcript's, for one the list has not loaded
   derive hasRecent = recent.contact == openId and openId != ""
-  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", isAgent=false, members=[], draft="", latestAt=0, latestBody="", latestKind="", seen=true) }
+  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", bio="", isAgent=false, members=[], draft="", latestAt=0, latestBody="", latestKind="", seen=true) }
   derive mentionPeople = people.filter(p => conversation.members.length > 0 and p.id != persona and (p.isAgent ? (agentState.contact == openId and not agentState.canAdd and agentState.enabled) : conversation.members.includes(p.id)))
-  derive me = match people.filter(p => p.id == persona).at(0) { case some(p) => p, case none => Person(id=persona, name=persona, short=persona, initials="", phone="", email="", isAgent=false) }
+  derive me = match people.filter(p => p.id == persona).at(0) { case some(p) => p, case none => Person(id=persona, name=persona, short=persona, initials="", phone="", email="", bio="", isAgent=false) }
   // A message from the other person that has just arrived takes the indicator's
   // place, until the server has heard they stopped
   derive typing = current(typers) and typers.people.length > 0 and arrivedId == ""
@@ -1052,7 +1051,7 @@ component ExactChat
                 // chips are there from the conversation's first frame
                 if agentState.pendingStepId != ""
                   column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
-                    AgentApprovalCard(tool=agentState.pendingTool, label=agentState.pendingLabel, approve=approveAgent, deny=denyAgent)
+                    AgentApprovalCard(label=agentState.pendingLabel, approve=approveAgent, deny=denyAgent)
                 if threadRoot == "" and conversation.isAgent
                   AgentToolbar(model=agentModel, answering=(agentActive or pending(changed)), openCatalog=openExamples, openContext=openMemory, sendPrompt=sendStarter)
         if entry.name == "inbox"
@@ -1124,8 +1123,7 @@ component ExactChat
             text conversation.initials font-size=38 class=Initials
           text conversation.name testId="info-name" font="-exact-title1" font-weight=600 text-align="center"
           if conversation.isAgent
-            for agent in agents.filter(a => a.handle == openId) key=agent.handle
-              text agent.bio class=Secondary text-align="center" max-width="22rem" testId="info-bio"
+            text conversation.bio class=Secondary text-align="center" max-width="22rem" testId="info-bio"
           else if conversation.members.length > 0
             column gap=12 align-self="stretch" padding="12px 16px" border-radius=22 background-color="light-dark(#f0f0f3, #303034)"
               for person in people.filter(p => conversation.members.includes(p.id)) key=person.id
@@ -1233,7 +1231,7 @@ component ExactChat
           button press=addNova popovertarget="conversation-menu" popovertargetaction="hide" testId="add-agent"
             text "Add Nova"
             image "symbol:sparkles"
-        if conversation.isAgent or agentState.runs.length > 0
+        if conversation.isAgent or agentState.activeRunId != ""
           // A setting, checked when on, its words the same either way
           button press=toggleApprovalGate popovertarget="conversation-menu" popovertargetaction="hide" aria-checked=agentState.requireApproval testId="toggle-approval-gate"
             text "Ask Before Acting"

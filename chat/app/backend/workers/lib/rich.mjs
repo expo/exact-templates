@@ -1,12 +1,6 @@
-// An answer's blocks, as the agent saves them with its message: Markdown and the cards it composes, read by the app's
-// own `blocks.ts`, so an answer reads alike on the server and on the device; and what to suggest next.
-
 import { blocksText, keptBlocks, parseBlocks } from '../../../blocks.ts';
 
-/** The answer's blocks, with the messages it cites as its sources */
-export function parseRichBlocks(markdown, citations = []) {
-  return parseBlocks(markdown, citations);
-}
+export { parseBlocks as parseRichBlocks };
 
 /** The answer as plain text, for the message's body: search, previews, Copy and reading aloud */
 export function toPlainText(markdown) {
