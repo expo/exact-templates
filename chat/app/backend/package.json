@@ -4,6 +4,7 @@
   "description": "The chat's backend: its Snapback 6 server, seed, workers and development launcher.",
   "scripts": {
     "setup": "bun snapback6.mjs",
+    "postinstall": "bun studio/build.mjs",
     "codegen": ".snapback6/checkout/target/release/snapback6 codegen --schema schema.ts --out generated.ts && cp generated.ts ../server.generated.ts",
     "dev": "bun dev.mjs",
     "test": "bun run codegen && bun test dev.test.ts schema.test.ts seed.test.ts agent.test.ts workers.test.ts lib.test.ts mock-openai/mock.test.ts",
@@ -12,6 +13,8 @@
     "mock-openai": "bun mock-openai/server.mjs"
   },
   "dependencies": {
-    "@expo/snapback6": "file:.snapback6/checkout/packages/snapback6"
+    "@expo/snapback6": "file:.snapback6/checkout/packages/snapback6",
+    "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0"
   }
 }

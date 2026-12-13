@@ -12,6 +12,7 @@ import { gameCard, gamePrompt, lineGame } from '../arcade.mjs';
 import { chatPreview, wantsChatPreview } from '../chat-preview.mjs';
 import { button, card as uiCard, choice, matchCatalogExample, meter, metric, number } from '../mock-openai/catalog.mjs';
 import { composeToolReply, planToolCall } from '../mock-openai/planner.mjs';
+import { designRequest, generateDesign } from '../studio/design.mjs';
 
 const RESULTS = 'Tool execution results:\n';
 const TOO_BUSY = 'The model on this Mac is busy. Try sending your message again in a moment.';
@@ -69,13 +70,24 @@ export function startAppleModel({ port = 4412, generate } = {}) {
       const timer = setTimeout(() => controller.abort(), 40_000);
       let started = false;
       try {
-        await generate(turn, controller.signal, content => {
+        let design = turn.design;
+        if (!design) {
+          await generate(turn, controller.signal, content => {
+            if (content?.design) {
+              design = turn.prompt;
+            } else if (!controller.signal.aborted) {
+              const text = typeof content === 'string' ? content : renderCard(JSON.parse(content.card), turn);
+              emit({ content: text });
+              started = true;
+            }
+          });
+        }
+        if (design && !controller.signal.aborted) {
+          const content = await generateDesign(design, generate, controller.signal);
           if (!controller.signal.aborted) {
-            const text = typeof content === 'string' ? content : renderCard(JSON.parse(content.card), turn);
-            emit({ content: text });
-            started = true;
+            emit({ content });
           }
-        });
+        }
       } catch {
         if (!response.destroyed) {
           const message = controller.signal.aborted ? TOO_BUSY : 'The model on this Mac couldn’t finish the reply. Try a shorter or differently worded message.';
@@ -149,6 +161,14 @@ function prepare({ messages, model, tools = [] }) {
     .replace(/\[model:[^\]]+\]/g, '');
   const short = model === 'mock-gpt-5-mini' || /\[voice\]/i.test(prompt);
   const selected = prompt.startsWith('How can I do these tasks? ');
+  const design = designRequest(prompt, messages);
+  if (design) {
+    return { design };
+  }
+  // Outside an edit the readable summary is enough. The source can use
+  // most of the on-device model's context on its own.
+  messages = messages.map(message => message.role === 'assistant' && typeof message.content === 'string'
+    ? { ...message, content: message.content.split('\n```ui\n')[0] } : message);
   if (wantsChatPreview(prompt)) {
     return {
       instructions: 'Design a working two-person chat preview. Match the requested names, topic, language and color. Write a short opening exchange between the two people, like real text messages. Use a concrete plan or question and a natural reply. Omit labels, instructions, features and checklists.',

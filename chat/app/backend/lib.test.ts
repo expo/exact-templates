@@ -10,10 +10,96 @@ import process from 'node:process';
 import { applyCardState, leafKinds, readBlock } from '../blocks.ts';
 import type { UiLeaf } from '../model.ts';
 import { startAppleModel } from './apple-model/server.mjs';
+import { generateDesign, designRequest, preview } from './studio/design.mjs';
+import { openProgram } from './studio/runtime.mjs';
 import { startMockOpenAI } from './mock-openai/server.mjs';
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './workers/lib/providers.mjs';
 import { buildFormattingPayload, parseRichBlocks, suggestFollowups, toPlainText } from './workers/lib/rich.mjs';
 import { APPROVALS, TOOL_DEFS } from './workers/lib/tools.mjs';
+
+describe('an editable design', () => {
+  test('a program invents a layout and a rule, then resumes from this reader’s own state', async (): Promise<void> => {
+    const source = [
+      's.r ??= 2;',
+      'html(`<svg><circle r="${s.r}"/></svg>`);',
+      'row(()=>{metric(s.r*s.r,"Area in π"); button("Triple radius",()=>s.r*=3)});',
+    ].join('\n');
+    const reply = '```ui\n' + JSON.stringify({ title: 'Ripple', program: source }) + '\n```';
+    expect(toPlainText(reply)).toBe('Ripple\nInteractive design');
+    const stored = buildFormattingPayload({ blocks: parseRichBlocks(reply) });
+    const block = readBlock(JSON.parse(JSON.stringify(stored)).blocks[0], 0);
+    const original = await openProgram(JSON.parse(block.design).source);
+    let saved: string;
+    try {
+      expect(original.first.html).toContain('r="2"');
+      const after = original.act({ index: 0 });
+      expect(after.html).toContain('r="6"');
+      expect(after.html).toContain('<strong>36</strong>');
+      saved = after.state;
+    } finally {
+      original.close();
+    }
+    const map = new Map([['design:m:b-0', saved]]);
+    const resume = JSON.parse(applyCardState([block], 'm', map)[0]!.design);
+    const next = await openProgram(resume.source, resume.state);
+    try {
+      expect(next.first.html).toContain('r="6"');
+      expect(next.act({ index: 0 }).html).toContain('r="18"');
+      expect(applyCardState([block], 'another', map)[0]!.design).toBe(block.design);
+    } finally {
+      next.close();
+    }
+  });
+
+  test('only a working revision is sent after a failed preview', async (): Promise<void> => {
+    const drafts = ['button("Go",()=>{})', 'title("Echo");s.n??=1;button(s.n,()=>s.n*=2)'];
+    const prompts: string[] = [];
+    const result = await generateDesign('Make a custom echo toy', (turn: { prompt: string }, _: AbortSignal, send: (text: string) => void): void => {
+      prompts.push(turn.prompt);
+      send(drafts.shift()!);
+    }, new AbortController().signal);
+    expect(prompts[1]).toContain('visibly change');
+    const [block] = parseRichBlocks(result);
+    expect(block!.title).toBe('Echo');
+    expect(block!.design).not.toContain('Go');
+    const revision = designRequest('Add a way to halve the value', [
+      { role: 'user', content: 'Sam: Make a custom echo toy' },
+      { role: 'assistant', content: toPlainText(result) + '\n```ui\n' + JSON.stringify({ program: JSON.parse(block!.design).source }) + '\n```' },
+      { role: 'user', content: 'Sam: Add a way to halve the value' },
+    ]);
+    expect(revision.source).toContain('s.n*=2');
+    expect(revision.prompt).toContain('halve the value');
+  });
+
+  test('an edited game can reuse the native board rule with custom marks and a different size', async (): Promise<void> => {
+    const board = await openProgram([
+      's.cells ??= Array(16).fill(""); s.n ??= 0;',
+      'grid(4,()=>s.cells.forEach((v,i)=>button(v,()=>s.cells[i]=["♥","★"][s.n++%2])));',
+      'text(lineResult(s.cells));',
+    ].join('\n'));
+    try {
+      for (const index of [12, 0, 13, 2, 14, 8]) {
+        expect(board.act({ index }).html).not.toContain('wins');
+      }
+      expect(board.act({ index: 15 }).html).toContain('♥ wins');
+    } finally {
+      board.close();
+    }
+  });
+
+  test('a program cannot call the host or monopolize the next design', async (): Promise<void> => {
+    const probe = await openProgram('text([typeof window,typeof document,typeof fetch,typeof Bun,typeof process,typeof postMessage].join(","))');
+    try {
+      expect(probe.first.html).toBe('<p>' + Array(6).fill('undefined').join(',') + '</p>');
+    } finally {
+      probe.close();
+    }
+    await expect(preview('while(true){}')).rejects.toThrow();
+    await expect(preview('button("Stop",()=>{while(true){}})')).rejects.toThrow();
+    await expect(preview('s.v="a".repeat(4001);text(s.v)')).rejects.toThrow();
+    await expect(preview('title("Next");s.n??=0;button(s.n,()=>s.n++)')).resolves.toBe('Next');
+  });
+});
 
 describe('rich replies', () => {
   test('Markdown, callouts, reminders, tables and cards become typed blocks, and what does not parse is dropped', () => {
@@ -113,7 +199,11 @@ describe('rich replies', () => {
     const trimmed = buildFormattingPayload(big);
     expect([JSON.stringify(trimmed).length <= 7800, trimmed.blocks.length]).toEqual([true, 12]);
     const huge = buildFormattingPayload({ ...big, blocks: blocks.map(b => ({ ...b, text: 'x'.repeat(2000) })) });
-    expect([huge.blocks.length, huge.thinking, huge.steps]).toEqual([6, '', []]);
+    expect([huge.blocks.length, huge.thinking, huge.steps]).toEqual([3, '', []]);
+    expect(new TextEncoder().encode(JSON.stringify(huge)).length).toBeLessThanOrEqual(7800);
+    const unicode = buildFormattingPayload({ ...big, blocks: blocks.map(b => ({ ...b, text: 'あ'.repeat(1000) })) });
+    expect(unicode.blocks.map((block: { id: string }): string => block.id)).toEqual(['b-0', 'b-1']);
+    expect(new TextEncoder().encode(JSON.stringify(unicode)).length).toBeLessThanOrEqual(7800);
   });
 });
 

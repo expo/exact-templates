@@ -74,6 +74,7 @@ shape Board
   rows: BoardRow[]
 
 shape RichBlock
+  design: string
   board: Board
   id: string
   kind: string

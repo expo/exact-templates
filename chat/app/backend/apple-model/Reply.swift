@@ -12,7 +12,7 @@ struct Reply {
         }
 
         enum Mode: String, Decodable {
-            case auto, text, card, questions, game, chat, quiz, goal, calculator, form, checklist
+            case auto, design, text, card, questions, game, chat, quiz, goal, calculator, form, checklist
         }
 
         let instructions: String
@@ -40,7 +40,12 @@ struct Reply {
     }
 
     static func reply(to request: Request, model: SystemLanguageModel) async throws {
-        let schema = try await Presentation.schema(for: request, model: model)
+        let selection = await Presentation.select(for: request, model: model)
+        if selection?.format == "design" {
+            try send(["design": true])
+            return
+        }
+        let schema = try Presentation.schema(for: request, selection: selection)
         let limit = request.short && schema == nil ? 320 : 1024
         let instructions = Transcript.Entry.instructions(.init(segments: text(request.instructions), toolDefinitions: []))
         let prompt = Transcript.Entry.prompt(.init(segments: text(request.prompt)))
@@ -67,7 +72,9 @@ struct Reply {
             return false
         }
         let session = LanguageModelSession(model: model, transcript: Transcript(entries: entries))
-        let options = GenerationOptions(maximumResponseTokens: limit)
+        let options = request.presentation == .design
+            ? GenerationOptions(temperature: 0.25, maximumResponseTokens: limit)
+            : GenerationOptions(maximumResponseTokens: limit)
         if let schema {
             let response = try await session.respond(to: request.prompt, schema: schema, options: options)
             try send(["card": response.content.jsonString])
@@ -104,14 +111,23 @@ struct Reply {
 // transcript are plain text even when the reader saw an interactive card.
 @Generable
 struct Presentation {
-    @Guide(.anyOf(["choices", "checklist", "form", "goal", "calculator", "quiz", "board", "text"]))
+    @Guide(.anyOf(["choices", "checklist", "form", "goal", "calculator", "quiz", "board", "design", "text"]))
     var format: String
 
     @Guide(description: "Number of items to offer. Honor the requested number. Otherwise use 3 for choices, 5 for a checklist, 1 for text.", .range(1...12))
     var count: Int
 
-    static func schema(for request: Reply.Request, model: SystemLanguageModel) async throws -> GenerationSchema? {
-        if request.presentation == .text { return nil }
+    static func select(for request: Reply.Request, model: SystemLanguageModel) async -> Presentation? {
+        guard [.auto, .card, .form].contains(request.presentation) else { return nil }
+        let selector = LanguageModelSession(model: model, instructions: """
+            Choose a useful reply format. Use design for building apps, games, visualizations, controls, prototypes and anything interactive with custom rules or layout. Use a shortcut when it does the whole job. Choose checklist for tasks or shopping, choices for alternatives, form for one quantity and three preferences, goal for tracking one target, calculator for simple arithmetic, quiz for practice and board for marks in a line. Use text for ordinary conversation, facts, explanations, prose and source code. Do not answer the message.
+            """)
+        let selection = try? await selector.respond(to: request.prompt, generating: Self.self, options: GenerationOptions(samplingMode: .greedy))
+        return selection?.content
+    }
+
+    static func schema(for request: Reply.Request, selection: Presentation?) throws -> GenerationSchema? {
+        if request.presentation == .text || request.presentation == .design { return nil }
         if request.presentation == .chat {
             let chat = DynamicGenerationSchema(name: "ChatPreview", properties: [
                 .init(name: "title", description: "Short name for this chat based on the topic", schema: .init(type: String.self)),
@@ -142,16 +158,8 @@ struct Presentation {
             return try GenerationSchema(root: questions, dependencies: [])
         }
 
-        var format = request.presentation.rawValue
-        var size = 0
-        if request.presentation == .auto || request.presentation == .card {
-            let selector = LanguageModelSession(model: model, instructions: """
-                Choose how the reader can use the answer. Select checklist for a sequence of tasks, shopping, packing or habits. Select choices for alternatives, ideas or recommendations. Select form for a custom app, generator, planner or adjustable preferences. Select goal to track progress toward a numeric target. Select calculator for arithmetic with adjustable inputs. Select quiz for practicing knowledge. Select board for a game of placing marks in a line on a square grid. Use text for conversation, facts, explanations, prose, summaries or code. Do not answer the message.
-                """)
-            let selection = try? await selector.respond(to: request.prompt, generating: Self.self, options: GenerationOptions(samplingMode: .greedy))
-            format = selection?.content.format ?? "text"
-            size = selection?.content.count ?? 0
-        }
+        let format = selection?.format ?? (request.presentation == .auto ? "text" : request.presentation.rawValue)
+        let size = selection?.count ?? 0
         switch format {
         case "text" where request.presentation == .auto: return nil
         case "quiz": return Quiz.generationSchema

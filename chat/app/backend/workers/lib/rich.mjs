@@ -35,7 +35,17 @@ export function suggestFollowups(blocks = [], toolResults = []) {
 export function buildFormattingPayload({ blocks, thinking = '', thinkingMs = 0, model = '', steps = [], followups = [] }) {
   const cleanFollowups = followups.map((f) => String(f ?? '').trim().slice(0, 120)).filter(Boolean).slice(0, 3);
   const base = { version: 1, model, thinking: thinking.slice(0, 2000), thinkingMs: Math.max(0, Math.round(thinkingMs)), steps: steps.slice(0, 12), followups: cleanFollowups, blocks: keptBlocks(blocks) };
-  if (JSON.stringify(base).length <= 7800) return base;
+  const fits = payload => new TextEncoder().encode(JSON.stringify(payload)).length <= 7800;
+  if (fits(base)) {
+    return base;
+  }
   const trimmed = { ...base, thinking: base.thinking.slice(0, 600), steps: steps.slice(0, 6), followups: cleanFollowups.slice(0, 2), blocks: base.blocks.slice(0, 12) };
-  return JSON.stringify(trimmed).length <= 7800 ? trimmed : { version: 1, model, thinking: '', thinkingMs: base.thinkingMs, steps: [], followups: [], blocks: base.blocks.slice(0, 6) };
+  if (fits(trimmed)) {
+    return trimmed;
+  }
+  const compact = { version: 1, model, thinking: '', thinkingMs: base.thinkingMs, steps: [], followups: [], blocks: base.blocks.slice(0, 6) };
+  while (compact.blocks.length && !fits(compact)) {
+    compact.blocks.pop();
+  }
+  return compact;
 }

@@ -896,7 +896,9 @@ component ExactChat
   // `touch-action`, and the person card fills its menu on non-Apple hosts
   resource host = exactPage() as shape Page
   derive platform = host.platform
+  derive savingCard = pending(widgeted)
   provide
+    savingCard
     platform
     bodySize
   view

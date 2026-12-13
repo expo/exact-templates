@@ -7,6 +7,7 @@
 //   SNAPBACK6_URL=http://127.0.0.1:4400 SNAPBACK6_SERVICE_TOKEN=… bun workers/agent.mjs
 
 import { resolve } from 'node:path';
+import { preview } from '../studio/design.mjs';
 import { EFFECTS, createServiceApi, partitions, serviceOps } from '../generated.ts';
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './lib/providers.mjs';
 import { buildFormattingPayload, parseRichBlocks, suggestFollowups, toPlainText } from './lib/rich.mjs';
@@ -171,7 +172,17 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
       return await endCancelled(draft);
     }
     finalMarkdown ||= 'Done.';
-    const blocks = parseRichBlocks(finalMarkdown, tools.citations);
+    let blocks = parseRichBlocks(finalMarkdown, tools.citations);
+    if (blocks.some(block => block.design)) {
+      try {
+        for (const block of blocks.filter(block => block.design)) {
+          await preview(JSON.parse(block.design).source);
+        }
+      } catch {
+        finalMarkdown = 'The controls didn’t work in the preview. Try asking for one change at a time.';
+        blocks = parseRichBlocks(finalMarkdown);
+      }
+    }
     const body = (toPlainText(finalMarkdown) || finalMarkdown).slice(0, DRAFT_CHARS);
     const formatting = buildFormattingPayload({
       blocks,
@@ -388,6 +399,7 @@ async function contextOf(service, chat, run) {
       sender: m.sender,
       kind: m.kind,
       body: m.body ?? null,
+      formatting: m.sender === AGENT ? m.formatting : null,
       replyTo: m.reply_to ?? null,
       thread: m.thread ?? null,
       mentions: m.mentions ?? [],
@@ -487,7 +499,20 @@ function toLlmMessages(ctx) {
     .sort((a, b) => a.ordinal - b.ordinal)
     .filter(m => m.body)
     .slice(-20)
-    .map(m => ({ role: m.sender === AGENT ? 'assistant' : 'user', content: m.sender === AGENT ? m.body : `${nameOf(m.sender)}: ${m.body}` }));
+    .map((m, index, rows) => {
+      if (m.sender !== AGENT) {
+        return { role: 'user', content: `${nameOf(m.sender)}: ${m.body}` };
+      }
+      // Keep the previous design editable. A reader's inputs live in a
+      // separate collection and never become part of the model's history.
+      const card = index === rows.length - 2 && parsed(m.formatting)?.blocks?.find(block => block.kind === 'card');
+      if (!card) {
+        return { role: 'assistant', content: m.body };
+      }
+      const part = card.lines?.[0]?.[0];
+      const recipe = part?.name === 'novaDesign' ? { title: card.title, program: part.copy } : card;
+      return { role: 'assistant', content: m.body + '\n```ui\n' + JSON.stringify(recipe) + '\n```' };
+    });
 }
 
 function joinThinking(previous, next) {

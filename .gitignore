@@ -31,3 +31,6 @@ chat/app/server.generated.ts
 # Softwear's local API database and per-machine API address
 softwear/app/data.db*
 softwear/app/.env.local
+
+# Built from backend/studio by the backend install
+chat/app/assets/nova.html

@@ -34,6 +34,26 @@ afterEach(async () => {
 });
 
 describe('a run', () => {
+  test('a follow-up carries the editable source without the reader’s saved values', async (): Promise<void> => {
+    const [sam] = await people(harness, 'sam');
+    const room = 'nova-sam';
+    orThrow(await sam!.ops.openAgentChat({ rootId: room }));
+    orThrow(await sam!.ops.configureAgent(room, { enabled: true, mode: 'always', requireApproval: true }));
+    const program = 's.n??=1;button(s.n,()=>s.n*=7);';
+    const model = script({ text: '```ui\n' + JSON.stringify({ title: 'Seven', program }) + '\n```' }, { text: 'Ready' });
+    const agent = run({ turn: model.turn });
+    orThrow(await sam!.ops.send(room, text('m1', 'Make a number game')));
+    expect(await agent.settled()).toBe('replied');
+    await sync(sam!, room);
+    expect(sam!.read.messages(room).at(-1)!.body).toBe('Seven\nInteractive design');
+    orThrow(await sam!.ops.saveCardState({ key: room + '/design:m1.reply:b-0', value: '{"n":343}' }));
+    orThrow(await sam!.ops.send(room, text('m2', 'Add a division button')));
+    expect(await agent.settled()).toBe('replied');
+    const previous = model.calls[1]!.messages.at(-2) as { content: string };
+    expect(previous.content).toContain(program);
+    expect(previous.content).not.toContain('343');
+  });
+
   test('streams its thinking and reply as a draft, which hands over to the reply in the reply\'s commit', async () => {
     const [sam] = await people(harness, 'sam');
     await chat(harness, 'room', 'group', 'sam');

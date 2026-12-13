@@ -1,0 +1,131 @@
+import { card } from '../mock-openai/catalog.mjs';
+import { starter } from './starters.mjs';
+import { openProgram } from './runtime.mjs';
+import quantities from './quantities.txt' with { type: 'text' };
+import blank from './blank.txt' with { type: 'text' };
+import instructions from './instructions.txt' with { type: 'text' };
+
+export const designPrompt = [
+  'A ui fence can also contain {"title":"…","program":"…"} instead of lines. Use this whenever a task needs its own behavior, layout, game or drawing. Adapt any example or build your own. Keep the program below 3600 characters.',
+  blank.trim(),
+].join('\n');
+
+// Use earlier source only for a revision. Never supply a reader's saved
+// inputs, chat history or tools to the program.
+export function designRequest(prompt, messages) {
+  if (/^\[voice\]|^(?:how|why|what|explain|describe|write a plan)\b|\b(?:source code|code for|plain text|no (?:ui|cards?)|markdown|json|swiftui|typescript|python|javascript|html|tutorial|checklist)\b/i.test(prompt)) {
+    return;
+  }
+  const previous = messages.at(-2);
+  const last = previous?.role === 'assistant' && typeof previous.content === 'string' ? previous.content : '';
+  const edit = /^(?:(?:now|please|can you|could you)\s+)*(?:add|remove|change|replace|update|edit|modify|redesign|adapt|turn|tweak|switch|use|give (?:it|that)|make (?:it|that|this|the|both|each)|keep)\b/i.test(prompt);
+  const hasDesign = last.includes('\nInteractive design') || last.includes('\n```ui\n') ||
+    /\b(?:app|game|calculator|tracker|tic.tac.toe|scoreboard|dashboard|widget)\b/i.test(messages.at(-3)?.content ?? '');
+  const shortcut = /^(?:make it (?:easier|harder|slower|faster)|make this interactive)[.!? ]*$/i.test(prompt);
+  if (edit && last && hasDesign && !shortcut) {
+    const original = messages.at(-3)?.content?.replace(/^[^:\n]{1,32}:\s+/, '') ?? '';
+    const [summary, recipe] = last.split('\n```ui\n');
+    let previousSource;
+    if (recipe) {
+      try {
+        const program = JSON.parse(recipe.split('\n```')[0]).program;
+        if (typeof program === 'string') {
+          previousSource = program;
+        }
+      } catch {
+        // The previous reply may contain a quoted example
+      }
+    }
+    return {
+      prompt: `Revise the previous design. Preserve its functionality.\nOriginal request: ${original.slice(0, 400)}\nPrevious design: ${summary.slice(0, 600)}\nChange: ${prompt}`,
+      source: previousSource,
+    };
+  }
+  const request = /\b(?:make|build|create|design|invent|draw|render|develop|generate|want|need|show|give|play|interactive)\b/i.test(prompt);
+  const custom = /\b(?:custom|from scratch|unique|my own|instead of|outside the templates?|no templates?|without (?:a )?templates?|sliders?|buttons? for|with (?:an? )?(?:undo|reset|timer|custom|score|animated|live)|tap to|drag to)\b/i.test(prompt);
+  const variant = /\b(?:tic[ -]?tac[ -]?toe|game|calculator|tracker|quiz|board|chat app)\b.*\b(?:but|with|where|except|using|that|plus)\b/i.test(prompt);
+  if (request && (variant || custom || /\b(?:scoreboards?|mixers?|visuali[sz]ers?|simulations?|simulators?|pads?|sequencers?|drum machines?|spinners?|sketchbooks?|puzzles?|editors?|playgrounds?|dials?|synthesi[sz]ers?|pixel art)\b/i.test(prompt))) {
+    return prompt;
+  }
+}
+
+// Ask for a complete revision after a failed preview. Never stream partial
+// source into a conversation or execute it in the worker's own JS realm.
+export async function generateDesign(requested, generate, signal) {
+  const prompt = requested.prompt ?? requested;
+  // The local model can copy irrelevant details from a long example.
+  // For a numerical request, supply just the signatures of the tools it needs.
+  const numeric = /\b(?:calculator|calculate|convert|total|weight|volume|area|grams?|quantities|cost)\b/i.test(prompt) &&
+    !/\b(?:draw|visual|game|buttons?|chart|graph|color|diagram|animation)\b/i.test(prompt);
+  const example = requested.source ?? (numeric ? '' : starter(prompt));
+  const guide = example ? instructions + '\nExample to edit:\n' + example : numeric ? quantities : blank;
+  let request = prompt;
+  for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
+    let result = '';
+    await generate({ presentation: 'design', instructions: guide, history: [], prompt: request, short: false }, signal, value => {
+      if (typeof value === 'string') {
+        result += value;
+      }
+    });
+    const source = programBody(result);
+    try {
+      const name = await preview(source);
+      return card(name, 'neutral', [[{ kind: 'text', name: 'novaDesign', text: 'Interactive design', copy: source }]]);
+    } catch (e) {
+      request = `${prompt.slice(0, 1200)}\nFix this attempt. ${e.message} Use the supplied helpers. Return the entire corrected body.\n${source.slice(0, 1600)}`;
+    }
+  }
+  return 'I couldn’t get the controls to work in the preview. Try describing the first thing you want to tap or change.';
+}
+
+function programBody(answer) {
+  const code = (/```(?:javascript|js)?\s*([\s\S]*?)```/i.exec(answer)?.[1] ?? answer).trim()
+    .replace(/^render\s*\(\s*\)\s*\{/, 'function render(){');
+  // A model may wrap the requested function body in an uncalled function.
+  const wrapper = /^function\s+([\w$]+)\s*\(\s*\)\s*\{[\s\S]*\}\s*;?$/.exec(code);
+  return wrapper ? code + '\n' + wrapper[1] + '();' : code;
+}
+
+export async function preview(source) {
+  if (typeof source !== 'string' || !source || source.length > 4000 || new TextEncoder().encode(JSON.stringify(source)).length > 5800) {
+    throw new Error('The program must fit in 4000 characters.');
+  }
+  const program = await openProgram(source);
+  try {
+    const { html, actions } = program.first;
+    const name = program.first.title?.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim().slice(0, 60) || 'Interactive';
+    if (/\b(?:NaN|undefined)\b/.test(html)) {
+      throw new Error('A displayed value is missing. Initialize every state field with ??=.');
+    }
+    if (!actions && !/\bon(?:click|input|change)\s*=|<svg\b/i.test(html)) {
+      throw new Error('Add a working button or slider.');
+    }
+    let changed = false;
+    // Try the first few controls separately, so a click that removes a
+    // button cannot change which control the next check exercises.
+    for (let i = 0; i < Math.min(actions, 6); i++) {
+      const test = i ? await openProgram(source) : program;
+      try {
+        const slider = html.match(new RegExp('<input type="range" data-act="' + i + '" min="([^"]+)" max="([^"]+)" step="[^"]+" value="([^"]+)"'));
+        const value = slider ? (slider[1] === slider[3] ? slider[2] : slider[1]) : '';
+        const result = test.act({ index: i, value });
+        if (/\b(?:NaN|undefined)\b/.test(result.html)) {
+          throw new Error('An action lost a value. Initialize state and check the math.');
+        }
+        if (result.html !== html) {
+          changed = true;
+        }
+      } finally {
+        if (i) {
+          test.close();
+        }
+      }
+    }
+    if (!actions || changed) {
+      return name;
+    }
+    throw new Error('A press should visibly change the screen. Store values on s, never redeclare s.');
+  } finally {
+    program.close();
+  }
+}

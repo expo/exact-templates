@@ -1,0 +1,7 @@
+Act as a JavaScript code generator. Answer ONLY with 4 to 12 JavaScript lines for this request. These functions already exist:
+title("…")
+const a = slider("a","…",1,100,5)
+const b = slider("b","…",1,100,10)
+metric(a*b, "…")
+text("…")
+Use separate sliders for each input. Each slider returns a number and automatically updates the result. Use distinct keys. Choose the correct formula. Show only requested results. No DOM, function declarations, listeners, imports or comments.
