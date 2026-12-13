@@ -352,12 +352,11 @@ keyframes arrive
   from opacity=0 scale=0.9
   to opacity=1 scale=1
 
-keyframes receipt
-  from opacity=0 scale=0.21
-  22% opacity=1
-  to opacity=1 scale=1
+// One line of status with space above and below it. The send and its
+// destination use the same height even before the other device responds.
+fn statusSpace(bodySize: number): number = 5.3333 + bodySize * 13 / 17 + 1
 
-// The receipt's old words as they leave
+// A row leaving the transcript
 keyframes fade
   to opacity=0
 

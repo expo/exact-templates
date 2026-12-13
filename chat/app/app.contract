@@ -231,18 +231,8 @@ component ExactChat
   derive composerHeight = max(60, min(263.158, viewport.height * 0.45))
   // A one-line balloon's corners: half its height
   derive balloonRadius = (bodySize * 1.193359 + 20) / 2
-  // A receipt shows under the newest of your messages since their last one
-  // that the server has: never under one they have answered, nor one still
-  // being sent. Read from the rows shown where they reach the conversation's
-  // end: one before them is answered or older
-  derive answered = match loaded.filter(m => not m.mine).at(-1) { case some(theirs) => loaded.map(m => m.id).indexOf(theirs.id) + 1, case none => 0 }
-  derive receiptId = atEnd ? match loaded.slice(answered).filter(m => m.receipt != "").at(-1) { case some(m) => m.id, case none => "" } : ""
   derive sendError = match changed { case some(c) => c.error, case none => "" }
   derive replyError = match replied { case some(c) => c.error, case none => "" }
-  // While a send flies to the end of the transcript, the row before it keeps
-  // its tail: a balloon's tail leaves when one from its side lies below it,
-  // and the sent one lies there once it reaches its row
-  derive heldTail = flying != "" and not flightArrived and loaded.length >= 2 and match loaded.at(loaded.length - 1) { case some(m) => m.id == flying, case none => false } ? match loaded.at(loaded.length - 2) { case some(m) => m.id, case none => "" } : ""
   // The rows of the thread asked for: the last one's stay until its own
   // answer comes. While a reply flies to the thread's end, the row before it
   // keeps its tail, as in the conversation.
@@ -265,7 +255,16 @@ component ExactChat
   // never drawn over what comes; then the rows come in below it as any
   // message does, the list scrolling to them (Nova's answer among them)
   derive flyingAt = flying == "" ? -1 : loaded.map(m => m.id).indexOf(flying)
-  derive transcript = (flyingAt < 0 ? loaded : loaded.slice(0, flyingAt + 1)).concat(streamRow).concat(typingRow)
+  derive visibleMessages = flyingAt < 0 ? loaded : loaded.slice(0, flyingAt + 1)
+  derive transcript = visibleMessages.concat(streamRow).concat(typingRow)
+  // A reply waiting behind a flight cannot move its landing point.
+  // A typing indicator leaves the last message and its status in place.
+  derive lastMessageId = atEnd and not streamShown ? match visibleMessages.at(-1) { case some(m) => m.id, case none => "" } : ""
+  // Keep the preceding receipt mounted while it fades, including when a
+  // streaming reply becomes a saved message. Typing never owns a row here.
+  derive precedingId = match visibleMessages.at(streamShown ? -1 : -2) { case some(m) => m.id, case none => "" }
+  // Keep the preceding tail until the new balloon reaches its row
+  derive heldTail = flyingAt > 0 and not flightArrived ? precedingId : ""
   // The transcript follows its end while the reader is there, so a message
   // that comes and an answer that grows show. A disclosure the reader opens
   // or closes grows or shrinks its row under their finger instead: following
@@ -979,7 +978,7 @@ component ExactChat
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
                           AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
-                          MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+                          MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
                 else
                   list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=following reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A row that leaves (a deleted message, the typing
@@ -995,7 +994,7 @@ component ExactChat
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
                           AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
-                          MessageRow(message=message, receiptId=receiptId, now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+                          MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
               // Nothing to show, as the server did not answer and the device
               // keeps none of this conversation: the platform's
               // content-unavailable view, centred over the transcript (a
@@ -1027,8 +1026,8 @@ component ExactChat
             // send measures it from, not the route, whose frame can span the
             // window beside the list
             box id="flight-ground" position="absolute" left=0 right=0 bottom=0 height=0 pointer-events="none" aria-hidden=true
-            SendFlight(flying=flying, body=flightBody, bodySize=bodySize, ground="flight-ground", rows="transcript", landing="bubble-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="send", handOff=handOff, arrived=flightLanded, ended=flightEnded, aim=aim)
-            SendFlight(flying=threadFlying, body=threadFlightBody, bodySize=bodySize, ground="flight-ground", rows="thread-rows", landing="thread-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="thread", handOff=threadHandOff, arrived=threadLanded, ended=threadFlightEnded, aim=aim)
+            SendFlight(flying=flying, body=flightBody, bodySize=bodySize, hasStatus=true, ground="flight-ground", rows="transcript", landing="bubble-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="send", handOff=handOff, arrived=flightLanded, ended=flightEnded, aim=aim)
+            SendFlight(flying=threadFlying, body=threadFlightBody, bodySize=bodySize, hasStatus=false, ground="flight-ground", rows="thread-rows", landing="thread-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="thread", handOff=threadHandOff, arrived=threadLanded, ended=threadFlightEnded, aim=aim)
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else

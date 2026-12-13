@@ -1,4 +1,5 @@
 use Balloon, Sent from "./bubble.contract"
+use statusSpace from "./types.contract"
 
 // A send's flight: a copy of the balloon starts under the field's glass, its
 // text where the field had it, and goes to its row. The conversation's
@@ -17,6 +18,7 @@ component SendFlight
     flying: string
     body: string
     bodySize: number
+    hasStatus: bool
     // The zero-height box at the bottom of the box the copy is placed in,
     // which it is measured from
     ground: string
@@ -145,8 +147,8 @@ component SendFlight
       // The copy rises to where its row comes to rest. The rows scroll the
       // row up from below their end, so it rests no lower than a last row's
       // balloon: above the rows' padding and the row's own (14 and 2
-      // points). Rows too short to scroll leave the row in place. Both
-      // frames reach their tail's room below the body. The balloon reaches
+      // points) and any status below the body. Short lists leave the
+      // row in place. Both frames include the tail. The balloon reaches
       // its row once the rise has run 300 ms, where its spring first crosses
       // an end that held, and its end, the row itself in the port, has held
       // still 100 ms: a row a scroll moves meanwhile is one the balloon,
@@ -155,7 +157,7 @@ component SendFlight
       if stamp - squashAt >= 55
         let shown = frame(rows)
         let row = frame(`${landing}${flying}`)
-        let end = shown.y + shown.height - 16 + tailDepth
+        let end = shown.y + shown.height - 16 - (hasStatus ? statusSpace(bodySize) : 0) + tailDepth
         let resting = row.unavailable ? end : min(row.y + row.height, end)
         if not shown.unavailable and max(resting - flierBottom - rise, rise - resting + flierBottom) > 0.5
           rise = resting - flierBottom
