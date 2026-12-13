@@ -14,6 +14,7 @@ component Composer
     members: Person[]
     // It writes a reply in the thread open over the transcript
     replying: bool
+    dismissReply: action
     busy: bool
     maximumHeight: number
     error: string
@@ -73,6 +74,8 @@ component Composer
   // What the conversation puts above the field, in the bar: it docks and
   // rises with the field, and the transcript scrolls under it as under the field
   slot
+  action pressField
+    focus("composer")
   // A flick down on the bar, or on its field while its text fits, puts the
   // keys away at once; on a field whose text overflows the flick scrolls it
   action hideKeys
@@ -104,7 +107,7 @@ component Composer
     // between each margin and what remains inside the bar is the distance
     // from the bar to that edge. Include it in the pill strip's reach so it
     // scrolls to the edge and rests in line with the controls below.
-    column id="composer-bar" testId="composer-bar" -exact-safe-area-bar=(platform == "ios" ? (replying ? "bottom region" : "bottom edge-effect region") : "none") resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667
+    column id="composer-bar" testId="composer-bar" press=dismissReply -exact-safe-area-bar=(platform == "ios" ? (replying ? "bottom region" : "bottom edge-effect region") : "none") resize=barResized swipe=hideKeys swipe-flick="down" position="relative" flex-shrink=0 padding-top=0.6667
       -exact-preserves-superview-layout-margins="true" -exact-layout-margins="0px"
       --composer-side-left=(keysUp ? "var(--route-margin-left)" : "calc(var(--route-margin-left) + max(0px, min(12px, var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) - var(--exact-safe-area-inset-left))))") padding-left="var(--composer-side-left)"
       --strip-left=(platform == "ios" ? "calc(var(--composer-side-left) + var(--route-margin-left) - var(--exact-layout-margins-inset-left, var(--route-margin-left)))" : "var(--composer-side-left)")
@@ -130,7 +133,7 @@ component Composer
             box position="absolute" left=6.54165 top=0 width=2.25 height=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
             box position="absolute" top=6.54165 left=0 height=2.25 width=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
         // Its field and send button in one glass pill
-        row id="composer-pill" testId="composer-pill" position="relative" flex=1 min-width=0 min-height=40.3333 border-radius=20 backgroundMaterial="glass" padding-right=6.5 align-items="flex-end" box-sizing="border-box"
+        row id="composer-pill" testId="composer-pill" press=pressField position="relative" flex=1 min-width=0 min-height=40.3333 border-radius=20 backgroundMaterial="glass" padding-right=6.5 align-items="flex-end" box-sizing="border-box"
           textarea hatch="composer-editor" appearance="none" id="composer" testId="composer" aria-label=(replying ? "Reply" : "Message") value=draft decorations=marks input=changed selectionchange=moved focus=startEditing blur=finishEditing placeholder=(replying ? "Reply" : "Message") font-size="1rem" font-family="system-ui" line-height="1.193359rem" field-sizing="content" min-height=40.3333 max-height=maximumHeight flex=1 min-width=0 padding-left=16 padding-right=5 padding-top=10.0231 padding-bottom=10.0231 border-width=0 box-sizing="border-box" background-color="transparent" caret-color="light-dark(#0088ff, #0091ff)" class=Ink
           box width=38 height=40.3333 flex-shrink=0
           button appearance="none" position="absolute" right=0.6667 bottom=-2 press=pressed retainFocus=true disabled=(not answering and not voicing and (draft.trim() == "" or busy)) testId=(answering ? "stop-agent" : (voicing ? "open-voice" : "send")) aria-label=(answering ? "Stop" : (voicing ? "Voice" : "Send message")) width=44 height=44

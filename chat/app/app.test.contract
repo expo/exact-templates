@@ -110,9 +110,22 @@ test "Reply opens the message's thread to write in, and a tap beside it closes i
   expect state threadRoot == "seed-12"
   expect focused "composer"
   expect text "outgoing-text-thread-seed-12" == "See you there 🙂"
-  tap "thread-rows"
+  clock settle
+  tap "reply-message-seed-12"
+  expect state threadRoot == "seed-12"
+  tap "composer"
+  expect focused "composer"
+  tap "thread-row-seed-12" at 6 12
   clock settle
   expect state threadRoot == ""
+  tap "bubble-seed-12" contextmenu
+  tap "reply-message"
+  clock data
+  clock settle
+  tap "composer-bar" at 3 18
+  clock settle
+  expect state threadRoot == ""
+  expect tree missing "reply-backdrop"
 
 test "the composer writes a thread's reply apart from the conversation's draft, and Escape or leaving the conversation closes the thread"
   size 402x874
