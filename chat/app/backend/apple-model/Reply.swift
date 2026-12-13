@@ -12,7 +12,7 @@ struct Reply {
         }
 
         enum Mode: String, Decodable {
-            case auto, text, card, questions, game, chat
+            case auto, text, card, questions, game, chat, quiz, goal, calculator, form, checklist
         }
 
         let instructions: String
@@ -104,7 +104,7 @@ struct Reply {
 // transcript are plain text even when the reader saw an interactive card.
 @Generable
 struct Presentation {
-    @Guide(.anyOf(["text", "checklist", "choices"]))
+    @Guide(.anyOf(["choices", "checklist", "form", "goal", "calculator", "quiz", "board", "text"]))
     var format: String
 
     @Guide(description: "Number of items to offer. Honor the requested number. Otherwise use 3 for choices, 5 for a checklist, 1 for text.", .range(1...12))
@@ -142,17 +142,26 @@ struct Presentation {
             return try GenerationSchema(root: questions, dependencies: [])
         }
 
-        let selector = LanguageModelSession(model: model, instructions: """
-            Choose how to display an answer. For a plan, itinerary, shopping list, or tasks the reader can tick off, use checklist. For alternatives, comparisons, recommendations, or ideas to choose between, use choices. Otherwise use text. Use text for explanations, definitions, stories, summaries, and code. Do not answer the message.
-            """)
-        let selection = try? await selector.respond(to: request.prompt, generating: Self.self, options: GenerationOptions(samplingMode: .greedy))
-        let layout = selection?.content
-        let size = layout?.count ?? 0
-        if request.presentation == .auto, layout?.format == "text" || size < 2 { return nil }
-
-        // An explicit request for a card still gets choices when the selector
-        // would otherwise default to prose.
-        let choices = layout?.format != "checklist"
+        var format = request.presentation.rawValue
+        var size = 0
+        if request.presentation == .auto || request.presentation == .card {
+            let selector = LanguageModelSession(model: model, instructions: """
+                Choose how the reader can use the answer. Select checklist for a sequence of tasks, shopping, packing or habits. Select choices for alternatives, ideas or recommendations. Select form for a custom app, generator, planner or adjustable preferences. Select goal to track progress toward a numeric target. Select calculator for arithmetic with adjustable inputs. Select quiz for practicing knowledge. Select board for a game of placing marks in a line on a square grid. Use text for conversation, facts, explanations, prose, summaries or code. Do not answer the message.
+                """)
+            let selection = try? await selector.respond(to: request.prompt, generating: Self.self, options: GenerationOptions(samplingMode: .greedy))
+            format = selection?.content.format ?? "text"
+            size = selection?.content.count ?? 0
+        }
+        switch format {
+        case "text" where request.presentation == .auto: return nil
+        case "quiz": return Quiz.generationSchema
+        case "goal": return Goal.generationSchema
+        case "calculator": return Calculator.generationSchema
+        case "form", "text": return Customizer.generationSchema
+        case "board": return LineGame.generationSchema
+        default: break
+        }
+        let choices = format == "choices"
         let count = size < 2 ? 3 : min(size, choices ? 5 : 8)
         let item = choices ? DynamicGenerationSchema(name: "Option", properties: [
             .init(name: "label", description: "A short, distinct option", schema: .init(type: String.self)),
@@ -166,4 +175,79 @@ struct Presentation {
         ])
         return try GenerationSchema(root: card, dependencies: [])
     }
+}
+
+@Generable
+private struct Quiz {
+    @Guide(description: "One concrete question about a stable, well-established fact on the requested topic. Avoid records, rankings and changing facts. Omit the answer.")
+    var question: String
+    @Guide(description: "The correct short answer")
+    var correct: String
+    @Guide(description: "Two plausible but incorrect alternatives, distinct from the correct answer", .count(2))
+    var alternatives: [String]
+    @Guide(description: "One sentence explaining the correct answer")
+    var explanation: String
+}
+
+@Generable
+private struct Goal {
+    @Guide(description: "Name of the goal in a few words")
+    var title: String
+    @Guide(description: "Short unit being counted, for example books")
+    var unit: String
+    @Guide(description: "Amount already achieved, or zero when unknown", .range(0...100000))
+    var current: Int
+    @Guide(description: "Desired total amount", .range(1...100000))
+    var target: Int
+}
+
+@Generable
+private struct Calculator {
+    @Guide(description: "What to calculate in a few words")
+    var title: String
+    @Guide(description: "Operation in order of inputs. Use split for a bill divided among people with optional tip. Use percent for a percentage of an amount.", .anyOf(["split", "sum", "subtract", "multiply", "divide", "percent"]))
+    var operation: String
+    @Guide(description: "Label for the first quantity, or Bill")
+    var firstLabel: String
+    @Guide(description: "First amount before tip", .range(0...100000))
+    var first: Double
+    @Guide(description: "Label for the second quantity, or People")
+    var secondLabel: String
+    @Guide(description: "Second amount, or the number of people splitting the bill", .range(0...100000))
+    var second: Double
+    @Guide(description: "Tip percentage when specified, otherwise zero", .range(0...100))
+    var tip: Int
+    @Guide(description: "Short label for the result")
+    var result: String
+    @Guide(description: "Currency symbol or unit of the result, or empty")
+    var unit: String
+}
+
+@Generable
+private struct Customizer {
+    @Guide(description: "Name for the tool the user will use right now, under six words")
+    var title: String
+    @Guide(description: "One adjustable quantity, such as servings, days, minutes, or budget. One or two words")
+    var quantity: String
+    @Guide(description: "Initial value for the quantity", .range(1...10000))
+    var amount: Int
+    @Guide(description: "Three concrete alternatives, each useful with any value of the adjustable quantity. Never repeated quantities, software features or instructions", .count(3))
+    var options: [Option]
+    @Guide(description: "Action to take on the selection in chat, such as Plan my trip, Write my draft or Show recipe")
+    var action: String
+
+    @Generable
+    struct Option {
+        var label: String
+        @Guide(description: "Brief specific detail about this option")
+        var reason: String
+    }
+}
+
+@Generable
+private struct LineGame {
+    @Guide(description: "Width of the game board", .range(3...5))
+    var size: Int
+    @Guide(description: "Marks in a row needed to win", .range(3...5))
+    var goal: Int
 }

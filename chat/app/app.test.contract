@@ -632,6 +632,49 @@ test "a chat app in a reply lets me try both sides without sending to the outer 
   clock data
   expect state recent.rows.2.blocks.0.rows.length == 2
 
+test "asking for tic tac toe starts a playable game in the reply"
+  tap "conversation-nova"
+  clock settle
+  type "composer" "Make tic tac toe"
+  tap "send"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect tree has "line-game"
+  tap "square-0"
+  clock data
+  expect disabled "square-0"
+  expect disabled "square-4"
+  tap "board-undo"
+  clock data
+  expect enabled "square-0"
+  expect enabled "square-4"
+  tap "board-pair"
+  clock data
+  tap "square-0"
+  clock data
+  tap "square-3"
+  clock data
+  tap "square-1"
+  clock data
+  tap "square-4"
+  clock data
+  tap "square-2"
+  clock data
+  expect text "board-status" == "X wins"
+  expect disabled "square-8"
+  expect state recent.rows.length == 3
+  reload
+  clock data
+  clock settle
+  expect text "board-status" == "X wins"
+  tap "board-restart"
+  clock data
+  expect enabled "square-0"
+  expect state recent.rows.length == 3
+
 test "Nova's arcade shows steering controls during play and hides them on pause"
   tap "conversation-nova"
   clock settle

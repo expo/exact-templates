@@ -458,6 +458,10 @@ component ExactChat
   action noteIncoming
     if heardIn == openId and heard != "" and newestTheirs != "" and newestTheirs != heard
       arrivedId = newestTheirs
+      // Make room for a new interactive reply unless the reader started another draft.
+      let interactive = match loaded.at(-1) { case some(m) => m.id == newestTheirs and m.blocks.filter(b => b.kind == "card").length > 0, case none => false }
+      if interactive and draft == "" and composerFocused and threadRoot == ""
+        blur("composer")
     heardIn = openId
     heard = newestTheirs
   task incoming when openId != "" and atEnd key=`${persona}/${openId}/${newestTheirs}`

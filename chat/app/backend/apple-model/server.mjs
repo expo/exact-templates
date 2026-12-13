@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
-import { gameCard, gamePrompt } from '../arcade.mjs';
+import { readBlock } from '../../blocks.ts';
+import { gameCard, gamePrompt, lineGame } from '../arcade.mjs';
 import { chatPreview, wantsChatPreview } from '../chat-preview.mjs';
-import { button, card as uiCard, matchCatalogExample } from '../mock-openai/catalog.mjs';
+import { button, card as uiCard, choice, matchCatalogExample, meter, metric, number } from '../mock-openai/catalog.mjs';
 import { composeToolReply, planToolCall } from '../mock-openai/planner.mjs';
 
 const RESULTS = 'Tool execution results:\n';
@@ -154,6 +155,10 @@ function prepare({ messages, model, tools = [] }) {
       prompt, history: [], presentation: 'chat', short,
     };
   }
+  const board = lineGame(prompt);
+  if (board) {
+    return { content: board };
+  }
   const game = gamePrompt(prompt, messages);
   if (game) {
     return {
@@ -161,13 +166,26 @@ function prepare({ messages, model, tools = [] }) {
       prompt: game, history: [], presentation: 'game', short,
     };
   }
+  const previous = messages.at(-2);
+  const convert = previous?.role === 'assistant' && /^(?:can you )?(?:make|turn) (?:this|that|it|your (?:answer|reply)) (?:into something )?interactive[.?! ]*$/i.test(prompt);
   const presentation = selected ? 'text' : presentationFor(prompt);
+  if (convert) {
+    const original = messages.at(-3)?.content?.replace(/^[^:\n]{1,32}:\s+/, '') ?? '';
+    const explain = /^(?:why\b|explain\b|what (?:is|are|does)\b|how (?:do|does)\b)/i.test(original);
+    const source = previous.content.slice(0, 1600);
+    return {
+      instructions: 'Keep the same subject and language. Make an activity based on the content. Use the supplied information only.',
+      prompt: explain ? `Ask me a quiz question about this explanation:\n${source}` : `Turn this into choices or tasks I can act on:\n${source}`,
+      history: [], presentation: explain ? 'quiz' : 'card', short,
+    };
+  }
   const instructions = [
     context,
     'You are Nova. Answer the latest message directly in its language. Omit speaker labels. Never claim you performed an action or searched outside this conversation.',
     context.includes('Remembered facts:') ? 'Use the remembered facts when relevant to this request.' : '',
-    presentation === 'card' || presentation === 'questions' ? 'Chat displays your answer as native controls inside this conversation. Supply the content the reader can act on now. Omit instructions for creating interfaces or developing software.' :
+    presentation !== 'auto' && presentation !== 'text' ? 'Chat displays your answer as native controls inside this conversation. Supply the content the reader can act on now. Omit instructions for creating interfaces or developing software.' :
       (short ? 'Reply in one or two short sentences.' : 'Use concise Markdown.'),
+    presentation === 'form' ? 'Build a tool the person can use immediately. Ask for one adjustable quantity and a choice among three alternatives. Never list development tasks.' : '',
     selected ? 'Give one practical tip for each task named in the latest question. Answer in sentences without checkboxes.' :
       'Use plain text inside card fields. Respond to the current request without copying earlier examples.',
     /\b(code|typescript|javascript)\b/i.test(prompt) ? 'Use fenced code blocks for code samples.' : '',
@@ -198,12 +216,27 @@ function prepare({ messages, model, tools = [] }) {
 // A request to use controls in this chat is different from a question about
 // building an interface. Keep voice, source code and explanations in text.
 function presentationFor(prompt) {
+  if (prompt.startsWith('Help me reach my goal for ')) {
+    return 'checklist';
+  }
   if (/^(?:\[voice\]|What (?:is|does) |Tell me more about )|\b(?:plain text|no (?:cards?|ui)|markdown|json|code|swiftui|typescript|javascript|html|table)\b/i.test(prompt)) {
     return 'text';
   }
+  if (/\b(?:quiz(?: me)?|trivia|test my knowledge|flash ?cards?)\b/i.test(prompt)) {
+    return 'quiz';
+  }
+  if (/\b(?:calculators?|split(?:ting)? (?:a |the |our |this )?(?:\$[\d.]+ )?(?:dinner |restaurant )?(?:bill|check|costs?)|tip calculator)\b/i.test(prompt)) {
+    return 'calculator';
+  }
+  if (/\b(?:dashboard|progress|tracker|goal|target)\b/i.test(prompt) && /\d/.test(prompt)) {
+    return 'goal';
+  }
+  if (/\b(?:make|build|design|generate|want|need|create|show|give|render|draw)\b.*\b(?:app(?:lication)?|tool|widget|picker|builder|generator|configurator|form|planner)\b/i.test(prompt)) {
+    return 'form';
+  }
   const ui = /\b(?:gen(?:erative)?[- ]?ui|ui|user interface|interactive(?: (?:card|controls?|form|interface))?|tappable (?:card|buttons?))\b/i.exec(prompt);
   if (!ui) {
-    return 'auto';
+    return /\b(?:choose between|compare|options|help me (?:pick|choose|decide)|checklist|packing list|shopping list|itinerary|tracker|dashboard|plan (?:my|a|our|the))\b/i.test(prompt) ? 'card' : 'auto';
   }
   if (/^(?:what (?:are|does)|how (?:do|can|would) (?:i|we)|explain|describe|why)\b/i.test(prompt)) {
     return 'text';
@@ -240,6 +273,8 @@ async function streamReply(executable, turn, signal, send) {
   await Promise.all([finished, read()]);
 }
 
+const clean = (value, limit) => Array.from(value.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim()).slice(0, limit).join('');
+
 // The model writes the labels and details. Keep the controls and the messages
 // their buttons can send in the app's vocabulary.
 function renderCard(card, turn) {
@@ -249,7 +284,6 @@ function renderCard(card, turn) {
   if (turn.presentation === 'game') {
     return gameCard(turn.prompt, card, crypto.randomUUID());
   }
-  const clean = (value, limit) => Array.from(value.replace(/\s+/gu, ' ').trim()).slice(0, limit).join('');
   if (card.questions) {
     // A reader taps the question to ask it. Keep the address outside the
     // generated text so no question can be mistaken for a tool command.
@@ -262,6 +296,43 @@ function renderCard(card, turn) {
     }
     return uiCard('Ask Nova', 'neutral', lines);
   }
+  if (card.size) {
+    return lineGame('', card);
+  }
+  if (card.question) {
+    const answers = card.alternatives.map(value => choice('answer', clean(value, 72)));
+    answers.splice(crypto.getRandomValues(new Uint8Array(1))[0] % (answers.length + 1), 0,
+      choice('answer', clean(card.correct, 72)));
+    return uiCard(clean(card.question, 160), 'info', [
+      ...answers.map(answer => [answer]),
+      [{ kind: 'text', name: 'novaQuiz', value: clean(card.correct, 72), sub: clean(card.explanation, 180), text: 'Choose an answer to check it.' }],
+      [button('Next question', 'Quiz me again on this topic. Ask a different question.')],
+    ]);
+  }
+  const title = clean(card.title, 90).replace(/[{}]/g, '');
+  if (card.target) {
+    const progress = /\b(\d+)\s*(?:out of|of|\/)\s*(\d+)\b/i.exec(turn.prompt);
+    const unit = clean(card.unit, 16);
+    return calculatedCard(title, 'success', [
+      [{ ...meter('Progress', '', 0, 'good'), name: 'novaProgress' }],
+      [number('current', 'So far', progress ? Number(progress[1]) : card.current, 0, 100000, 1, unit)],
+      [number('target', 'Goal', progress ? Number(progress[2]) : card.target, 1, 100000, 1, unit)],
+      [button('Plan the rest', `Help me reach my goal for ${title}. I’m at {current} out of {target}.`)],
+    ]);
+  }
+  if (card.operation) {
+    return calculator(title, card, turn.prompt);
+  }
+  if (card.quantity) {
+    const quantity = clean(card.quantity, 30).replace(/[{}]/g, '');
+    const action = clean(card.action, 100).replace(/[{}]/g, '');
+    const label = action && action.length <= 32 ? action : 'Use my choices';
+    return uiCard(title, 'info', [
+      [number('amount', quantity, card.amount, 1, 10000, 1, '')],
+      ...card.options.map(o => [choice('pick', clean(o.label, 70), clean(o.reason, 120))]),
+      [button(label, `Nova, ${action}. My choice for ${title} is {pick}. ${quantity}: {amount}.`)],
+    ]);
+  }
   const choices = Array.isArray(card.options);
   const lines = choices
     ? card.options.map(option => [{ kind: 'choice', name: 'pick', text: clean(option.label, 80), sub: clean(option.reason, 180) }])
@@ -269,7 +340,41 @@ function renderCard(card, turn) {
   lines.push([choices
     ? { kind: 'button', style: 'primary', text: 'Tell me more', send: 'Tell me more about {pick}.' }
     : { kind: 'button', style: 'primary', text: 'Help with selected tasks', send: 'How can I do these tasks? {checked}' }]);
-  return uiCard(clean(card.title, 90), 'neutral', lines);
+  return uiCard(title, 'neutral', lines);
+}
+
+// Include the initial result in the reply so previews and readers without
+// live calculations also show the same figure as the interactive card.
+function calculatedCard(title, tone, lines) {
+  const block = readBlock({ kind: 'card', lines }, 0);
+  const result = block.lines[0].leaves[0];
+  const [[first], ...inputs] = lines;
+  return uiCard(title, tone, [[{ ...first, value: result.value, percent: result.percent }], ...inputs]);
+}
+
+// A model can mistake the tip amount for its percentage. Use explicit
+// quantities from a split request before the model's suggested values.
+function calculator(title, card, prompt) {
+  if (card.operation === 'split' || /\bsplit(?:ting)?\b.*\b(?:bill|check)\b/i.test(prompt)) {
+    const total = /([$£€¥])\s*(\d+(?:,\d{3})*(?:\.\d+)?)/.exec(prompt);
+    const count = /\b(\d+)\s+(?:people|persons?|friends?|diners?|ways?)\b/i.exec(prompt);
+    const rate = /\b(\d+(?:\.\d+)?)\s*(?:%|percent\b)\s*(?:tip|gratuity)\b/i.exec(prompt)
+      ?? /\b(?:tip|gratuity)(?:\s+of)?\s+(\d+(?:\.\d+)?)\s*(?:%|percent\b)/i.exec(prompt);
+    const amount = total ? Number(total[2].replaceAll(',', '')) : card.first;
+    const tip = rate ? Number(rate[1]) : /\b(?:no|without) (?:a )?tip\b/i.test(prompt) ? 0 : card.tip;
+    const unit = total?.[1] ?? clean(card.unit, 12);
+    return calculatedCard(title, 'neutral', [
+      [{ ...metric('Each person pays', ''), name: 'novaCalculation', sub: 'split', unit }],
+      [number('first', 'Bill', amount, 0, 100000, 1, '')],
+      [number('second', 'People', count ? Number(count[1]) : Math.round(card.second), 1, 100000, 1, '')],
+      [number('tip', 'Tip', tip, 0, 100, 1, '%')],
+    ]);
+  }
+  return calculatedCard(title, 'neutral', [
+    [{ ...metric(clean(card.result, 40), ''), name: 'novaCalculation', sub: card.operation, unit: clean(card.unit, 12) }],
+    [number('first', clean(card.firstLabel, 36), card.first, 0, 100000, 1, '')],
+    [number('second', clean(card.secondLabel, 36), card.second, card.operation === 'divide' ? 1 : 0, 100000, 1, '')],
+  ]);
 }
 
 function compileModel(directory) {

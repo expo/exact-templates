@@ -7,6 +7,7 @@
 // under the message (`applyCardState`), and a button sends a message that names those values (`{name}`), so one card
 // can mix inputs and actions however the agent composes it.
 
+import { emptyBoard, playBoard } from './board';
 import type { RichBlock, RichItem, RichRow, UiLeaf, UiLine } from './model';
 
 /** Each part a card's line may hold, and what it reads (`text` for its words, unless said) */
@@ -208,7 +209,7 @@ export function readBlock(raw: Record<string, unknown>, index: number): RichBloc
 export function keptBlocks(blocks: RichBlock[]): Record<string, unknown>[] {
   return blocks.map((b): Record<string, unknown> => {
     if (b.kind !== 'card') {
-      return Object.fromEntries(Object.entries(b).filter(([, value]): boolean => value !== '' && !(Array.isArray(value) && value.length === 0)));
+      return Object.fromEntries(Object.entries(b).filter(([key, value]): boolean => key !== 'board' && value !== '' && !(Array.isArray(value) && value.length === 0)));
     }
     const plain = leaf('', 'text');
     return {
@@ -244,6 +245,10 @@ export function applyCardState(blocks: RichBlock[], message: string, cards: Map<
     }
     if (b.kind !== 'card') {
       return b;
+    }
+    if (b.text === 'board') {
+      const saved = cards.get(`board:${message}:${b.id}`);
+      return saved === undefined ? b : { ...b, board: playBoard(b.lines[0]!.leaves[0]!.sub, saved) };
     }
     if (b.text === 'chat') {
       const saved = cards.get(`chat:${message}:${b.id}`);
@@ -336,6 +341,12 @@ function readCard(raw: Record<string, unknown>, id: string): RichBlock {
     const rows = [first, second].map((part, i): RichRow => ({ id: i ? 'b1' : 'a0', key: part.value, value: part.text }));
     return block(id, 'card', { text: 'chat', title: text(card.title, 60) || 'Chat', tone: cardTones.has(tone) ? tone : 'info', lines, rows });
   }
+  if (lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'text' && first.name === 'novaBoard') {
+    const board = playBoard(first.sub);
+    if (board.rows.length) {
+      return block(id, 'card', { text: 'board', title: text(card.title, 60), board, lines });
+    }
+  }
   const recipe = lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'text' && first.name === 'novaArcade'
     && /^(?:flight|maze)\/(?:aurora|orbit|sunset)\/\d{1,10}\/(?:easy|normal|hard)\/[LCR]{12,20}$/.test(first.sub) ? first.sub : '';
   return filled(block(id, 'card', { text: recipe, title: text(card.title, 140), tone: tone === 'tip' ? 'info' : (cardTones.has(tone) ? tone : 'neutral'), lines }));
@@ -389,10 +400,12 @@ function readLeaf(raw: unknown, id: string): UiLeaf | null {
 function filled(card: RichBlock): RichBlock {
   const values = new Map<string, string>();
   const ticked: string[] = [];
+  const numbers = new Map<string, number>();
   for (const part of card.lines.flatMap((line): UiLeaf[] => line.leaves)) {
     if (part.kind === 'choice' && part.checked) {
       values.set(part.name, part.text);
     } else if (part.kind === 'number' && part.name !== '') {
+      numbers.set(part.name, part.num);
       values.set(part.name, part.unit !== '' ? `${part.num} ${part.unit}` : `${part.num}`);
     } else if (part.kind === 'check') {
       if (part.checked) {
@@ -408,6 +421,20 @@ function filled(card: RichBlock): RichBlock {
   }
   const choices = new Set(card.lines.flatMap((line): UiLeaf[] => line.leaves).filter((part): boolean => part.kind === 'choice').map((part): string => part.name));
   return { ...card, lines: card.lines.map((line): UiLine => ({ ...line, leaves: line.leaves.map((part): UiLeaf => {
+    if (part.kind === 'meter' && part.name === 'novaProgress') {
+      const current = numbers.get('current') ?? 0;
+      const target = numbers.get('target') ?? 0;
+      const percent = target > 0 ? Math.round(100 * current / target) : 0;
+      return { ...part, value: `${percent}%`, percent: clamp(percent, 0, 100) };
+    }
+    if (part.kind === 'metric' && part.name === 'novaCalculation') {
+      return { ...part, value: calculate(part, numbers) };
+    }
+    if (part.kind === 'text' && part.name === 'novaQuiz') {
+      const answer = values.get('answer');
+      const result = answer === part.value ? 'Correct!' : `The answer is ${part.value}.`;
+      return { ...part, text: answer ? `${result} ${part.sub}`.trim() : 'Choose an answer to check it.' };
+    }
     if (part.kind !== 'button') {
       return part;
     }
@@ -422,6 +449,31 @@ function filled(card: RichBlock): RichBlock {
     }).trim();
     return { ...part, send, ready: part.copy !== '' || (ready && send !== '') };
   }) })) };
+}
+
+// The model chooses an operation from a closed set. Recalculate on the
+// device with the reader's numbers, including when reopening a saved reply.
+function calculate(output: UiLeaf, numbers: Map<string, number>): string {
+  const a = numbers.get('first');
+  const b = numbers.get('second');
+  if (a === undefined || b === undefined) {
+    return '—';
+  }
+  let result: number;
+  switch (output.sub) {
+    case 'sum': result = a + b; break;
+    case 'subtract': result = a - b; break;
+    case 'multiply': result = a * b; break;
+    case 'divide': result = a / b; break;
+    case 'percent': result = a * b / 100; break;
+    case 'split': result = a * (100 + (numbers.get('tip') ?? 0)) / (100 * b); break;
+    default: return '—';
+  }
+  if (!Number.isFinite(result)) {
+    return '—';
+  }
+  const value = output.sub === 'split' ? result.toFixed(2) : String(Math.round(result * 100) / 100);
+  return /^[€£$¥]$/.test(output.unit) ? output.unit + value : `${value} ${output.unit}`.trim();
 }
 
 function partText(part: UiLeaf): string {
@@ -447,7 +499,7 @@ function partText(part: UiLeaf): string {
 }
 
 function block(id: string, kind: string, fields: Partial<RichBlock>): RichBlock {
-  return { id, kind, language: '', title: '', tone: '', text: '', items: [], rows: [], lines: [], ...fields };
+  return { id, kind, board: emptyBoard, language: '', title: '', tone: '', text: '', items: [], rows: [], lines: [], ...fields };
 }
 
 function leaf(id: string, kind: string): UiLeaf {
