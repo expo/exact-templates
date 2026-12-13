@@ -224,7 +224,7 @@ describe('a conversation', () => {
     await dev.serviceApi(createServiceApi).ops.agentPoll('weekend', { key: 'poll-1', question: 'Which trail?', choices: ['Ridge', 'Lake'], multiple: false, run: null });
     await ask('changes', ['sam', 0]);
     const inbox: Thread[] = await ask('loadInbox', ['sam', 0, 50, 0]);
-    expect(inbox.find((thread): boolean => thread.id === 'weekend')?.latestBody).toBe('Which trail?');
+    expect(inbox.find((thread): boolean => thread.id === 'weekend')).toMatchObject({ latestKind: 'poll', latestBody: 'Which trail?' });
     // A vote shows from its press too, counted
     const vote = { ...press, id: 2, args: ['sam', 'votePoll', 'weekend', 'poll-1', '1', '1', 2, ''] };
     const voting = app.overlay('loadTranscript' as never, ['sam', 'weekend', '', '', '', 0] as never, await ask('loadTranscript', ['sam', 'weekend', '', '', '', 0]), [vote] as never) as any;
@@ -233,6 +233,11 @@ describe('a conversation', () => {
     const rows = (await ask('loadTranscript', ['sam', 'weekend', '', '', '', 0])).rows;
     expect(rows.find((m: any) => m.id === 'seed-2').liked).toBe(true);
     expect(rows.find((m: any) => m.id === 'poll-1')).toMatchObject({ pollQuestion: 'Which trail?', pollTotalVotes: 1 });
+    const peek = await ask('loadPeek', ['sam', 'weekend', 0]);
+    expect(peek.rows.at(-1)).toMatchObject({
+      title: 'Which trail?', kind: 'poll',
+      lines: [{ text: 'Ridge', checked: false, value: '0%' }, { text: 'Lake', checked: true, value: '100%' }],
+    });
     expect(rows.find((m: any) => m.id === 'poll-1').pollChoices.map((c: any) => [c.text, c.votes, c.voted])).toEqual([['Ridge', 0, false], ['Lake', 1, true]]);
   });
 

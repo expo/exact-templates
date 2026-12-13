@@ -721,6 +721,8 @@ test "a four in a row request plays in the transcript and keeps the position acr
   clock +1
   clock data
   clock settle
+  expect state inbox.0.latestKind == "game"
+  expect state inbox.0.latestBody == "Drop four"
   expect tree has "drop-four"
   expect tree missing "design-view"
   expect disabled "drop-undo"
@@ -810,6 +812,18 @@ test "Nova answers a shared device summary, a checklist request and a live poll"
   clock settle
   expect state recent.rows.length == 8
   expect state recent.rows.6.pollQuestion == "Which trail for Saturday?"
+  expect state inbox.0.latestBody == "Which trail for Saturday?"
+  expect state inbox.0.latestKind == "poll"
+  back
+  clock settle
+  tap "conversation-nova" contextmenu
+  clock data
+  clock settle
+  expect tree has "peek-poll"
+  expect state peekRows.rows.1.title == "Which trail for Saturday?"
+  tap "peek-preview"
+  clock settle
+  expect text "contact-name" == "Nova"
 
 test "the examples filter by area and search, and a card's number sets its button's message, which sends as mine"
   tap "conversation-nova"

@@ -151,6 +151,7 @@ export interface Thread extends Person {
   /** When its latest message was sent, 0 with none */
   latestAt: number;
   latestBody: string;
+  latestKind: string;
   /** Whether the viewer has read up to its newest message from another participant, or it has none */
   seen: boolean;
 }
@@ -308,7 +309,7 @@ export interface AgentState {
 export function emptyThread(id = ''): Thread {
   return {
     id, name: '', short: '', initials: '', phone: '', email: '', isAgent: false,
-    members: [], draft: '', latestAt: 0, latestBody: '', seen: true,
+    members: [], draft: '', latestAt: 0, latestBody: '', latestKind: '', seen: true,
   };
 }
 
