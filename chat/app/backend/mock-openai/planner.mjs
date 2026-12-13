@@ -1,6 +1,7 @@
 // Mock GPT's model: a deterministic planner that answers an OpenAI-style chat request with reasoning, a tool call
 // or a rich Markdown reply (from `catalog.mjs` for the catalog's examples). `server.mjs` serves it.
 
+import { gameCard, gamePrompt } from '../arcade.mjs';
 import { TOOL_DEFS, phrases } from '../workers/lib/tools.mjs';
 import { button, card, check, choice, code, divider, mark, matchCatalogExample, meter, metric, number } from './catalog.mjs';
 
@@ -58,6 +59,11 @@ export function planCompletion({ messages = [], tools = [], model = DEFAULT_MODE
       prompt: clean,
       slow: false,
     });
+  }
+
+  const game = gamePrompt(clean, messages);
+  if (game) {
+    return makePlan({ reasoning: 'Designing a playable course.', content: gameCard(game, {}, messages.length), prompt: clean, slow });
   }
 
   const direct = composeDirectReply({ senderName, prompt: clean, lower });

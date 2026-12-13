@@ -593,6 +593,30 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   expect closed "agent-voice"
   expect state voiceOpen == false
 
+test "Nova's arcade shows steering controls during play and hides them on pause"
+  tap "conversation-nova"
+  clock settle
+  tap "chip-game"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect tree has "arcade-scene"
+  expect text "arcade-status" == "Get half the rings · Dodge red crystals"
+  tap "arcade-play"
+  clock settle
+  expect tree has "arcade-left"
+  expect tree has "arcade-right"
+  tap "arcade-left"
+  tap "arcade-pause"
+  clock settle
+  expect tree has "arcade-play"
+  expect tree missing "arcade-right"
+  tap "arcade-play"
+  clock settle
+  expect tree has "arcade-pause"
+
 test "Nova answers a shared device summary, a checklist request and a live poll"
   tap "conversation-nova"
   clock settle

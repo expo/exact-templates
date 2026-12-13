@@ -100,6 +100,71 @@ style AgentSecondaryBtn
 style CardSurface
   border-radius=12 background-color="light-dark(#ffffff, #171920)" border="1px solid -exact-separator"
 
+style Direction
+  display="flex" align-items="center" justify-content="center" flex=1 min-width=0 min-height=44 background-color="arcade.control" border-radius=13
+
+// Keep a run local to this reply. Only the course is part of the message.
+component Arcade
+  props
+    spec: string
+    title: string
+    live: bool
+    sendPrompt: action
+  state phase = "idle"
+  state attempt = 0
+  state sequence = 0
+  state command = ""
+  state score = ""
+  derive maze = spec.startsWith("maze/")
+  derive playing = phase == "play"
+  derive paused = phase == "paused"
+  derive finished = phase == "won" or phase == "lost"
+  derive goal = maze ? "Roll to all three gems" : "Get half the rings · Dodge red crystals"
+  action toggle
+    if playing
+      phase = "paused"
+    else
+      if not paused
+        attempt = attempt + 1
+        score = ""
+      phase = "play"
+  action steer(direction: string)
+    command = `${direction}:${sequence}`
+    sequence = sequence + 1
+  action report(value: string)
+    if value == "pause"
+      phase = "paused"
+    else if value.startsWith("won")
+      phase = "won"
+      score = value.slice(3)
+    else if value.startsWith("lost")
+      phase = "lost"
+      score = value.slice(4)
+    else
+      score = value
+  view
+    column background-color="arcade.surface" border-radius=17 overflow="clip" testId="arcade"
+      column gap=2 padding="12px 14px 11px"
+        text (title == "" ? (maze ? "Marble Maze" : "Flight") : title) font="-exact-headline" font-weight=700 color="arcade.title" line-clamp=1
+        text (finished ? `${phase == "won" ? "You won" : "Game over"} · ${score}` : (score == "" ? goal : score)) font="-exact-footnote" color="arcade.detail" font-variant-numeric="tabular-nums" testId="arcade-status"
+      canvas surface=arcade(spec, attempt, phase, command) message=report testId="arcade-scene" width="100%" height=252 pointer-events=(playing ? "auto" : "none") touch-action=(playing ? "none" : "auto")
+      row padding=10 gap=6 align-items="stretch"
+        if playing
+          button appearance="none" press=steer("left") class=Direction testId="arcade-left" aria-label="Move left"
+            text "←" font-size=23 font-weight=600 color="arcade.title"
+          if maze
+            button appearance="none" press=steer("up") class=Direction testId="arcade-up" aria-label="Move up"
+              text "↑" font-size=23 font-weight=600 color="arcade.title"
+            button appearance="none" press=steer("down") class=Direction testId="arcade-down" aria-label="Move down"
+              text "↓" font-size=23 font-weight=600 color="arcade.title"
+          button appearance="none" press=steer("right") class=Direction testId="arcade-right" aria-label="Move right"
+            text "→" font-size=23 font-weight=600 color="arcade.title"
+        else
+          button appearance="none" press=sendPrompt(maze ? "Make me a 3D flying game in space" : "Make me a 3D marble maze under the northern lights") disabled=live testId="arcade-switch" class=Direction
+            text (maze ? "Try flight" : "Try a maze") font="-exact-subheadline" font-weight=600 color="arcade.title" text-align="center"
+        button appearance="none" press=toggle disabled=live aria-label=(playing ? "Pause" : (paused ? "Resume" : (finished ? "Replay" : "Play"))) testId=(playing ? "arcade-pause" : "arcade-play") class=Direction background-color="arcade.accent"
+          text (playing ? "Ⅱ" : (paused ? "Resume" : (finished ? "Replay" : "Play"))) font="-exact-subheadline" font-weight=700 color="arcade.label"
+
 // An answer's blocks (`blocks.ts`): Markdown's, drawn as the platform draws
 // text, lists, tables and code, and cards the agent composes from parts,
 // mixed as the answer needs. A part a person sets (a check, a choice, a
@@ -163,6 +228,8 @@ component RichContent
                 text block.title font="-exact-footnote" font-weight=600 class=Ink
               if block.text != ""
                 text block.text font="-exact-footnote" class=AgentDetail white-space="pre-wrap" overflow-wrap="break-word"
+        else if block.kind == "card" and block.text != ""
+          Arcade(spec=block.text, title=block.title, live=(messageId == ""), sendPrompt=sendPrompt)
         else if block.kind == "card"
           // Share a line until each part would have less than 6rem.
           // At large sizes each part gets its own line.
@@ -777,6 +844,8 @@ component AgentToolbar
       button appearance="none" popovertarget="agent-mode-menu" testId="agent-model-toggle" aria-label=(isFast ? "Answers: Fast" : "Answers: Thinking") class=AgentChip
         Swap(on=isFast, onText="Fast", offText="Thinking", onColor="-exact-label", offColor="-exact-label", font="-exact-footnote", weight=600)
         image "symbol:chooser" aria-hidden=true font-size="0.647059rem" color="-exact-secondary-label"
+      button appearance="none" press=sendPrompt("Make me a 3D flying game at sunset") disabled=answering testId="chip-game" class=AgentChip background-color="light-dark(#fff1e3, #422616)" border="1px solid light-dark(#f3ceb0, #633922)" opacity=(answering ? 0.4 : 1) transition="opacity 0.2s ease"
+        text "Arcade" font="-exact-footnote" font-weight=600 color="light-dark(#a33d10, #ffae74)"
       button appearance="none" press=sendPrompt("Make a poll: Which trail for Saturday? Ridge Trail, Lake Loop or Canyon Overlook") disabled=answering testId="chip-poll" class=AgentChip opacity=(answering ? 0.4 : 1) transition="opacity 0.2s ease"
         text "Poll" font="-exact-footnote" class=Ink
       button appearance="none" press=sendPrompt("Draft a weekend plan checklist") disabled=answering testId="chip-plan" class=AgentChip opacity=(answering ? 0.4 : 1) transition="opacity 0.2s ease"
