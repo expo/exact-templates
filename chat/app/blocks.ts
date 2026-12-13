@@ -72,11 +72,11 @@ export function parseBlocks(markdown: string, citations: Citation[] = []): RichB
         const card = closed ? json(body.join('\n')) : null;
         if (card !== null && typeof card === 'object') {
           const read = readCard(card as Record<string, unknown>, `b-${blocks.length}`);
-          if (read.lines.length > 0) {
+          if (read.lines.length > 0 || read.kind === 'nextStep') {
             blocks.push(read);
           }
         }
-      } else {
+      } else if (closed || body.length > 0 || (fence[1] && fence[1] !== 'u')) {
         push('code', { language: fence[1] || 'text', text: body.join('\n') });
       }
       continue;
@@ -347,6 +347,11 @@ function readCard(raw: Record<string, unknown>, id: string): RichBlock {
   const tone = String(card.tone ?? '');
   const first = lines[0]?.leaves[0];
   const second = lines[1]?.leaves[0];
+  // An untitled button by itself can carry a model-authored next step.
+  // Its visible words are the entire message. Ignore any separate action.
+  if (!card.title && lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'button' && first.name === 'novaNextStep') {
+    return block(id, 'nextStep', { text: first.text });
+  }
   if (lines.length === 2 && first?.name === 'novaChat' && second?.name === 'novaReply'
       && lines.every((line): boolean => line.leaves.length === 1 && line.leaves[0]!.kind === 'text')
       && first.value.trim() && second.value.trim() && first.value !== second.value && first.text && second.text) {

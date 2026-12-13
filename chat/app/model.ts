@@ -481,7 +481,9 @@ let lastLiveBlocks: RichBlock[] = [];
 export function parseLiveBlocks(markdown: string): RichBlock[] {
   if (markdown !== lastLiveMd) {
     lastLiveMd = markdown;
-    lastLiveBlocks = parseBlocks(markdown);
+    // A partial fence opener can otherwise flash as inline text or empty code.
+    const visible = markdown.replace(/(?:^|\n)[ \t]*`{1,2}$/, '');
+    lastLiveBlocks = parseBlocks(visible).filter((block): boolean => block.kind !== 'nextStep');
   }
   return lastLiveBlocks;
 }

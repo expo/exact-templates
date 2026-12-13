@@ -867,9 +867,7 @@ function messagesOf(session: Session, room: string, history: RoomHistory, rows: 
       agentRun: row.agent_run ?? '',
       blocks: cards.size > 0 && formatting.blocks.length > 0 ? applyCardState(formatting.blocks, row._key, cards) : formatting.blocks,
       thinking: formatting.thinking, thinkingMs: formatting.thinkingMs, model: formatting.model, steps: formatting.steps,
-      // A card with its own next step needs no generic starter prompts.
-      followups: formatting.blocks.some((block): boolean => (block.kind === 'card' && block.text !== '') || block.lines.some((line): boolean =>
-        line.leaves.some((part): boolean => part.kind === 'button' && part.template !== ''))) ? [] : formatting.followups,
+      followups: formatting.followups,
       liked: reactions.some((item): boolean => item.message === row._key && item.account === session.me && (item.kind === 'love' || item.kind === 'like')),
       pollQuestion: poll?.question ?? formatting.pollQuestion, pollClosed: poll?.closed ?? formatting.pollClosed, pollMultiple: poll?.multiple ?? false,
       pollTotalVotes: poll === undefined ? formatting.pollTotalVotes : pollVotes.length, pollChoices,

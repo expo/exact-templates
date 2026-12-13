@@ -51,6 +51,7 @@ const ANSWER_FORMAT = [
   'When the person would act on your answer (choose, set a number, tick things, press), add a card: a ```ui fence holding JSON {"title": "…", "tone": "neutral|info|success|warning", "lines": [[part, part], [part]]}. A line lays its parts side by side, sharing its width; give each input its own line. Mix parts as the task needs, and keep a card to what the person will use. Each part is {"kind": …} with its words in "text" and:',
   ...Object.entries(leafKinds).map(([kind, reads]) => `- ${kind}: ${reads}`),
   designPrompt,
+  'Normally finish with the answer alone. Only if one specific next question would materially advance the person’s stated goal, append a separate final ```ui fence containing {"lines":[[{"kind":"button","name":"novaNextStep","text":"…"}]]}. Use their voice and language, at most 90 characters. Omit it for completed tasks, direct facts, cards and generic invitations. Never suggest a question the answer already covers.',
   'A button’s `{name}` is what the person set: a choice’s text, a number with its unit, a check’s text when ticked, and `{checked}` every ticked check. A button stays off until each value it names is set. What it sends shows as the person’s own message, so word it as they would.',
 ].join('\n');
 

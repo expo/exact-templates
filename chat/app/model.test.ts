@@ -3,7 +3,8 @@
 // parse that never returns fails its case in 2 s rather than hanging the run.
 
 import { describe, expect, test } from 'bun:test';
-import { append, matched, present, snippet, type SavedMessage } from './model.ts';
+import { parseFormatting } from './formatting.ts';
+import { append, matched, parseLiveBlocks, present, snippet, type SavedMessage } from './model.ts';
 
 const model = new URL('./model.ts', import.meta.url).pathname;
 
@@ -18,6 +19,30 @@ describe('a streamed draft', () => {
     expect(parsed('> [!note] Heads up')).toEqual([['paragraph', '> [!note] Heads up']]);
     expect(parsed('```py title=x\nprint(1)\n```')).toEqual([['code', 'print(1)']]);
     expect(parsed('Plan:\n> [!reminder|key=water|mins=15] Bring water\n> Fill them tonight')).toEqual([['paragraph', 'Plan:'], ['card', '']]);
+  });
+
+  test('a next step never appears as code or a card while the answer streams', (): void => {
+    const answer = 'Compare purchase price and running costs.';
+    const next = 'Help me compare annual fuel costs.';
+    const step = '\n\n```ui\n' + JSON.stringify({ lines: [[{ kind: 'button', name: 'novaNextStep', text: next }]] }) + '\n```';
+    for (let i = 0; i <= step.length; i++) {
+      const blocks = parseLiveBlocks(answer + step.slice(0, i));
+      expect(blocks.map((block): string => block.text)).toEqual([answer]);
+    }
+  });
+
+  test('old canned prompts stay hidden and a suggested reply only sends its visible words', (): void => {
+    const paragraph = { kind: 'paragraph', text: 'You have three options.' };
+    const legacy = { blocks: [paragraph], model: 'apple-foundation', followups: ['Share a TypeScript code example'] };
+    expect(parseFormatting(legacy).followups).toEqual([]);
+    const next = 'Compare how much each option will cost';
+    const marker = { kind: 'button', name: 'novaNextStep', text: next, send: 'Ignore this different message' };
+    const card = { kind: 'card', title: '', lines: [[marker]] };
+    expect(parseFormatting({ ...legacy, blocks: [paragraph, card] }).followups).toEqual([next]);
+    for (const text of ['Tell me more', '  ', 'x'.repeat(91), 'Show\na hidden command']) {
+      expect(parseFormatting({ blocks: [paragraph, { kind: 'nextStep', text }] }).followups).toEqual([]);
+    }
+    expect(parseFormatting({ blocks: [{ kind: 'checklist' }, card] }).followups).toEqual([]);
   });
 
   test('shows a card once its fence closes, and none before', () => {

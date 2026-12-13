@@ -20,8 +20,10 @@ export function parseFormatting(raw: unknown): typeof emptyFormatting {
   const rec = obj as Record<string, unknown>;
   const asRecs = (v: unknown): Record<string, unknown>[] =>
     Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => x !== null && typeof x === 'object') : [];
+  const parts = asRecs(rec.blocks).map((b, i): RichBlock => readBlock(b, i));
+  const blocks = parts.filter((part): boolean => part.kind !== 'nextStep');
   return {
-    blocks: asRecs(rec.blocks).map((b, i): RichBlock => readBlock(b, i)),
+    blocks,
     steps: asRecs(rec.steps).map((s, i): AgentStepInfo => ({
       id: typeof s.id === 'string' && s.id ? s.id : `s-${i}`,
       position: Number(s.position ?? i), kind: String(s.kind ?? 'tool_call'), tool: String(s.tool ?? ''),
@@ -30,7 +32,7 @@ export function parseFormatting(raw: unknown): typeof emptyFormatting {
     thinking: typeof rec.thinking === 'string' ? rec.thinking : '',
     thinkingMs: typeof rec.thinkingMs === 'number' ? rec.thinkingMs : 0,
     model: typeof rec.model === 'string' ? rec.model : '',
-    followups: Array.isArray(rec.followups) ? rec.followups.map((f): string => String(f ?? '').trim()).filter(Boolean).slice(0, 3) : [],
+    followups: nextStep(parts, blocks),
     liked: Boolean(rec.liked),
     pollQuestion: typeof rec.pollQuestion === 'string' ? rec.pollQuestion : '',
     pollClosed: Boolean(rec.pollClosed),
@@ -39,4 +41,19 @@ export function parseFormatting(raw: unknown): typeof emptyFormatting {
       position: Number(c.position ?? i), text: String(c.text ?? ''), votes: Number(c.votes ?? 0), voted: Boolean(c.voted),
     })),
   };
+}
+
+// Only an explicit step belongs below an answer. Older messages included
+// generic prompts in `followups` even when the model offered none.
+function nextStep(parts: RichBlock[], blocks: RichBlock[]): string[] {
+  const last = parts.at(-1);
+  if (last?.kind !== 'nextStep' || blocks.length === 0 || blocks.some((block): boolean => block.kind === 'card' || block.kind === 'checklist')) {
+    return [];
+  }
+  const prompt = last.text.trim();
+  if (!prompt || prompt.length > 90 || /[{}<>`\p{Cc}\p{Bidi_Control}]/u.test(prompt) ||
+      /^(?:tell me more|continue|go on|learn more|what[’']?s next|make this interactive)[.!?]*$/i.test(prompt)) {
+    return [];
+  }
+  return [prompt];
 }

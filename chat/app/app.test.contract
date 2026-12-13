@@ -592,7 +592,7 @@ test "Nova joins a group from its options and answers a mention there"
   expect state agentState.runs.0.status == "completed"
   expect state recent.rows.6.agentRun == state agentState.runs.0.id
 
-test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, voice, and what it knows"
+test "Nova renders rich blocks, expandable thinking, model switch, voice, and what it knows"
   tap "conversation-nova"
   clock settle
   expect layout "agent-starter-strip" left == layout "transcript" left within 1
@@ -600,7 +600,8 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   expect layout "open-catalog" left == layout "add" left within 1
   expect tree has "agent-body-seed-1"
   expect tree has "rich-callout"
-  expect tree has "followups-seed-1"
+  expect tree has "agent-actions-seed-1"
+  expect tree missing "followups-seed-1"
   tap "contact"
   clock settle
   expect text "info-name" == "Nova"
