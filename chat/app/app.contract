@@ -898,7 +898,9 @@ component ExactChat
   resource host = exactPage() as shape Page
   derive platform = host.platform
   derive savingCard = pending(widgeted)
+  derive reduceMotion = viewport.prefersReducedMotion
   provide
+    reduceMotion
     savingCard
     platform
     bodySize

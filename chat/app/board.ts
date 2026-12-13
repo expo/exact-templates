@@ -50,19 +50,109 @@ export function playBoard(recipe: string, saved?: string): Board {
   })) };
 }
 
-export function winningLines(size: number, goal: number): number[][] {
+export function winningLines(size: number, goal: number, height = size): number[][] {
   const lines: number[][] = [];
-  for (let y = 0; y < size; y++) {
+  for (let y = 0; y < height; y++) {
     for (let x = 0; x < size; x++) {
       for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [-1, 1]] as const) {
         const end = x + (goal - 1) * dx;
-        if (end >= 0 && end < size && y + (goal - 1) * dy < size) {
+        if (end >= 0 && end < size && y + (goal - 1) * dy < height) {
           lines.push(Array.from({ length: goal }, (_, i) => (y + i * dy) * size + x + i * dx));
         }
       }
     }
   }
   return lines;
+}
+
+const dropLines = winningLines(7, 4, 6);
+const emptyGrid = '.'.repeat(42);
+
+// The original Contract program saves the position before each move.
+// Replay the changes in order so an invalid position cannot float a disc,
+// skip a turn, or let the next player keep playing after a win.
+export function dropBoard(saved?: string): Board {
+  const { board, moves: history, winners, columns } = replay(positions(saved));
+  const done = winners.size > 0 || history.length === 42;
+  const amber = history.length % 2 === (winners.size ? 1 : 0);
+  const status = done && !winners.size ? 'Draw' : (amber ? 'Amber' : 'Mint') + (done ? ' wins' : ' to play');
+  return {
+    solo: false, moves: columns, done, status,
+    rows: Array.from({ length: 6 }, (_, id) => ({
+      id, cells: Array.from({ length: 7 }, (_, column) => {
+        const slot = id * 7 + column;
+        return { id: String(slot), mark: board[slot] === '.' ? '' : board[slot]!, won: winners.has(slot) };
+      }),
+    })),
+  };
+}
+
+export function saveDrops(columns: string): string {
+  const { board, moves } = replay(columns);
+  return JSON.stringify({ board, moves });
+}
+
+function positions(saved?: string): string[] {
+  if (saved && saved.length <= 3500) {
+    try {
+      const game = JSON.parse(saved);
+      if (Array.isArray(game?.moves) && game.moves[0] === emptyGrid && game.moves.length <= 42) {
+        return [...game.moves.slice(1), game.board];
+      }
+    } catch {
+      // Open an empty board when a save cannot be read
+    }
+  }
+  return [];
+}
+
+function replay(input: string | string[]): { board: string; moves: string[]; columns: string; winners: Set<number> } {
+  const moves: string[] = [];
+  const winners = new Set<number>();
+  let board = emptyGrid;
+  let columns = '';
+  for (const step of input.slice(0, 42)) {
+    if (winners.size || typeof step !== 'string') {
+      break;
+    }
+    let column: number;
+    if (typeof input === 'string') {
+      if (!/^[0-6]$/.test(step)) {
+        break;
+      }
+      column = Number(step);
+    } else {
+      const index = Array.from(step).findIndex((cell, i) => cell !== board[i]);
+      if (index < 0 || step.length !== 42) {
+        break;
+      }
+      column = index % 7;
+    }
+    const next = place(board, column, moves.length);
+    if (next === board || (Array.isArray(input) && next !== step)) {
+      break;
+    }
+    columns += column;
+    moves.push(board);
+    board = next;
+    for (const line of dropLines) {
+      if (board[line[0]!] !== '.' && line.every(i => board[i] === board[line[0]!])) {
+        for (const i of line) {
+          winners.add(i);
+        }
+      }
+    }
+  }
+  return { board, moves, columns, winners };
+}
+
+function place(board: string, column: number, turn: number): string {
+  for (let i = column + 35; i >= 0; i -= 7) {
+    if (board[i] === '.') {
+      return board.slice(0, i) + (turn % 2 ? 'B' : 'A') + board.slice(i + 1);
+    }
+  }
+  return board;
 }
 
 // Finish a line, then block a win, then prefer squares shared by open lines.

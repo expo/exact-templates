@@ -26,3 +26,8 @@ const page = `<!doctype html>
 <script type="module">${code}</script>
 <!-- ${license} -->`;
 await writeFile(join(import.meta.dirname, '../../assets/nova.html'), page);
+
+// Match the exact program in a saved message. A revision can change the
+// rules even if the title and the shape of the board stay the same.
+const four = await readFile(join(import.meta.dirname, 'four.contract'), 'utf8');
+await writeFile(join(import.meta.dirname, '../../starters.generated.ts'), `export const dropFourSource = ${JSON.stringify(four.trim())};\n`);

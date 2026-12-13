@@ -2,6 +2,7 @@ import { SnapbackClient, SnapbackHttpError, applyStreamFrame, matchesWordsPrefix
 import type { Answer, Database, Overlay, Result, Sources, Storage } from './app.contract.d.ts';
 import { filterCatalog } from './catalog';
 import { applyCardState } from './blocks';
+import { saveDrops } from './board';
 import { parseFormatting } from './formatting';
 import {
   append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, parseLiveBlocks, present, searchLimit, sending, viewing,
@@ -329,9 +330,11 @@ async function perform([persona, operation, contact, body, reply, replyKey, at, 
         case 'draft':
           settle(await ops.saveDraft({ chat: room, body: body === '' ? null : body, replyKey: null }), 'save the draft');
           return { id: '', error: '' };
-        case 'widget':
-          settle(await ops.saveCardState({ key: `${room}/${body}`, value: reply }), 'keep what you chose');
+        case 'widget': {
+          const [slot, value] = cardEdit(body, reply);
+          settle(await ops.saveCardState({ key: `${room}/${slot}`, value }), 'keep what you chose');
           return { id: body, error: '' };
+        }
         case 'send':
         case 'askAgent': {
           if (body.trim() === '') {
@@ -496,6 +499,12 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
 /** A command's arguments: who, the operation, the conversation, then the operation's own */
 type Press = Parameters<Sources['command']>[0];
 
+// Both the optimistic edit and the saved move use the original design's
+// slot and state so a game can continue on either version of the app.
+function cardEdit(key: string, value: string): [string, string] {
+  return key.startsWith('drop:') ? ['design:' + key.slice(5), saveDrops(value)] : [key, value];
+}
+
 /** The presses that change a message's row: a like (`react`), a vote, a card's choice (`widget`) */
 const rowPresses = new Set(['react', 'votePoll', 'widget']);
 
@@ -509,7 +518,7 @@ function pressed(row: Message, presses: Press[]): Message {
   const cards = new Map<string, string>();
   for (const [, operation, , body, reply, replyKey] of presses) {
     if (operation === 'widget' && body.split(':')[1] === row.id) {
-      cards.set(body, reply);
+      cards.set(...cardEdit(body, reply));
     } else if (body !== row.id) {
       continue;
     } else if (operation === 'react') {

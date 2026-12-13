@@ -698,6 +698,52 @@ test "asking for tic tac toe starts a playable game in the reply"
   expect enabled "square-0"
   expect state recent.rows.length == 3
 
+test "a four in a row request plays in the transcript and keeps the position across a reload"
+  tap "conversation-nova"
+  clock settle
+  type "composer" "Make Connect 4"
+  tap "send"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect tree has "drop-four"
+  expect tree missing "design-view"
+  expect disabled "drop-undo"
+  tap "drop-column-0"
+  clock data
+  expect text "drop-status" == "Mint to play"
+  tap "drop-column-1"
+  clock data
+  tap "drop-column-0"
+  clock data
+  tap "drop-column-1"
+  clock data
+  tap "drop-column-0"
+  clock data
+  tap "drop-column-1"
+  clock data
+  tap "drop-column-0"
+  clock data
+  clock settle
+  expect text "drop-status" == "Amber wins"
+  expect disabled "drop-column-6"
+  expect tree has "win-35"
+  expect tree has "win-14"
+  reload
+  clock data
+  clock settle
+  expect text "drop-status" == "Amber wins"
+  tap "drop-undo"
+  clock data
+  expect text "drop-status" == "Amber to play"
+  expect enabled "drop-column-6"
+  tap "drop-restart"
+  clock data
+  expect disabled "drop-undo"
+  expect state recent.rows.length == 3
+
 test "Nova's arcade shows steering controls during play and hides them on pause"
   tap "conversation-nova"
   clock settle
