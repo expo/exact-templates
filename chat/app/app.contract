@@ -175,7 +175,7 @@ component ExactChat
   // then (`typingLapse`)
   resource typers = loadTyping(persona, openId) with live.presence, typingTick as shape Typers else empty() transient
   // Live and durable agentic chat state (streaming draft, active run, steps, pending approvals, memory)
-  resource agentState = loadAgentState(persona, openId) with feed.durable, live.streams as shape AgentState else empty() transient
+  resource agentState = loadAgentState(persona, openId) with feed.durable, live.streams, newestTheirs as shape AgentState else empty() transient
   resource replies = loadReplies(persona, openId, threadRoot) when threadRoot != "" as shape Replies else empty() transient
   derive replyRows = replies.rows
   mutation changed as shape Change queue refreshes inbox, moreThreads, recent, window, peekRows, matches, agentState, replies then afterChange
@@ -257,7 +257,7 @@ component ExactChat
   // The step Nova is on (making a poll), beside its dots while it answers;
   // its thinking and writing show as themselves, in the disclosure and the card
   derive agentStatus = agentState.streamStatus == "tool_use" ? agentState.streamLabel : ""
-  derive streamShown = liveKey != "" and flying == "" and not loaded.map(m => m.id).includes(liveKey)
+  derive streamShown = liveKey != "" and atEnd and flying == "" and not loaded.map(m => m.id).includes(liveKey)
   derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
   derive typingRow = typing and streamRow.length == 0 ? [Message(id="typing", body="", mine=false, at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
   // While a send flies, what came after it waits until the flight ends, its

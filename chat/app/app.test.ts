@@ -250,7 +250,9 @@ describe('a conversation', () => {
 describe('the agent', () => {
   test('a message to Nova runs it, and its reply and run show, with its draft while it writes', async () => {
     const mock = await startMockOpenAI({ port: 0, delayMs: 20 });
-    process.env.AGENT_BASE_URL = mock.v1Url;
+    const provider = { AGENT_BASE_URL: mock.v1Url, AGENT_MODEL: 'mock-gpt-5-thinking', AGENT_API_KEY: '' };
+    const previous = Object.keys(provider).map((key): [string, string | undefined] => [key, process.env[key]]);
+    Object.assign(process.env, provider);
     const agent = startAgent({ service: dev.service, projectDir: backend, waitMs: 200, onError: () => {} });
     try {
       const { ask } = await launch();
@@ -261,7 +263,7 @@ describe('the agent', () => {
       let reply;
       for (let durable = 1; reply === undefined; durable++) {
         await ask('changes', ['sam', durable]);
-        const state = await ask('loadAgentState', ['sam', 'nova', durable, 0]);
+        const state = await ask('loadAgentState', ['sam', 'nova', durable, 0, 'seed-1']);
         if (state.streaming) {
           drafts.push(state.streamStatus);
         }
@@ -269,12 +271,23 @@ describe('the agent', () => {
       }
       expect([reply.mine, reply.agentRun, reply.blocks.length > 0, reply.model]).toEqual([false, 'ask-1.run', true, 'mock-gpt-5-thinking']);
       expect((await ask('loadTranscript', ['sam', 'nova', '', '', '', 0])).rows.find((m: any) => m.id === 'ask-1').receipt).toBe('Read');
-      const state = await ask('loadAgentState', ['sam', 'nova', 0, 0]);
+      // Let the stream clear and the store sync before the transcript gets
+      // the saved reply. The same row survives both events.
+      const pending = await ask('loadAgentState', ['sam', 'nova', 0, 0, 'seed-1']);
+      expect([pending.streamKey, pending.streaming]).toEqual([reply.id, false]);
+      const state = await ask('loadAgentState', ['sam', 'nova', 0, 0, reply.id]);
+      expect(state.streamKey).toBe('');
       expect([state.streaming, state.runs[0].id, state.runs[0].status, state.mode]).toEqual([false, 'ask-1.run', 'completed', 'always']);
     } finally {
       await agent.stop();
       await mock.close();
-      delete process.env.AGENT_BASE_URL;
+      for (const [key, value] of previous) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
     }
   }, 20_000);
 });

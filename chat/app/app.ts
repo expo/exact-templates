@@ -166,7 +166,7 @@ const sources: Sources = {
     return { people: typists.map((entry): string => contactName(session, entry.account_id)), answer: typingAnswers };
   },
 
-  loadAgentState: async ([persona, contact, durable], _store, storage): Promise<Result<'loadAgentState'>> => {
+  loadAgentState: async ([persona, contact, durable, , newestTheirs], _store, storage): Promise<Result<'loadAgentState'>> => {
     if (contact === '') {
       return emptyAgentState();
     }
@@ -190,20 +190,31 @@ const sources: Sources = {
     const config = read.agentConfig(room)[0];
     const memory = read.agentMemory(room).map((row): AgentMemoryInfo => ({ key: row._key, value: row.value, updatedBy: contactName(session, row.updated_by), updatedAt: row.updated_at }));
     const finished = (status: string): boolean => status === 'completed' || status === 'cancelled' || status === 'failed';
-    // The draft of a run still going, kept until its answer is saved, so the live row holds its place until the saved
-    // message takes it; a run stopped or failed leaves no answer to wait for
+    // The worker clears the stream in the same transaction that saves its
+    // reply. The stream event, local sync and rendered transcript can each
+    // arrive first. Keep the visible draft until its replacement is on screen.
     const partition = partitionKey(room);
-    const saved = new Set(read.messages(room).map((row): string => row._key));
-    const entry = Object.values(getPartitionStreams<Draft>(liveState(persona, partition).streams, partition)).find((item): boolean => {
+    const live = liveState(persona, partition);
+    const streams = Object.values(getPartitionStreams<Draft>(live.streams, partition));
+    const messages = live.shown || streams.length > 0 ? read.messages(room) : [];
+    const saved = new Map(messages.map((row): [string, number] => [row._key, row.ordinal]));
+    const current = streams.find((item): boolean => {
       const status = runs.find((run): boolean => run.id === item.key)?.status ?? '';
       return item.messageKey ? !saved.has(item.messageKey) && status !== 'cancelled' && status !== 'failed' : !item.done && !finished(status);
     });
+    const pending = live.shown;
+    const run = pending && runs.find((item): boolean => item.id === pending.key);
+    const waitingForReply = pending?.messageKey && run && run.status !== 'awaiting_approval' && (
+      !finished(run.status) || (run.status === 'completed' && (saved.get(pending.messageKey) ?? 0) > (saved.get(newestTheirs) ?? 0))
+    );
+    const entry = current ?? (waitingForReply ? pending : undefined);
+    live.shown = entry;
     const draft = entry?.payload;
     const active = runs.find((run): boolean => !finished(run.status)) ?? runs[0];
     const waiting = runs.flatMap((run) => run.steps).find((step): boolean => step.kind === 'approval' && step.status === 'waiting');
     const state: AgentState = {
       contact,
-      streaming: draft !== undefined,
+      streaming: current !== undefined,
       streamStatus: draft?.status ?? '',
       streamLabel: draft?.label ?? '',
       streamThinking: draft?.thinking ?? '',
@@ -815,7 +826,9 @@ function messagesOf(session: Session, room: string, history: RoomHistory, rows: 
       agentRun: row.agent_run ?? '',
       blocks: cards.size > 0 && formatting.blocks.length > 0 ? applyCardState(formatting.blocks, row._key, cards) : formatting.blocks,
       thinking: formatting.thinking, thinkingMs: formatting.thinkingMs, model: formatting.model, steps: formatting.steps,
-      followups: formatting.followups,
+      // A card with its own next step needs no generic starter prompts.
+      followups: formatting.blocks.some((block): boolean => block.lines.some((line): boolean =>
+        line.leaves.some((part): boolean => part.kind === 'button' && part.template !== ''))) ? [] : formatting.followups,
       liked: reactions.some((item): boolean => item.message === row._key && item.account === session.me && (item.kind === 'love' || item.kind === 'like')),
       pollQuestion: poll?.question ?? formatting.pollQuestion, pollClosed: poll?.closed ?? formatting.pollClosed, pollMultiple: poll?.multiple ?? false,
       pollTotalVotes: poll === undefined ? formatting.pollTotalVotes : pollVotes.length, pollChoices,
@@ -915,7 +928,12 @@ function settle(outcome: ActionOutcome, what: string): ActionOutcome {
 type Draft = { status?: string; label?: string; thinking?: string; body?: string; startedAt?: number };
 
 /** A room's live stream for a person: the agent's drafts in it, and how many times it has told of presence and drafts */
-type LiveState = { streams: StreamSessionState; presence: number; drafts: number };
+type LiveState = {
+  streams: StreamSessionState;
+  presence: number;
+  drafts: number;
+  shown?: { key: string; messageKey: string | null; payload: Draft };
+};
 
 const lives = new Map<string, LiveState>();
 
