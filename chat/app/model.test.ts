@@ -3,8 +3,9 @@
 // parse that never returns fails its case in 2 s rather than hanging the run.
 
 import { describe, expect, test } from 'bun:test';
+import { parseBlocks } from './blocks.ts';
 import { parseFormatting } from './formatting.ts';
-import { append, matched, parseLiveBlocks, present, snippet, type SavedMessage } from './model.ts';
+import { append, matched, parseLiveBlocks, present, snippet, streamText, type SavedMessage } from './model.ts';
 
 const model = new URL('./model.ts', import.meta.url).pathname;
 
@@ -15,10 +16,51 @@ describe('a streamed draft', () => {
   });
 
   test('cut anywhere, or holding a line no block takes, still parses, and a reminder becomes its card', () => {
-    expect(parsed('> [!ti')).toEqual([['paragraph', '> [!ti']]);
+    expect(parsed('> [!ti')).toEqual([]);
     expect(parsed('> [!note] Heads up')).toEqual([['paragraph', '> [!note] Heads up']]);
     expect(parsed('```py title=x\nprint(1)\n```')).toEqual([['code', 'print(1)']]);
     expect(parsed('Plan:\n> [!reminder|key=water|mins=15] Bring water\n> Fill them tonight')).toEqual([['paragraph', 'Plan:'], ['card', '']]);
+  });
+
+  test('shows each word once while the Markdown around it is incomplete', (): void => {
+    const intro = '### Options\n';
+    const list = '- **Polls and reminders** with `time`';
+    const expected = 'Polls and reminders with time';
+    let visible = '';
+    for (let i = 0; i <= list.length; i++) {
+      const blocks = parseLiveBlocks(intro + list.slice(0, i));
+      expect(blocks[0]?.text).toBe('Options');
+      const next = blocks[1]?.items[0]?.text ?? '';
+      expect(next.startsWith(visible) && expected.startsWith(next)).toBe(true);
+      visible = next;
+    }
+    expect(visible).toBe(expected);
+    expect(parseLiveBlocks('1. Run\n2. ')[0]?.items.length).toBe(1);
+    expect(parseLiveBlocks('Try __this_')[0]?.text).toBe('Try this');
+    expect(parseLiveBlocks('```md\n- **Polls')[0]?.text).toBe('- **Polls');
+    expect(parseBlocks('Try **this')[0]?.text).toBe('Try **this');
+  });
+
+  test('keeps overlapping additions separate without replaying older words', (): void => {
+    const first = streamText('🌳');
+    expect(streamText('🌳', first)).toBe(first);
+    const second = streamText('🌳 **Tree', first);
+    const third = streamText('🌳 **Tree**\n- 葉', second);
+    expect(third.runs).toEqual([
+      { id: 'b-0', start: 0, end: 2 },
+      { id: 'b-0', start: 2, end: 7 },
+      { id: 'b-1-i0', start: 0, end: 1 },
+    ]);
+    expect(streamText('Revised', third).runs).toEqual([]);
+    expect(streamText('Revised').runs).toEqual([{ id: 'b-0', start: 0, end: 7 }]);
+    let draft = first;
+    for (const word of 'the quick brown fox jumps over the lazy dog'.split(' ')) {
+      draft = streamText(draft.markdown + ' ' + word, draft);
+    }
+    const text = draft.blocks[0]!.text;
+    expect(draft.runs[0]!.start).toBeGreaterThan(0);
+    const prefix = text.slice(0, draft.runs[0]!.start);
+    expect(prefix + draft.runs.map((run): string => text.slice(run.start, run.end)).join('')).toBe(draft.markdown);
   });
 
   test('a next step never appears as code or a card while the answer streams', (): void => {

@@ -1,4 +1,4 @@
-use Message, Page, BoardRow, RichBlock, CatalogItem, AgentState, Ink, Secondary, appear, dot from "./types.contract"
+use Message, Page, BoardRow, RichBlock, StreamRun, CatalogItem, AgentState, Ink, Secondary, appear, dot from "./types.contract"
 use stampDay from "./bubble.contract"
 use RowText from "exact:content"
 use getBattery, connection, powerState, BatteryManager, NetworkInformation, PowerState from "@exact/device"
@@ -363,6 +363,22 @@ component Arcade
         button appearance="none" press=toggle disabled=live aria-label=(playing ? "Pause" : (paused ? "Resume" : (finished ? "Replay" : "Play"))) testId=(playing ? "arcade-pause" : "arcade-play") class=Direction background-color="arcade.accent"
           text (playing ? "Ⅱ" : (paused ? "Resume" : (finished ? "Replay" : "Play"))) font="-exact-subheadline" font-weight=700 color="arcade.label"
 
+keyframes replyInk
+  from opacity=0.58
+
+// Paint every update immediately in the same paragraph. Only new runs gain contrast.
+component ReplyText
+  props
+    value: string
+    font: string
+    runs: StreamRun[]
+  derive prefix = match runs.at(0) { case some(run) => run.start, case none => value.length }
+  view
+    text font=font class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+      text value.slice(0, prefix)
+      for run in runs key=run.start
+        text value.slice(run.start, run.end) animation="replyInk 165ms ease-out"
+
 // An answer's blocks (`blocks.ts`): Markdown's, drawn as the platform draws
 // text, lists, tables and code, and cards the agent composes from parts,
 // mixed as the answer needs. A part a person sets (a check, a choice, a
@@ -375,6 +391,7 @@ component RichContent
   props
     messageId: string
     blocks: RichBlock[]
+    runs: StreamRun[]
     copyCode: action
     sendPrompt: action
     widgetUpdate: action
@@ -405,10 +422,11 @@ component RichContent
   view
     column gap=10 min-width=0
       for block in blocks key=block.id
-        if block.kind == "heading"
-          text block.text font="-exact-headline" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
-        else if block.kind == "paragraph"
-          text block.text font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+        if block.kind == "heading" or block.kind == "paragraph"
+          if runs.length > 0
+            ReplyText(value=block.text, font=(block.kind == "heading" ? "-exact-headline" : "-exact-body"), runs=runs.filter(run => run.id == block.id))
+          else
+            text block.text font=(block.kind == "heading" ? "-exact-headline" : "-exact-body") class=Ink white-space="pre-wrap" overflow-wrap="break-word"
         else if block.kind == "code"
           column testId="rich-code" border-radius=12 overflow="hidden" background-color="light-dark(#1b1e24, #121418)" border="1px solid light-dark(#2c313b, #282c34)"
             row align-items="center" justify-content="space-between" padding="6px 10px" background-color="light-dark(#242832, #1a1d24)"
@@ -546,7 +564,11 @@ component RichContent
             for item, i in block.items key=item.id
               row gap=8 align-items="flex-start"
                 text (block.kind == "ordered" ? `${i + 1}.` : "•") font="-exact-subheadline" font-variant-numeric="tabular-nums" class=AgentDetail aria-hidden=true
-                text item.text font="-exact-subheadline" class=Ink flex=1 min-width=0 white-space="pre-wrap" overflow-wrap="break-word"
+                if runs.length > 0
+                  column flex=1 min-width=0
+                    ReplyText(value=item.text, font="-exact-subheadline", runs=runs.filter(run => run.id == item.id))
+                else
+                  text item.text font="-exact-subheadline" class=Ink flex=1 min-width=0 white-space="pre-wrap" overflow-wrap="break-word"
         else if block.kind == "table"
           column testId="rich-table" overflow="hidden" class=CardSurface
             if block.title != ""
@@ -612,6 +634,7 @@ component AgentMessageRow
     utcOffset: number
     reduced: bool
     arriving: bool
+    runs: StreamRun[]
     // Nova is still answering, and what it is doing when that is more than
     // thinking or writing (a step, such as making a poll)
     live: bool
@@ -685,10 +708,10 @@ component AgentMessageRow
         if hasAnswer
           column testId=`agent-body-${message.id}` min-width=0 gap=8
             if message.blocks.length > 0
-              RichContent(messageId=(live ? "" : message.id), blocks=message.blocks, copyCode=copyCode, copied=copied, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
+              RichContent(messageId=(live ? "" : message.id), blocks=message.blocks, runs=runs, copyCode=copyCode, copied=copied, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
             else
               text message.body testId=`incoming-text-bubble-${message.id}` font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
-        column testId=`agent-footer-${message.id}` gap=6 flex-shrink=0
+        column testId=`agent-footer-${message.id}` gap=6 flex-shrink=0 animation=(arriving and not live and not reduced and not standaloneCard ? "appear 150ms ease-out" : "none")
           row testId=(live ? "agent-live-status" : `agent-actions-${message.id}`) align-items="center" gap=6 height="1.75rem" flex-wrap="nowrap" flex-shrink=0
             if live and not hasAnswer
               row align-items="center" gap=6 min-width=0 padding-left=6

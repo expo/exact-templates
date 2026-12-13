@@ -234,6 +234,11 @@ shape AgentMemoryInfo
   key: string
   value: string
 
+shape StreamRun
+  id: string
+  start: number
+  end: number
+
 shape AgentState
   contact: string
   streaming: bool
@@ -245,6 +250,7 @@ shape AgentState
   // its first frame, so the saved message takes the same row
   streamKey: string
   streamBlocks: RichBlock[]
+  streamRuns: StreamRun[]
   activeRunId: string
   activeStatus: string
   triggerMessage: string

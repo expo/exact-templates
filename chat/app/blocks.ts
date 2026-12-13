@@ -43,8 +43,13 @@ export interface Citation {
  * The blocks of an answer's Markdown, with its sources last. An unfinished one, as it streams in, reads as far as it
  * goes: a fence still open is code so far, and a card shows once its fence closes.
  */
-export function parseBlocks(markdown: string, citations: Citation[] = []): RichBlock[] {
+export function parseBlocks(markdown: string, citations: Citation[] = [], mode: 'saved' | 'draft' = 'saved'): RichBlock[] {
   const lines = String(markdown ?? '').replace(/\r\n/g, '\n').split('\n');
+  const last = lines.length - 1;
+  const tail = lines[last]!;
+  if (mode === 'draft') {
+    lines[last] = draftLine(tail);
+  }
   const blocks: RichBlock[] = [];
   const push = (kind: string, fields: Partial<RichBlock>): void => {
     blocks.push(block(`b-${blocks.length}`, kind, fields));
@@ -62,7 +67,8 @@ export function parseBlocks(markdown: string, citations: Citation[] = []): RichB
     if (fence) {
       const body: string[] = [];
       for (i += 1; i < lines.length && !/^```\s*$/.test(lines[i]!.trim()); i += 1) {
-        body.push(lines[i]!);
+        // Keep literal Markdown in a code sample
+        body.push(i === last ? tail : lines[i]!);
       }
       const closed = i < lines.length;
       if (closed) {
@@ -538,6 +544,22 @@ const checkItem = /^[-*]\s+\[[ xX]\]\s+/;
 const listItem = /^(?:[-*•]|\d+[.)])\s+/;
 const tableStarts = (lines: string[], i: number): boolean => lines[i]!.trim().startsWith('|') && i + 1 < lines.length && /^\|[\s:-]+\|/.test(lines[i + 1]!.trim());
 const cells = (line: string): string[] => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c): string => c.trim());
+
+// A draft can end between the two stars of a marker. Show its words as
+// they arrive without moving them when the closing marker arrives.
+function draftLine(line: string): string {
+  if (line.trimStart().startsWith('```')) {
+    return line;
+  }
+  const text = line
+    .replace(/(^|\s)\*\*([^*]*)\*?$/, '$1$2')
+    .replace(/(^|\s)__([^_]*)_?$/, '$1$2')
+    .replace(/(^|\s)`([^`]*)$/, '$1$2')
+    .replace(/\s\*$/, '');
+  const marker = /^(?:#{1,3}|[-*•]|\d+[.)]|[-*]\s+\[[ xX]?\]?|>\s*(?:\[(?:![^\]]*)?)?)$/;
+  return marker.test(text.trim()) ? '' : text;
+}
+
 const stripInline = (s: string): string => s.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1').replace(/`([^`]+)`/g, '$1');
 const text = (value: unknown, max: number): string => (typeof value === 'string' ? value : (typeof value === 'number' ? String(value) : '')).slice(0, max);
 const number = (value: unknown, fallback: number): number => (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? fallback : Number(value));

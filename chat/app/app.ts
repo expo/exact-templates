@@ -6,9 +6,9 @@ import { saveDrops } from './board';
 import { parseFormatting } from './formatting';
 import { peekMessage, summary } from './preview';
 import {
-  append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, parseLiveBlocks, present, searchLimit, sending, viewing,
+  append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, present, searchLimit, sending, streamText, viewing,
   windowOf, type AgentMemoryInfo, type AgentState, type Found, type Person, type PollChoiceInfo,
-  type Message, type Replies, type SavedMessage, type Thread, type Window,
+  type Message, type Replies, type SavedMessage, type StreamText, type Thread, type Window,
 } from './model';
 import { ExactPort, portSchema } from './port';
 import { COMPILED_MANIFEST, createTypedApi, partitions } from './server.generated';
@@ -167,6 +167,8 @@ const sources: Sources = {
     const entry = current ?? (waitingForReply ? pending : undefined);
     live.shown = entry;
     const draft = entry?.payload;
+    const continuing = entry?.key === pending?.key && entry?.messageKey === pending?.messageKey;
+    live.text = draft?.body ? streamText(draft.body, continuing ? live.text : undefined) : undefined;
     const active = runs.find((run): boolean => !finished(run.status)) ?? runs[0];
     // The server pauses a run and saves its approval step in one transaction.
     const paused = runs.find((run): boolean => run.status === 'awaiting_approval');
@@ -180,7 +182,8 @@ const sources: Sources = {
       streamThinking: draft?.thinking ?? '',
       streamBody: draft?.body ?? '',
       streamKey: entry?.messageKey ?? '',
-      streamBlocks: draft?.body ? parseLiveBlocks(draft.body) : [],
+      streamBlocks: live.text?.blocks ?? [],
+      streamRuns: live.text?.runs ?? [],
       activeRunId: active?._key ?? '',
       activeStatus: active?.status ?? '',
       triggerMessage: active?.trigger_message ?? '',
@@ -908,6 +911,7 @@ type LiveState = {
   streams: StreamSessionState;
   presence: number;
   drafts: number;
+  text?: StreamText;
   shown?: { key: string; messageKey: string | null; payload: Draft };
 };
 

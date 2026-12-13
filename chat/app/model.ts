@@ -246,6 +246,7 @@ export interface AgentState {
   /** The key Nova's answer will be saved under, which its live row takes from its first frame */
   streamKey: string;
   streamBlocks: RichBlock[];
+  streamRuns: StreamRun[];
   activeRunId: string;
   activeStatus: string;
   triggerMessage: string;
@@ -271,7 +272,7 @@ export function emptyThread(id = ''): Thread {
 export function emptyAgentState(contact = ''): AgentState {
   return {
     contact, streaming: false, streamStatus: '', streamLabel: '', streamThinking: '', streamBody: '',
-    streamBlocks: [], streamKey: '',
+    streamBlocks: [], streamRuns: [], streamKey: '',
     activeRunId: '', activeStatus: '', triggerMessage: '',
     pendingStepId: '', pendingLabel: '',
     enabled: true, mode: 'mention', requireApproval: false, canAdd: false,
@@ -428,16 +429,53 @@ export function sending(id: string, body: string, at: number, reply = ''): Saved
   };
 }
 
-/** An answer's blocks as it streams in (`parseBlocks`), read again only when its text changed */
-let lastLiveMd = '';
-let lastLiveBlocks: RichBlock[] = [];
+interface StreamRun {
+  id: string;
+  start: number;
+  end: number;
+}
+
+export interface StreamText {
+  markdown: string;
+  blocks: RichBlock[];
+  runs: StreamRun[];
+}
+
+/** Keep the last few additions separately so overlapping fades finish independently.
+ * The rest of the reply draws at full contrast, including any text the parser revised. */
+export function streamText(markdown: string, previous?: StreamText): StreamText {
+  if (previous?.markdown === markdown) {
+    return previous;
+  }
+  const blocks = parseLiveBlocks(markdown);
+  const runs: StreamRun[] = [];
+  function extend(id: string, text: string, before = ''): void {
+    if (!text.startsWith(before)) {
+      return;
+    }
+    if (previous && before) {
+      runs.push(...previous.runs.filter((run): boolean => run.id === id));
+    }
+    if (text.length > before.length) {
+      runs.push({ id, start: before.length, end: text.length });
+    }
+  }
+  for (const [index, block] of blocks.entries()) {
+    const old = previous?.blocks[index];
+    const prior = old?.kind === block.kind && old.id === block.id ? old : undefined;
+    if (block.kind === 'heading' || block.kind === 'paragraph') {
+      extend(block.id, block.text, prior?.text);
+    } else if (block.kind === 'list' || block.kind === 'ordered') {
+      for (const [i, item] of block.items.entries()) {
+        extend(item.id, item.text, prior?.items[i]?.text);
+      }
+    }
+  }
+  return { markdown, blocks, runs: runs.slice(-6) };
+}
 
 export function parseLiveBlocks(markdown: string): RichBlock[] {
-  if (markdown !== lastLiveMd) {
-    lastLiveMd = markdown;
-    // A partial fence opener can otherwise flash as inline text or empty code.
-    const visible = markdown.replace(/(?:^|\n)[ \t]*`{1,2}$/, '');
-    lastLiveBlocks = parseBlocks(visible).filter((block): boolean => block.kind !== 'nextStep');
-  }
-  return lastLiveBlocks;
+  // An incomplete fence can flash as inline text or a blank line of code.
+  const visible = markdown.replace(/(?:^|\n)[ \t]*`{1,2}$/, '');
+  return parseBlocks(visible, [], 'draft').filter((block): boolean => block.kind !== 'nextStep');
 }
