@@ -10,7 +10,7 @@ component App
   view
     column gap=10
       text "Bundles" font-size=22 font-weight=700
-      text `${total} items` font-size=28
+      text `${total} items` font-size=28 user-select="text"
       text `Packs · ${a}`
       input type="range" min=1 max=50 step=1 value=a input=setA aria-label="Packs"
       text `Items per pack · ${b}`

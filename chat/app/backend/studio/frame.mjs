@@ -59,6 +59,11 @@ function build(node, depth) {
       element.dataset[name] = value;
     }
   }
+  // Contract emits user-select as an inline style. The class also sets
+  // WebKit's prefixed spelling in views that require it.
+  if (element.style.userSelect === 'text') {
+    element.classList.add('selectable');
+  }
   for (const child of node.childNodes) {
     element.append(build(child, depth + 1));
   }

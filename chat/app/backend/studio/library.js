@@ -46,8 +46,8 @@ function title(value) {
   }
 }
 
-function text(value) {
-  html('<p>' + escape(value) + '</p>');
+function text(value, selectable = false) {
+  html((selectable === true ? '<p class="selectable">' : '<p>') + escape(value) + '</p>');
 }
 
 function metric(value, label = '') {

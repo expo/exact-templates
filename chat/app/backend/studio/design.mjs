@@ -6,8 +6,11 @@ import quantities from './quantities.txt' with { type: 'text' };
 import blank from './blank.txt' with { type: 'text' };
 import instructions from './instructions.txt' with { type: 'text' };
 
+const selection = 'Use only Contract syntax. To let someone select and copy a result, add user-select="text" on its text line. All other text stays unselectable. Never use HTML, clipboard APIs or contenteditable.';
+
 export const designPrompt = [
   'A ui fence can also contain {"title":"…","program":"…"} instead of lines. Use this whenever a task needs its own behavior, layout, game or drawing. Write Exact Contract code in program, starting with component App. Adapt any example or build your own. Keep the program below 3600 characters.',
+  selection,
   blank.trim(),
 ].join('\n');
 
@@ -66,7 +69,7 @@ export async function generateDesign(requested, generate, signal, rejected = () 
   let useScript = Boolean(example && !contract);
   for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
     const guide = useScript ? instructions + (example ? '\nExample to edit:\n' + example : '')
-      : reference || (numeric ? quantities : blank);
+      : selection + '\n' + (reference || (numeric ? quantities : blank));
     let result = '';
     await generate({ presentation: 'design', instructions: guide, history: [], prompt: request, short: false }, signal, value => {
       if (typeof value === 'string') {
