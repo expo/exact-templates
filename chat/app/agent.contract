@@ -100,6 +100,75 @@ style AgentSecondaryBtn
 style CardSurface
   border-radius=12 background-color="light-dark(#ffffff, #171920)" border="1px solid -exact-separator"
 
+// Keep the exchange inside the card. Only the reader's own card state
+// changes, even if one of the messages looks like a command for Nova.
+component ChatPreview
+  props
+    block: RichBlock
+    messageId: string
+    widgetUpdate: action
+  state first = true
+  state expanded = false
+  state draft = ""
+  derive active = first ? "a" : "b"
+  derive speakers = block.rows.slice(0, 2)
+  derive author = match speakers.at(first ? 0 : 1) { case some(person) => person.key, case none => "" }
+  derive other = match speakers.at(first ? 1 : 0) { case some(person) => person.key, case none => "" }
+  derive color = block.tone == "success" ? "light-dark(#087558, #08775f)" : (block.tone == "warning" ? "light-dark(#ad4716, #ae471e)" : (block.tone == "info" ? "light-dark(#0865cb, #1764c5)" : "light-dark(#6847cf, #7150cf)"))
+  derive writable = messageId != ""
+  derive enabled = writable and draft.trim() != "" and draft.length <= 120 and not draft.includes("\n")
+  derive storageKey = `chat:${messageId}:${block.id}`
+  action switchSides
+    first = not first
+  action write(value: string)
+    draft = value
+  action post
+    if enabled
+      // A letter identifies the speaker of each single-line message.
+      // Keep the latest eight additions within the card's storage budget.
+      let previous = block.rows.slice(2).slice(-7).map(r => `${r.id.slice(0, 1)}${r.value}`)
+      widgetUpdate(storageKey, previous.concat([`${active}${draft.trim()}`]).join("\n"))
+      draft = ""
+      expanded = false
+  action reset
+    if writable
+      widgetUpdate(storageKey, "-")
+      expanded = false
+      draft = ""
+      first = true
+  action history
+    expanded = not expanded
+  view
+    column testId="chat-preview" gap=6 min-width=0
+      row align-items="center" gap=8
+        text block.title font="-exact-headline" font-weight=700 class=Ink flex=1 min-width=0 line-clamp=1
+        if block.rows.length > 2
+          button appearance="none" press=reset testId="preview-reset" aria-label="Reset chat preview" min-height=22 -exact-hit-slop="10px 4px"
+            text "Reset" font="-exact-footnote" color="-exact-system-blue"
+        else
+          text "Preview" font="-exact-footnote" class=AgentDetail
+      column gap=6 min-width=0
+        if block.rows.length > 4
+          if block.rows.length == 10
+            text "Keeps your last 8 messages" font="-exact-caption1" class=AgentDetail text-align="center"
+          button appearance="none" press=history testId="preview-history" align-self="center" min-height=32
+            text (expanded ? "Show recent" : "Earlier messages") font="-exact-footnote" class=AgentDetail
+        for line in (expanded ? block.rows : block.rows.slice(-4)) key=line.id
+          row justify-content=(line.id.startsWith(active) ? "flex-end" : "flex-start")
+            box display="flex" max-width="85%" padding="6px 12px" border-radius=17 background-color=(line.id.startsWith(active) ? color : "light-dark(#ffffff, #353944)")
+              text line.value testId=`preview-message-${line.id}` aria-label=`${line.key}, ${line.value}` font="-exact-subheadline" overflow-wrap="break-word" color=(line.id.startsWith(active) ? "light-dark(#ffffff, #ffffff)" : "light-dark(#13151b, #ffffff)")
+      row align-items="center" gap=6 padding-left=5 padding-right=2 min-height=44 border-radius=22 background-color="light-dark(#ffffff, #353944)"
+        button appearance="none" press=switchSides retainFocus=true testId="preview-switch" aria-label=`Writing as ${author}. Switch to ${other}` display="flex" align-items="center" justify-content="center" min-height=44 max-width="39%"
+          row gap=5 padding="7px 10px" border-radius=18 background-color=color align-items="center" min-width=0 max-width="100%"
+            svg width=15 height=15 viewBox="0 0 18 18" aria-hidden=true flex-shrink=0
+              path d="M 2 6 H 16 L 12 2 M 16 12 H 2 L 6 16" stroke="#ffffff" stroke-width=1.7 fill="none" stroke-linecap="round" stroke-linejoin="round"
+            text author font="-exact-footnote" font-weight=600 color="light-dark(#ffffff, #ffffff)" line-clamp=1 min-width=0
+        input appearance="none" value=draft input=write submit=post maxlength=120 placeholder=`Message ${other}` aria-label=`Preview message as ${author}` testId="preview-input" disabled=(not writable) min-height=40 flex=1 min-width=0 font="-exact-subheadline" class=Ink
+        button appearance="none" press=post retainFocus=true disabled=(not enabled) testId="preview-send" aria-label="Send in preview" display="flex" width=44 height=44 align-items="center" justify-content="center"
+          box width=32 height=32 border-radius=16 display="flex" align-items="center" justify-content="center" background-color=(enabled ? color : "light-dark(#dde0e8, #535762)")
+            svg width=16 height=18 viewBox="0 0 18 20" aria-hidden=true
+              path d="M 9 17 L 9 2 M 3.5 7.5 L 9 2 L 14.5 7.5" fill="none" stroke="#ffffff" stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
+
 style Direction
   display="flex" align-items="center" justify-content="center" flex=1 min-width=0 min-height=44 background-color="arcade.control" border-radius=13
 
@@ -228,6 +297,8 @@ component RichContent
                 text block.title font="-exact-footnote" font-weight=600 class=Ink
               if block.text != ""
                 text block.text font="-exact-footnote" class=AgentDetail white-space="pre-wrap" overflow-wrap="break-word"
+        else if block.kind == "card" and block.text == "chat"
+          ChatPreview(block=block, messageId=messageId, widgetUpdate=widgetUpdate)
         else if block.kind == "card" and block.text != ""
           Arcade(spec=block.text, title=block.title, live=(messageId == ""), sendPrompt=sendPrompt)
         else if block.kind == "card"

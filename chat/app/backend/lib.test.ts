@@ -204,6 +204,38 @@ describe('the model client', () => {
     }
   });
 
+  test('a request for a chat app produces a conversation with two roles, separate from the reader’s own messages', async (): Promise<void> => {
+    const design = { title: 'Park Loop', first: 'Lia', second: 'Nico', opening: 'Ride at dawn?', reply: 'I’ll bring coffee.', color: 'blue' };
+    const apple = await startAppleModel({
+      port: 0,
+      generate(input: { presentation: string }, _signal: AbortSignal, send: (value: { card: string } | string) => void): void {
+        send(input.presentation === 'chat' ? { card: JSON.stringify(design) } : 'Ordinary reply');
+      },
+    });
+    try {
+      const overrides = { baseUrl: apple.v1Url, model: 'apple-foundation' };
+      for (const prompt of ['Make a chat app', 'Build a green messaging app for Lia and Nico to plan a ride']) {
+        const reply = await ask(prompt, { overrides }).turn;
+        expect(reply.toolCalls).toBeUndefined();
+        const blocks = parseRichBlocks(reply.text);
+        const saved = JSON.parse(JSON.stringify(buildFormattingPayload({ blocks })));
+        const card = readBlock(saved.blocks[0], 0);
+        expect(card.text).toBe('chat');
+        expect(card.tone).toBe(prompt.includes('green') ? 'success' : 'info');
+        expect(toPlainText(reply.text)).toBe('Park Loop\nLia: Ride at dawn?\nNico: I’ll bring coffee.');
+        const mine = applyCardState([card], 'sample', new Map([['chat:sample:b-0', 'aMeet at six\nbYes!']]));
+        expect(mine[0]!.rows.slice(2).map((row): string[] => [row.key, row.value])).toEqual([['Lia', 'Meet at six'], ['Nico', 'Yes!']]);
+        expect(applyCardState(mine, 'sample', new Map([['chat:sample:b-0', '-']]))).toEqual([card]);
+        expect(applyCardState([card], 'other', new Map([['chat:sample:b-0', 'aHi']]))).toEqual([card]);
+      }
+      for (const prompt of ['How do I build a chat app?', 'Show me code for a chat app', 'Write a plan to build a messaging app', 'Make a checklist for a chat app']) {
+        expect((await ask(prompt, { overrides }).turn).text).toBe('Ordinary reply');
+      }
+    } finally {
+      await apple.close();
+    }
+  });
+
   test('Nova saves a playable course, including the requested difficulty and sky, without exposing it in the spoken reply', async (): Promise<void> => {
     const design = { title: 'Prism Run', game: 'flight', sky: 'sunset', difficulty: 'easy', course: ['weave', 'left', 'right'] };
     const apple = await startAppleModel({

@@ -2,6 +2,7 @@
 // or a rich Markdown reply (from `catalog.mjs` for the catalog's examples). `server.mjs` serves it.
 
 import { gameCard, gamePrompt } from '../arcade.mjs';
+import { chatPreview, wantsChatPreview } from '../chat-preview.mjs';
 import { TOOL_DEFS, phrases } from '../workers/lib/tools.mjs';
 import { button, card, check, choice, code, divider, mark, matchCatalogExample, meter, metric, number } from './catalog.mjs';
 
@@ -61,6 +62,9 @@ export function planCompletion({ messages = [], tools = [], model = DEFAULT_MODE
     });
   }
 
+  if (wantsChatPreview(clean)) {
+    return makePlan({ reasoning: 'Setting up a conversation you can try from either side.', content: chatPreview(clean), prompt: clean, slow });
+  }
   const game = gamePrompt(clean, messages);
   if (game) {
     return makePlan({ reasoning: 'Designing a playable course.', content: gameCard(game, {}, messages.length), prompt: clean, slow });

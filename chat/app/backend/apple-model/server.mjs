@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { gameCard, gamePrompt } from '../arcade.mjs';
+import { chatPreview, wantsChatPreview } from '../chat-preview.mjs';
 import { button, card as uiCard, matchCatalogExample } from '../mock-openai/catalog.mjs';
 import { composeToolReply, planToolCall } from '../mock-openai/planner.mjs';
 
@@ -147,6 +148,12 @@ function prepare({ messages, model, tools = [] }) {
     .replace(/\[model:[^\]]+\]/g, '');
   const short = model === 'mock-gpt-5-mini' || /\[voice\]/i.test(prompt);
   const selected = prompt.startsWith('How can I do these tasks? ');
+  if (wantsChatPreview(prompt)) {
+    return {
+      instructions: 'Design a working two-person chat preview. Match the requested names, topic, language and color. Write a short opening exchange between the two people, like real text messages. Use a concrete plan or question and a natural reply. Omit labels, instructions, features and checklists.',
+      prompt, history: [], presentation: 'chat', short,
+    };
+  }
   const game = gamePrompt(prompt, messages);
   if (game) {
     return {
@@ -236,6 +243,9 @@ async function streamReply(executable, turn, signal, send) {
 // The model writes the labels and details. Keep the controls and the messages
 // their buttons can send in the app's vocabulary.
 function renderCard(card, turn) {
+  if (turn.presentation === 'chat') {
+    return chatPreview(turn.prompt, card);
+  }
   if (turn.presentation === 'game') {
     return gameCard(turn.prompt, card, crypto.randomUUID());
   }
