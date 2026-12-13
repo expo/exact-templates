@@ -1,8 +1,9 @@
 // The agent's libraries (`workers/lib/`): its rich replies (read by the app's `blocks.ts`) and its model client, which these tests run
 // against Mock GPT (`mock-openai/server.mjs`) on a free port. Mock GPT's own tests are in `mock-openai/`.
 
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempDisposableSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ import { applyCardState, leafKinds, readBlock } from '../blocks.ts';
 import type { UiLeaf } from '../model.ts';
 import { startAppleModel } from './apple-model/server.mjs';
 import { generateDesign, designRequest, preview } from './studio/design.mjs';
+import orbit from './studio/orbit.contract' with { type: 'text' };
 import { openProgram } from './studio/runtime.mjs';
 import { startMockOpenAI } from './mock-openai/server.mjs';
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './workers/lib/providers.mjs';
@@ -18,6 +20,61 @@ import { buildFormattingPayload, parseRichBlocks, suggestFollowups, toPlainText 
 import { APPROVALS, TOOL_DEFS } from './workers/lib/tools.mjs';
 
 describe('an editable design', () => {
+  test('a Contract view can change state, restore it and branch on a value', async (): Promise<void> => {
+    const code = [
+      'component App',
+      '  state n = 1',
+      '  action add',
+      '    n = n + 2',
+      '  view',
+      '    column gap=4',
+      '      if n > 2',
+      '        text `Total ${n}`',
+      '      button press=add',
+      '        text "Add two"',
+    ].join('\n');
+    const vm = await openProgram(code);
+    try {
+      expect(vm.first.html).not.toContain('Total');
+      const result = vm.act({ index: 0 });
+      expect(result.html).toContain('Total 3');
+      const restored = await openProgram(code, result.state);
+      try {
+        expect(restored.act({ index: 0 }).html).toContain('Total 5');
+      } finally {
+        restored.close();
+      }
+    } finally {
+      vm.close();
+    }
+  });
+
+  test('a diagram needs independent controls that change the drawing', async (): Promise<void> => {
+    const stuck = orbit.replace('r=radius', 'r=18');
+    await expect(preview(stuck)).rejects.toThrow('drawing');
+    await expect(preview(orbit.replace('value=radius', 'value=distance'))).rejects.toThrow('own state');
+    const reply = await generateDesign('Draw a planet with a slider', (_: unknown, _signal: AbortSignal, send: (text: string) => void): void => {
+      send('Here is the component.\n\n' + orbit);
+    }, new AbortController().signal);
+    const [card] = parseRichBlocks(reply);
+    expect(JSON.parse(card!.design).source).toBe(orbit.trim());
+  });
+
+  test('typed helper code runs inside the card and markup is refused', async (): Promise<void> => {
+    const drafts = ['html("<button>Fake</button>")', 'const step: number = 17; title("Prime"); s.n ??= 1; button(s.n, () => s.n += step);'];
+    const reply = await generateDesign('Make a custom counter', (_: unknown, _signal: AbortSignal, send: (text: string) => void): void => {
+      send(drafts.shift()!);
+    }, new AbortController().signal);
+    const [card] = parseRichBlocks(reply);
+    expect(card!.title).toBe('Prime');
+    const vm = await openProgram(JSON.parse(card!.design).source);
+    try {
+      expect(vm.act({ index: 0 }).html).toContain('18');
+    } finally {
+      vm.close();
+    }
+  });
+
   test('a program invents a layout and a rule, then resumes from this reader’s own state', async (): Promise<void> => {
     const source = [
       's.r ??= 2;',
@@ -360,6 +417,72 @@ describe('the model client', () => {
       }
     } finally {
       await apple.close();
+    }
+  });
+
+  test('the local model records UI drafts and outcomes without unrelated conversation or speaker names', async (): Promise<void> => {
+    using project = mkdtempDisposableSync(join(tmpdir(), 'chat-ui-test-'));
+    const apple = await startAppleModel({
+      port: 0, feedbackDir: project.path,
+      generate(turn: { presentation: string }, _signal: AbortSignal, send: (text: string) => void): void {
+        send(turn.presentation === 'design' ? 'button("Stuck",()=>{})' : 'Plain answer');
+      },
+    });
+    try {
+      const overrides = { baseUrl: apple.v1Url, model: 'apple-foundation' };
+      for (const prompt of ['Good morning', 'How do I build a chat app?', '[voice] Make a game', 'Make a custom mixer', 'Make an interactive app', 'Make Connect 4']) {
+        await ask(prompt, { overrides }).turn;
+      }
+      const path = join(project.path, 'data/designs.sqlite');
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      const db = new Database(path, { readonly: true });
+      try {
+        expect(db.query('SELECT prompt, outcome, kind, json_array_length(rejected), rating FROM designs ORDER BY id').values()).toEqual([
+          ['Make a custom mixer', 'failed', 'text', 2, null],
+          ['Make an interactive app', 'text_only', 'text', 0, null],
+          ['Make Connect 4', 'generated', 'contract', 0, null],
+        ]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      await apple.close();
+    }
+  });
+
+  test('four in a row drops pieces, stops on wins in all directions and undoes a move', async (): Promise<void> => {
+    for (const [prompt, moves] of [
+      ['Make connect 4', [0, 0, 1, 1, 2, 2, 3]],
+      ['Play Connect Four', [6, 5, 6, 5, 6, 5, 6]],
+      ['Make four in a row', [0, 1, 1, 2, 3, 2, 2, 3, 4, 3, 3]],
+      ['Connect4', [6, 5, 5, 4, 3, 4, 4, 3, 2, 3, 3]],
+    ] as const) {
+      const [game] = parseRichBlocks((await ask(prompt).turn).text);
+      const source = JSON.parse(game!.design).source;
+      expect(source).toStartWith('component App');
+      const board = await openProgram(source);
+      try {
+        expect(board.first.actions).toBe(9);
+        const first = board.act({ index: moves[0] });
+        const cells = JSON.parse(first.state).board;
+        expect(cells).toHaveLength(42);
+        expect(cells[35 + moves[0]]).toBe('A');
+        for (const index of moves.slice(1, -1)) {
+          expect(board.act({ index }).html).not.toContain('wins!');
+        }
+        const win = board.act({ index: moves.at(-1) });
+        expect(win.html).toContain('Amber wins!');
+        expect(board.act({ index: 5 }).state).toEqual(win.state);
+        expect(board.act({ index: 7 }).html).not.toContain('wins!');
+        expect(board.act({ index: 8 }).state).toEqual(board.first.state);
+        for (let move = 0; move < 5; move++) {
+          board.act({ index: 4 });
+        }
+        const full = board.act({ index: 4 });
+        expect(board.act({ index: 4 }).state).toEqual(full.state);
+      } finally {
+        board.close();
+      }
     }
   });
 

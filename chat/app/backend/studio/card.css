@@ -24,3 +24,4 @@ output { float: right; color: var(--muted); }
 input[type=range] { display: block; margin: 0; padding: 0; width: 100%; height: 34px; }
 input, output, .metric { font-variant-numeric: tabular-nums; }
 svg { display: block; max-width: 100%; }
+button[aria-label]:disabled { opacity: 1; }

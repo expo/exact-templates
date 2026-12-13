@@ -1,0 +1,35 @@
+component App
+  state board = ".........................................."
+  state moves: string[] = []
+  derive turn = moves.length % 2 == 0 ? "A" : "B"
+  derive wins = range(42).filter(i => board.slice(i, i + 1) != "." and [1, 7, 6, 8].filter(d => (d == 7 or (d == 6 ? i % 7 >= 3 : i % 7 < 4)) and i + 3 * d < 42 and range(3).filter(j => board.slice(i + (j + 1) * d, i + (j + 1) * d + 1) == board.slice(i, i + 1)).length == 3).length > 0)
+  derive over = wins.length > 0 or moves.length == 42
+  derive amber = over and wins.length > 0 ? turn == "B" : turn == "A"
+  action drop(c: number)
+    let i = c + 7 * (range(6).filter(y => board.slice(y * 7 + c, y * 7 + c + 1) == ".").length - 1)
+    if not over and i >= 0
+      let piece = turn
+      moves = moves.concat([board])
+      board = board.slice(0, i) + piece + board.slice(i + 1)
+  action undo
+    if moves.length > 0
+      board = moves.slice(-1).join("")
+      moves = moves.slice(0, -1)
+  action reset
+    board = ".........................................."
+    moves = []
+  view
+    column gap=12
+      text "Drop four" font-size=22 font-weight=700
+      text (over and wins.length == 0 ? "Draw" : (amber ? "Amber" : "Mint") + (over ? " wins!" : " · Tap a column"))
+      row background-color="#19223c" padding=6 border-radius=18 gap=2
+        for c in range(7) key=c
+          button appearance="none" aria-label=`Drop in column ${c + 1}` press=drop(c) disabled=(over or board.slice(c, c + 1) != ".") flex=1 padding=2 background-color="transparent"
+            column gap=5
+              for r in range(6) key=r
+                box width="100%" aspect-ratio="1" border-radius="50%" background-color=(board.slice(r * 7 + c, r * 7 + c + 1) == "." ? "#323e5b" : (board.slice(r * 7 + c, r * 7 + c + 1) == "A" ? "#ffb854" : "#4adcc7"))
+      row gap=8
+        button press=undo disabled=(moves.length == 0) flex=1 background-color="#4f5972"
+          text "Undo"
+        button press=reset flex=1
+          text "New game"

@@ -1,3 +1,4 @@
+import { compileContract } from './contract.mjs';
 import variant from '@jitl/quickjs-singlefile-mjs-release-sync';
 import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core';
 import helpers from './library.js' with { type: 'text' };
@@ -44,7 +45,8 @@ export async function openProgram(source, initial = '{}') {
   }
 
   try {
-    const first = run(library + '\nstart(' + JSON.stringify(source) + ', ' + JSON.stringify(initial) + ')');
+    const body = source.startsWith('component ') ? compileContract(source) : source;
+    const first = run(library + '\nstart(' + JSON.stringify(body) + ', ' + JSON.stringify(initial) + ')');
     return {
       first,
       act: event => run('dispatch(' + JSON.stringify(event) + ')'),

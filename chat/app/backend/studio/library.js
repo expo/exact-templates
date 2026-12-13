@@ -89,3 +89,46 @@ function lineResult(cells, goal = Math.sqrt(cells.length)) {
   const winner = winningLines(size, goal).find(line => cells[line[0]] && line.every(i => cells[i] === cells[line[0]]));
   return winner ? cells[winner[0]] + ' wins' : cells.every(Boolean) ? 'Draw' : '';
 }
+
+const { abs, min, max, round, ceil, floor, sqrt, pow, sin, cos, random } = Math;
+const range = n => Array.from({ length: Math.min(n, 512) }, (_, i) => i);
+const tags = { column: 'div', row: 'div', box: 'div', text: 'span' };
+
+function element(kind, props, content, children) {
+  if (!heading && !actions.length && kind === 'text' && (props['font-weight'] >= 600 || props['font-size'] >= 20) && content) {
+    title(content);
+    return;
+  }
+  const tag = tags[kind] ?? kind;
+  const layout = kind === 'column' || kind === 'row' ? 'display:flex;flex-direction:' + kind + ';' : '';
+  let style = layout;
+  let attributes = '';
+  for (const [name, value] of Object.entries(props)) {
+    if (/^(press|input|change|appearance|testId)$/.test(name)) {
+      continue;
+    }
+    if (/^(disabled|checked)$/.test(name)) {
+      attributes += value ? ' ' + name : '';
+    } else if (/^(type|min|max|step|value|placeholder|aria-label|viewBox|cx|cy|r|rx|ry|x|y|x1|y1|x2|y2|d|fill|stroke|stroke-width)$/.test(name)) {
+      attributes += ' ' + name + '="' + escape(value) + '"';
+    } else {
+      const unit = typeof value === 'number' && /^(gap|width|height|(?:min|max)-(?:width|height)|font-size|border-radius|padding.*|margin.*)$/.test(name) ? 'px' : '';
+      style += name + ':' + value + unit + ';';
+    }
+  }
+  const handle = props.press ?? props.input ?? props.change;
+  if (handle) {
+    const index = actions.push((value, checked) => {
+      if (!props.disabled) {
+        handle(props.type === 'range' ? Number(value) : props.type === 'checkbox' ? checked : value);
+      }
+    }) - 1;
+    attributes = ' data-act="' + index + '"' + attributes;
+  }
+  html('<' + tag + attributes + (style ? ' style="' + escape(style) + '"' : '') + '>');
+  if (kind !== 'input') {
+    html(escape(content));
+    children();
+    html('</' + tag + '>');
+  }
+}

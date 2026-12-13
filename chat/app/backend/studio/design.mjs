@@ -1,4 +1,5 @@
 import { card } from '../mock-openai/catalog.mjs';
+import { dropGame } from '../arcade.mjs';
 import { starter } from './starters.mjs';
 import { openProgram } from './runtime.mjs';
 import quantities from './quantities.txt' with { type: 'text' };
@@ -6,7 +7,7 @@ import blank from './blank.txt' with { type: 'text' };
 import instructions from './instructions.txt' with { type: 'text' };
 
 export const designPrompt = [
-  'A ui fence can also contain {"title":"…","program":"…"} instead of lines. Use this whenever a task needs its own behavior, layout, game or drawing. Adapt any example or build your own. Keep the program below 3600 characters.',
+  'A ui fence can also contain {"title":"…","program":"…"} instead of lines. Use this whenever a task needs its own behavior, layout, game or drawing. Write Exact Contract code in program, starting with component App. Adapt any example or build your own. Keep the program below 3600 characters.',
   blank.trim(),
 ].join('\n');
 
@@ -38,49 +39,70 @@ export function designRequest(prompt, messages) {
     }
     return {
       prompt: `Revise the previous design. Preserve its functionality.\nOriginal request: ${original.slice(0, 400)}\nPrevious design: ${summary.slice(0, 600)}\nChange: ${prompt}`,
-      source: previousSource,
+      source: previousSource ?? (summary.startsWith('Drop four\n') ? dropGame('Drop four') : undefined),
     };
   }
   const request = /\b(?:make|build|create|design|invent|draw|render|develop|generate|want|need|show|give|play|interactive)\b/i.test(prompt);
   const custom = /\b(?:custom|from scratch|unique|my own|instead of|outside the templates?|no templates?|without (?:a )?templates?|sliders?|buttons? for|with (?:an? )?(?:undo|reset|timer|custom|score|animated|live)|tap to|drag to)\b/i.test(prompt);
-  const variant = /\b(?:tic[ -]?tac[ -]?toe|game|calculator|tracker|quiz|board|chat app)\b.*\b(?:but|with|where|except|using|that|plus)\b/i.test(prompt);
+  const variant = /\b(?:connect[ -]?(?:4|four)|(?:4|four)[ -]in[ -]a[ -]row|tic[ -]?tac[ -]?toe|game|calculator|tracker|quiz|board|chat app)\b.*\b(?:but|with|where|except|using|that|plus)\b/i.test(prompt);
   if (request && (variant || custom || /\b(?:scoreboards?|mixers?|visuali[sz]ers?|simulations?|simulators?|pads?|sequencers?|drum machines?|spinners?|sketchbooks?|puzzles?|editors?|playgrounds?|dials?|synthesi[sz]ers?|pixel art)\b/i.test(prompt))) {
-    return prompt;
+    const source = dropGame(prompt);
+    return source ? { source, prompt } : prompt;
   }
 }
 
 // Ask for a complete revision after a failed preview. Never stream partial
 // source into a conversation or execute it in the worker's own JS realm.
-export async function generateDesign(requested, generate, signal) {
+export async function generateDesign(requested, generate, signal, rejected = () => {}) {
   const prompt = requested.prompt ?? requested;
-  // The local model can copy irrelevant details from a long example.
-  // For a numerical request, supply just the signatures of the tools it needs.
+  // Keep unrelated examples out of the local model’s short context
   const numeric = /\b(?:calculator|calculate|convert|total|weight|volume|area|grams?|quantities|cost)\b/i.test(prompt) &&
     !/\b(?:draw|visual|game|buttons?|chart|graph|color|diagram|animation)\b/i.test(prompt);
-  const example = requested.source ?? (numeric ? '' : starter(prompt));
-  const guide = example ? instructions + '\nExample to edit:\n' + example : numeric ? quantities : blank;
+  const previous = requested.source;
+  const example = previous ?? (numeric ? '' : starter(prompt));
+  const contract = example?.startsWith('component ');
+  const reference = contract ? 'Write the revised Exact Contract code only, starting at component App. Replace the sample labels, rules, formulas, values and colors with the requested ones. Keep only the requested controls. Keep all attributes on the same line as the element. No prose or HTML.\n' + example : '';
   let request = prompt;
+  let useScript = Boolean(example && !contract);
   for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
+    const guide = useScript ? instructions + (example ? '\nExample to edit:\n' + example : '')
+      : reference || (numeric ? quantities : blank);
     let result = '';
     await generate({ presentation: 'design', instructions: guide, history: [], prompt: request, short: false }, signal, value => {
       if (typeof value === 'string') {
         result += value;
       }
     });
-    const source = programBody(result);
     try {
+      const source = programBody(result);
       const name = await preview(source);
       return card(name, 'neutral', [[{ kind: 'text', name: 'novaDesign', text: 'Interactive design', copy: source }]]);
     } catch (e) {
-      request = `${prompt.slice(0, 1200)}\nFix this attempt. ${e.message} Use the supplied helpers. Return the entire corrected body.\n${source.slice(0, 1600)}`;
+      rejected(result, e.message);
+      if (!example && !useScript) {
+        useScript = true;
+        request = prompt + '\nThe preview failed. ' + e.message + ' Write a new implementation using the TypeScript drawing functions.';
+      } else {
+        request = `${prompt.slice(0, 1200)}\nFix this attempt. ${e.message} Return the complete corrected code.\n${result.slice(0, 1600)}`;
+      }
     }
   }
   return 'I couldn’t get the controls to work in the preview. Try describing the first thing you want to tap or change.';
 }
 
 function programBody(answer) {
-  const code = (/```(?:javascript|js)?\s*([\s\S]*?)```/i.exec(answer)?.[1] ?? answer).trim()
+  let code = (/```(?:contract|typescript|ts|javascript|js)?\s*([\s\S]*?)```/i.exec(answer)?.[1] ?? answer).trim()
     .replace(/^render\s*\(\s*\)\s*\{/, 'function render(){');
+  const component = /^component \w+[^\n]*(?:\n(?:[ \t][^\n]*|(?=\n)))*/m.exec(code);
+  if (component) {
+    return component[0].trim();
+  }
+  if (/\b(?:html\s*\(|import\b|require\s*\(|document\b)|<\/?[a-z]+[\s>]/i.test(code)) {
+    throw new Error('Use Contract views or drawing functions only.');
+  }
+  if (/^\s*```(?:typescript|ts)|:\s*(?:number|string|boolean)\b|\b(?:interface|type) \w+/.test(answer)) {
+    code = new Bun.Transpiler({ loader: 'ts' }).transformSync(code);
+  }
   // A model may wrap the requested function body in an uncalled function.
   const wrapper = /^function\s+([\w$]+)\s*\(\s*\)\s*\{[\s\S]*\}\s*;?$/.exec(code);
   return wrapper ? code + '\n' + wrapper[1] + '();' : code;
@@ -93,6 +115,13 @@ export async function preview(source) {
   const program = await openProgram(source);
   try {
     const { html, actions } = program.first;
+    if (source.startsWith('component ')) {
+      const values = source.split('\n').filter(line => /^\s*input .*type="range"/.test(line))
+        .map(line => /\bvalue=(\w+)/.exec(line)?.[1]).filter(Boolean);
+      if (new Set(values).size !== values.length) {
+        throw new Error('Give each slider its own state and action.');
+      }
+    }
     const name = program.first.title?.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim().slice(0, 60) || 'Interactive';
     if (/\b(?:NaN|undefined)\b/.test(html)) {
       throw new Error('A displayed value is missing. Initialize every state field with ??=.');
@@ -106,11 +135,21 @@ export async function preview(source) {
     for (let i = 0; i < Math.min(actions, 6); i++) {
       const test = i ? await openProgram(source) : program;
       try {
-        const slider = html.match(new RegExp('<input type="range" data-act="' + i + '" min="([^"]+)" max="([^"]+)" step="[^"]+" value="([^"]+)"'));
-        const value = slider ? (slider[1] === slider[3] ? slider[2] : slider[1]) : '';
+        const input = html.match(new RegExp('<input [^>]*data-act="' + i + '"[^>]*>'))?.[0];
+        const slider = input?.includes('type="range"');
+        const low = input?.match(/ min="([^"]+)"/)?.[1] ?? '0';
+        const high = input?.match(/ max="([^"]+)"/)?.[1] ?? '100';
+        const value = slider ? (input.includes(' value="' + low + '"') ? high : low) : input ? 'Test' : '';
         const result = test.act({ index: i, value });
         if (/\b(?:NaN|undefined)\b/.test(result.html)) {
           throw new Error('An action lost a value. Initialize state and check the math.');
+        }
+        const picture = html.match(/<svg\b.*?<\/svg>/s)?.[0];
+        if (slider && picture && result.html.includes(picture) && source.startsWith('component ')) {
+          throw new Error('The slider only changed its label. Bind a drawing attribute to the state the slider sets.');
+        }
+        if (slider && result.html === html) {
+          throw new Error('The slider did not change its value. Update the state it displays.');
         }
         if (result.html !== html) {
           changed = true;

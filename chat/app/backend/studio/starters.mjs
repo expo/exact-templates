@@ -1,22 +1,9 @@
+import scores from './scores.contract' with { type: 'text' };
+import color from './palette.contract' with { type: 'text' };
+import shapes from './orbit.contract' with { type: 'text' };
+
 // These examples are ordinary editable programs in the same language as a
 // blank design. Pass just one to the small model to avoid mixing examples.
-const scores = `title("Match day");
-s.a ??= 0; s.b ??= 0; s.history ??= [];
-grid(2,()=>{
-  metric(s.a,"Ocean"); metric(s.b,"Rose");
-  button("Ocean +",()=>{s.history.push([s.a,s.b]);s.a++},"#0066cc");
-  button("Rose +",()=>{s.history.push([s.a,s.b]);s.b++},"#c12a52");
-});
-button("Undo",()=>{if(s.history.length)[s.a,s.b]=s.history.pop()});`;
-
-const color = `title("Studio ink");
-const r=slider("r","Red",0,255,218);
-const g=slider("g","Green",0,255,72);
-const b=slider("b","Blue",0,255,134);
-const ink=\`rgb(\${r},\${g},\${b})\`;
-html(\`<div style="height:120px;border-radius:20px;background:\${ink}"></div>\`);
-text(ink);`;
-
 const tiles = `title("Color garden");
 s.cells ??= Array(16).fill(0);
 const palette=["#dee7f5","#ed522c","#a94bcc","#246aff"];
@@ -25,14 +12,6 @@ grid(4,()=>{
     button(" ",()=>{s.cells[i]=(s.cells[i]+1)%palette.length},palette[s.cells[i]]);
   }
 });`;
-
-const shapes = `title("Orbit");
-const distance=slider("distance","Distance",20,120,84);
-const radius=slider("radius","Size",3,18,12);
-html(\`<svg viewBox="0 0 300 160" style="background:#121332;border-radius:18px">
-<circle cx="150" cy="80" r="18" fill="#ffba43"/>
-<circle cx="\${150+distance}" cy="80" r="\${radius}" fill="#61caff"/>
-</svg>\`);`;
 
 const marks = `title("Three in a row");
 const size=3;

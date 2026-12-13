@@ -7,6 +7,7 @@
 //   SNAPBACK6_URL=http://127.0.0.1:4400 SNAPBACK6_SERVICE_TOKEN=… bun workers/agent.mjs
 
 import { resolve } from 'node:path';
+import { recordDesign } from '../studio/feedback.mjs';
 import { preview } from '../studio/design.mjs';
 import { EFFECTS, createServiceApi, partitions, serviceOps } from '../generated.ts';
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './lib/providers.mjs';
@@ -69,6 +70,8 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
   let thinkingMs = ctx.run.thinkingMs ?? 0;
   const tokens = { promptTokens: ctx.run.promptTokens ?? 0, completionTokens: ctx.run.completionTokens ?? 0, reasoningTokens: ctx.run.reasoningTokens ?? 0 };
   const startedAt = Date.now();
+  // The local model records its own failed drafts as well as the final response
+  const feedback = { model, prompt: trigger?.body ?? '', response: '', rejected: [] };
 
   try {
     if (mode === 'resume') {
@@ -172,13 +175,16 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
       return await endCancelled(draft);
     }
     finalMarkdown ||= 'Done.';
+    feedback.response = finalMarkdown;
     let blocks = parseRichBlocks(finalMarkdown, tools.citations);
     if (blocks.some(block => block.design)) {
       try {
         for (const block of blocks.filter(block => block.design)) {
           await preview(JSON.parse(block.design).source);
         }
-      } catch {
+      } catch (e) {
+        feedback.rejected.push({ source: finalMarkdown, problem: e.message });
+        feedback.failed = true;
         finalMarkdown = 'The controls didn’t work in the preview. Try asking for one change at a time.';
         blocks = parseRichBlocks(finalMarkdown);
       }
@@ -220,6 +226,9 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
       }
       throw new Error(`agentReply refused: ${posted.code} ${posted.detail ?? ''}`.trim());
     }
+    if (providerConfig.model !== 'apple-foundation') {
+      recordDesign(projectDir, feedback);
+    }
     draft.stop('replied');
     return 'replied';
   } catch (e) {
@@ -230,6 +239,9 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
     }
     if (await cancelled.now()) {
       return await endCancelled(draft);
+    }
+    if (providerConfig.model !== 'apple-foundation') {
+      recordDesign(projectDir, { ...feedback, failed: true });
     }
     await updateRun(api, chat, run, { status: 'failed', model, error: String(e instanceof Error ? e.message : e).slice(0, 400) }).catch(() => {});
     await draft.clear().catch(() => {});

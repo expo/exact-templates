@@ -111,7 +111,7 @@ struct Reply {
 // transcript are plain text even when the reader saw an interactive card.
 @Generable
 struct Presentation {
-    @Guide(.anyOf(["choices", "checklist", "form", "goal", "calculator", "quiz", "board", "design", "text"]))
+    @Guide(.anyOf(["choices", "checklist", "form", "goal", "calculator", "quiz", "design", "text"]))
     var format: String
 
     @Guide(description: "Number of items to offer. Honor the requested number. Otherwise use 3 for choices, 5 for a checklist, 1 for text.", .range(1...12))
@@ -120,7 +120,7 @@ struct Presentation {
     static func select(for request: Reply.Request, model: SystemLanguageModel) async -> Presentation? {
         guard [.auto, .card, .form].contains(request.presentation) else { return nil }
         let selector = LanguageModelSession(model: model, instructions: """
-            Choose a useful reply format. Use design for building apps, games, visualizations, controls, prototypes and anything interactive with custom rules or layout. Use a shortcut when it does the whole job. Choose checklist for tasks or shopping, choices for alternatives, form for one quantity and three preferences, goal for tracking one target, calculator for simple arithmetic, quiz for practice and board for marks in a line. Use text for ordinary conversation, facts, explanations, prose and source code. Do not answer the message.
+            Choose a useful reply format. Use design for building apps, games, visualizations, controls, prototypes and anything interactive with custom rules or layout. Use a shortcut when it does the whole job. Choose checklist for tasks or shopping, choices for alternatives, form for one quantity and three preferences, goal for tracking one target, calculator for simple arithmetic, quiz for practice. Use text for ordinary conversation, facts, explanations, prose and source code. Do not answer the message.
             """)
         let selection = try? await selector.respond(to: request.prompt, generating: Self.self, options: GenerationOptions(samplingMode: .greedy))
         return selection?.content
@@ -166,7 +166,6 @@ struct Presentation {
         case "goal": return Goal.generationSchema
         case "calculator": return Calculator.generationSchema
         case "form", "text": return Customizer.generationSchema
-        case "board": return LineGame.generationSchema
         default: break
         }
         let choices = format == "choices"
@@ -250,12 +249,4 @@ private struct Customizer {
         @Guide(description: "Brief specific detail about this option")
         var reason: String
     }
-}
-
-@Generable
-private struct LineGame {
-    @Guide(description: "Width of the game board", .range(3...5))
-    var size: Int
-    @Guide(description: "Marks in a row needed to win", .range(3...5))
-    var goal: Int
 }

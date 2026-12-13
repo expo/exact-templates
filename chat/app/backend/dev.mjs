@@ -27,7 +27,7 @@ const { values: options } = parseArgs({ options: {
 } });
 
 // Check availability before the launcher can replace a persistent store.
-const apple = options.apple ? await (await import('./apple-model/server.mjs')).startAppleModel({ port: 0 }) : undefined;
+const apple = options.apple ? await (await import('./apple-model/server.mjs')).startAppleModel({ port: 0, feedbackDir: options.memory ? undefined : backend }) : undefined;
 if (apple) {
   process.env.AGENT_API_KEY = '';
   process.env.AGENT_BASE_URL = apple.v1Url;
