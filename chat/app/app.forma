@@ -1,6 +1,9 @@
-// The chat's icons that the platform's set lacks off Apple: a contact card's
-// Call and Video rows.
 forma chat
+
+theme
+  nova.detail = light-dark(#565b67, #b8bfcd)
+  pill.examples = light-dark(#f1edff, #211c36)
+  pill.memory = light-dark(#ebf7f0, #14261e)
 
 icons
   icon.call = icon(sf "phone", svg "icons/call.svg")

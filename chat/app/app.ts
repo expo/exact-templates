@@ -747,6 +747,7 @@ function threadOf(session: Session, room: string, history: RoomHistory = history
   const readThrough = read.chatSettings().find((row): boolean => row._key === room)?.read_through ?? 0;
   return {
     ...person, id: contactOf(session, room),
+    members: chat?.kind === 'group' ? accounts.map((account): string => contactName(session, account)) : [],
     draft: read.drafts().find((row): boolean => row._key === room)?.body ?? '',
     latestAt: latest?.at ?? 0, latestBody: latest === undefined ? '' : history.polls.get(latest._key)?.question ?? textOf(session, latest),
     seen: !history.rows.some((row): boolean => row.sender !== session.me && row.ordinal > readThrough),

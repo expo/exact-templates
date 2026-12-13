@@ -1,11 +1,14 @@
 use Message, Thread, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentInfo, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
-use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, AgentMemorySheet, AgentExamplesSheet from "./agent.contract"
+use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, AgentMemorySheet, AgentExamplesSheet, SheetHeader, SheetPlacement, sheetFill from "./agent.contract"
 use speak, cancelSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice, SpeechSynthesisVoices from "@exact/speech-synthesis"
 use Composer, ChoiceBar from "./composer.contract"
 use SendFlight from "./flight.contract"
 use EmptyState from "exact:content"
 
+
+style ContactAction
+  display="flex" flex-direction="column" align-items="center" justify-content="center" gap=5 flex=1 min-width="5.6rem" min-height=64 border-radius=20 padding="8px 4px" box-sizing="border-box" background-color="light-dark(#f0f0f3, #303034)" color="-exact-system-blue" font="-exact-footnote"
 
 // A voice's quality and whether it is a novelty voice, as Apple's voices say
 fn quality(v: SpeechSynthesisVoice): string = match v.apple { case some(a) => a.quality, case none => "default" }
@@ -65,6 +68,7 @@ component ExactChat
   // The composer's field has the focus, so the keys up are its own
   // (`began`, `keysEnded`): the list's search beside it raises them too
   state composerFocused = false
+  state actionsOpen = false
   // The row the send's scroll last aimed at
   state revealedRow = ""
   // The keys came up while a send flew in, whose scroll they left it: theirs
@@ -195,7 +199,7 @@ component ExactChat
   // The open conversation: the list's row, whose draft each key refreshes,
   // else its transcript's, for one the list has not loaded
   derive hasRecent = recent.contact == openId and openId != ""
-  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", isAgent=false, draft="", latestAt=0, latestBody="", seen=true) }
+  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", isAgent=false, members=[], draft="", latestAt=0, latestBody="", seen=true) }
   derive me = match people.filter(p => p.id == persona).at(0) { case some(p) => p, case none => Person(id=persona, name=persona, short=persona, initials="", phone="", email="", isAgent=false) }
   // A message from the other person that has just arrived takes the indicator's
   // place, until the server has heard they stopped
@@ -477,16 +481,25 @@ component ExactChat
   action keysEnded
     beganLater = false
     composerFocused = false
+    actionsOpen = false
+  // The composer can overlay its own keyboard when it has focus.
+  derive overKeyboard = platform == "ios" and composerFocused and viewport.keyboardHeight > 0
+  derive receiveTitle = "Receive a message"
+  derive typingTitle = typing ? "Stop typing indicator" : "Show typing indicator"
   action menuOpened
     elapsed = performanceNow()
+  action addPressed
+    menuOpened()
+    actionsOpen = overKeyboard and not actionsOpen
   action contactPressed
     elapsed = performanceNow()
-    showPopover("conversation-menu")
+    showModal("contact-details")
   action landed
     arrivedId = ""
   task arrival when arrivedId != "" key=arrivedId
     after(300, landed)
   action receive
+    actionsOpen = false
     // Guard on `not pending(changed) and hasRecent` so serial/id prediction
     // cannot race with an in-flight write such as `reset`.
     if not pending(changed) and hasRecent
@@ -515,6 +528,7 @@ component ExactChat
   action searchChats(value: string)
     query = value
   action toggleTyping
+    actionsOpen = false
     let next = not theirTyping
     theirTyping = next
     send acted = command(persona, "theirTyping", openId, next ? "1" : "", "", "", wall.epochAtZero + performanceNow(), "")
@@ -555,8 +569,6 @@ component ExactChat
       send agentActed = command(persona, "configureAgent", openId, payload, "", "", wall.epochAtZero + performanceNow(), "")
   action sendStarter(prompt: string)
     sendText(prompt)
-  action sendVoicePrompt(spokenText: string)
-    sendText(`[voice] ${spokenText.trim()}`)
   // A copy says Copied for a moment, as the platform's copy buttons do: what
   // was copied last (`answer:<message>` or `block:<message>:<block>`)
   action copyCode(key: string, code: string)
@@ -576,7 +588,7 @@ component ExactChat
       readAloud(body)
   action readAloud(body: string)
     if readingVoice != ""
-      send spoken = speak(text=body.slice(0, 2000), lang="en-US", voice=readingVoice)
+      send spoken = speak(text=body.slice(0, 2000), lang="en-US", voice=readingVoice, apple.prefersAssistiveTechnologySettings=false)
     else
       send spoken = speak(text=body.slice(0, 2000), lang="en-US")
   action stopSpeaking
@@ -590,9 +602,8 @@ component ExactChat
     showModal("agent-voice")
   action voiceClosed
     voiceOpen = false
-    if tts.speaking
-      speakingId = ""
-      send speechStopped = cancelSpeech()
+    if speakingId != "" or tts.speaking
+      stopSpeaking()
   action openMemory
     showModal("agent-memory")
   action openExamples
@@ -701,6 +712,7 @@ component ExactChat
     else
       edit(value)
   action composerSent
+    actionsOpen = false
     if threadRoot != ""
       sendInThread()
     else
@@ -814,7 +826,7 @@ component ExactChat
     // The composer stays while its visit stays on top (`navigationKey`): a
     // new visit, or the list, takes the field, its keys with it
     if not open or top(next).id != was
-      composerFocused = false
+      keysEnded()
     leftOpen = open
     if open
       selected = top(next).params.id
@@ -865,6 +877,8 @@ component ExactChat
   // as the platform's own split does there (Settings, 475.67 points on the
   // iPhone Duo); 0 elsewhere, open flat included, where it is UIKit's width
   derive foldColumn = viewport.horizontalViewportSegments == 2 and viewport.verticalViewportSegments == 1 ? match viewport.segments.at(0) { case some(a) => match viewport.segments.at(1) { case some(b) => (a.x + a.width + b.x) / 2, case none => 0 }, case none => 0 } : 0
+  derive pillPosition = foldColumn > 0 ? "trailing" : "auto"
+  derive sheetPosition = foldColumn > 0 ? "trailing" : (splitOpen ? "conversation" : "auto")
   task select when (splitOpen or leftOpen) and top(nav).name == "inbox" and (selected != "" or inbox.length > 0)
     after(1, reopen)
   action reopen
@@ -881,6 +895,7 @@ component ExactChat
   derive platform = host.platform
   provide
     platform
+    bodySize
   view
     main testId="app" navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow interactive-widget="resizes-content" viewport-fit="cover" width="100%" height="100%" class=Canvas
       box position="absolute" width=0 height="1rem" resize=fontChanged aria-hidden=true pointer-events="none"
@@ -910,7 +925,7 @@ component ExactChat
           // and Options its trailing item.
           column id="conversation" navigationKey=`${entry.id}` key=conversationKey -exact-safe-area-ignore="container bottom" -exact-preserves-superview-layout-margins="true" --route-safe-left="var(--exact-safe-area-inset-left)" --route-safe-right="var(--exact-safe-area-inset-right)" --route-margin-left=(platform == "ios" or platform == "macos" or platform == "tvos" ? "var(--exact-layout-margins-inset-left, calc(16px + var(--exact-safe-area-inset-left)))" : "calc(16px + var(--exact-safe-area-inset-left))") --route-margin-right=(platform == "ios" or platform == "macos" or platform == "tvos" ? "var(--exact-layout-margins-inset-right, calc(16px + var(--exact-safe-area-inset-right)))" : "calc(16px + var(--exact-safe-area-inset-right))") --route-dock-bottom=(platform == "android" ? "calc(16px + var(--exact-safe-area-inset-bottom))" : "max(16px, min(28px, calc(var(--exact-safe-area-inset-bottom) * 12)))") position="absolute" inset=0 class=Canvas
             header display="flex" align-items="center" padding-top="calc(6px + var(--exact-safe-area-inset-top))" padding-bottom=6 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)"
-              button press=contactPressed contextPopover="contact-menu" testId="contact" display="flex" align-items="center" gap=8
+              button press=contactPressed contextPopover=(conversation.phone != "" ? "contact-menu" : "") testId="contact" display="flex" align-items="center" gap=8
                 // Its fill written here as well as by its class: the compiler
                 // finds the title's avatar by what the box writes
                 column width="2.235294rem" height="2.235294rem" border-radius="1.117647rem" align-items="center" justify-content="center" background-color="light-dark(#5f6a7d, #5f6a7d)" class=Avatar
@@ -927,7 +942,7 @@ component ExactChat
                 button press=menuOpened popovertarget="conversation-menu" aria-label="Conversation options" testId="options" margin-left="auto"
                   image "symbol:more"
             // The transcript, and a reply's thread over it
-            box position="relative" flex=1 min-height=0 display="flex" flex-direction="column"
+            box hatch="conversation-pane" position="relative" flex=1 min-height=0 display="flex" flex-direction="column"
               // Each conversation its own transcript: another's rows, whose ids
               // repeat, would move from where these were
               for open in [entry.params.id] key=open
@@ -1017,7 +1032,7 @@ component ExactChat
             if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keysUp=(viewport.keyboardHeight > 0), barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=menuOpened, voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice)
+              Composer(draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keyboardHeight=viewport.keyboardHeight, barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=addPressed, overKeyboard=overKeyboard, actionsOpen=(overKeyboard and actionsOpen), voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice)
                 // Nova's bars, above the field in the composer's bar, which hide
                 // while the composer writes a thread's reply: a question to allow
                 // a step rises into place above the chips (`panelIn`), and the
@@ -1045,11 +1060,11 @@ component ExactChat
               button popovertarget="account-menu" aria-label=`Account: ${me.name}` testId="account"
                 text me.short
             column flex=1 min-height=0 position="relative" display="flex" flex-direction="column" resize=listResized
-              list appearance="auto" listStyle="plain" scroll=listScrolled keyboardDismissMode="on-drag" flex=1 min-height=0
+              list hatch="inbox-list" appearance="auto" listStyle="plain" scroll=listScrolled keyboardDismissMode="on-drag" flex=1 min-height=0
                 if not searching
                   section
                     for person in threads key=person.id
-                      ConversationRow(person=person, now=now, utcOffset=wall.utcOffset, large=viewport.accessibilityTextSize, peek=peek, card=card)
+                      ConversationRow(person=person, now=now, utcOffset=wall.utcOffset, large=(viewport.accessibilityTextSize or bodySize >= 28), peek=peek, card=card)
                 // Searching: the conversations whose name matches, then the
                 // messages whose text does
                 if searching and shown.length > 0
@@ -1057,7 +1072,7 @@ component ExactChat
                     header position="sticky" top=0
                       text "Conversations"
                     for person in shown key=person.id
-                      ConversationRow(person=person, now=now, utcOffset=wall.utcOffset, large=viewport.accessibilityTextSize, peek=peek, card=card)
+                      ConversationRow(person=person, now=now, utcOffset=wall.utcOffset, large=(viewport.accessibilityTextSize or bodySize >= 28), peek=peek, card=card)
                 if searching and matches.found.length > 0
                   section
                     header position="sticky" top=0
@@ -1085,19 +1100,51 @@ component ExactChat
               if noResults
                 column position="absolute" top=0 left=0 right=0 bottom=0 display="flex" justify-content="center" testId="no-results"
                   EmptyState(symbol="symbol:search", title="No Results", message=`Nothing matches “${query.trim()}”.`)
+      dialog id="contact-details" testId="contact-details" width="100%" max-width=(platform == "macos" ? "440px" : "100%") box-sizing="border-box"
+        header class=SheetHeader background-color=sheetFill(platform)
+          text "Info" role="heading" aria-level=2
+          button commandfor="contact-details" command="close" aria-label="Close" testId="info-close"
+            image "symbol:close"
+        SheetPlacement(placement=sheetPosition, sheet="info")
+        column align-items="center" gap=12 padding="4px 20px 28px" background-color=sheetFill(platform)
+          column width=88 height=88 border-radius=44 align-items="center" justify-content="center" class=Avatar
+            text conversation.initials font-size=38 class=Initials
+          text conversation.name testId="info-name" font="-exact-title1" font-weight=600 text-align="center"
+          if conversation.isAgent
+            for agent in agents.filter(a => a.handle == openId) key=agent.handle
+              text agent.bio class=Secondary text-align="center" max-width="22rem" testId="info-bio"
+          else if conversation.members.length > 0
+            column gap=12 align-self="stretch" padding="12px 16px" border-radius=22 background-color="light-dark(#f0f0f3, #303034)"
+              for person in people.filter(p => conversation.members.includes(p.id)) key=person.id
+                row align-items="center" gap=12
+                  column width=36 height=36 border-radius=18 align-items="center" justify-content="center" class=Avatar
+                    text person.initials font-size=16 class=Initials
+                  text (person.id == persona ? "You" : person.name) testId=`info-member-${person.id}` flex=1
+          else
+            row gap=8 align-self="stretch" justify-content="center" flex-wrap="wrap"
+              if conversation.phone != ""
+                link href=`tel:${conversation.phone}` testId="info-call" class=ContactAction
+                  image "symbol:icon.call"
+                  text "Call"
+                link href=`facetime:${conversation.phone}` testId="info-video" class=ContactAction
+                  image "symbol:icon.video"
+                  text "FaceTime"
+              if conversation.email != ""
+                link href=`mailto:${conversation.email}` testId="info-mail" class=ContactAction
+                  image "symbol:mail"
+                  text "Mail"
       // Nova's sheets, opened from its chips and the composer's waveform
       if conversation.isAgent
-        AgentExamplesSheet(items=catalog, selectedDomain=catalogDomain, searchQuery=catalogQuery, setDomain=setCatalogDomain, setQuery=setCatalogQuery, launchExample=sendStarter, closed=examplesClosed)
-        AgentMemorySheet(agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter)
-        AgentVoiceSheet(agentActive=agentActive, speaking=tts.speaking, autoSpeak=autoSpeak, naturalVoice=(readingVoice != ""), reduced=viewport.prefersReducedMotion, sendSpoken=sendVoicePrompt, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, closed=voiceClosed)
-      // The + menu: opened from the + glass button, which transforms natively
-      // into UIKit's menu on iOS
+        AgentExamplesSheet(sheetPosition=pillPosition, items=catalog, selectedDomain=catalogDomain, searchQuery=catalogQuery, setDomain=setCatalogDomain, setQuery=setCatalogQuery, launchExample=sendStarter, closed=examplesClosed)
+        AgentMemorySheet(sheetPosition=pillPosition, agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter)
+        AgentVoiceSheet(sheetPosition=sheetPosition, agentActive=agentActive, speaking=tts.speaking, autoSpeak=autoSpeak, naturalVoice=(readingVoice != ""), reduced=viewport.prefersReducedMotion, sendSpoken=sendStarter, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, closed=voiceClosed)
+      // The keyboard overlay invokes these same two buttons
       column id="add-menu" popover="auto" role="menu" aria-label="Add to conversation"
-        button press=receive popovertarget="add-menu" popovertargetaction="hide" testId="receive"
-          text "Receive a message"
+        button hatch="receive-message" data-action-title=receiveTitle press=receive popovertarget="add-menu" popovertargetaction="hide" testId="receive"
+          text receiveTitle
           image "symbol:messages"
-        button press=toggleTyping popovertarget="add-menu" popovertargetaction="hide" testId="toggle-typing"
-          text (typing ? "Stop typing indicator" : "Show typing indicator")
+        button hatch="typing-indicator" data-action-title=typingTitle press=toggleTyping popovertarget="add-menu" popovertargetaction="hide" testId="toggle-typing"
+          text typingTitle
           image "symbol:ellipsis"
       // The peek: the conversation's latest balloons, which open it, and
       // what can be done to it
@@ -1229,9 +1276,9 @@ component ConversationRow
             text person.initials testId=`initials-${person.id}` font-size=20 class=Initials
       // The name, and when the latest message was sent: the time today,
       // Yesterday, the weekday this week, else the date
-      row align-items="baseline" gap=8
-        row align-items="center" gap=5 flex=1 min-width=0
-          text person.name font="-exact-headline" line-clamp=1
+      box display="flex" flex-direction=(large ? "column" : "row") align-items=(large ? "stretch" : "baseline") gap=(large ? 2 : 8)
+        row align-items="center" gap=5 flex=(large ? "0 1 auto" : "1 1 0") min-width=0
+          text person.name font="-exact-headline" line-clamp=(large ? 2 : 1) overflow-wrap="break-word"
           if person.isAgent
             image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="-exact-system-blue" flex-shrink=0
         text (person.latestAt > 0 ? formatDay(person.latestAt, now, utcOffset, "list") : "") testId=`sent-${person.id}` font="-exact-subheadline" class=Secondary flex-shrink=0

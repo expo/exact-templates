@@ -351,6 +351,20 @@ test "a long press on a conversation peeks at it, and its preview opens it"
   clock settle
   expect text "contact-name" == "Priya"
 
+test "tapping the title shows contact info and leaves the conversation open"
+  tap "conversation-priya"
+  clock settle
+  tap "contact"
+  clock settle
+  expect text "info-name" == "Priya Shah"
+  expect tree has "info-call"
+  expect tree has "info-video"
+  expect tree has "info-mail"
+  tap "info-close"
+  clock settle
+  expect text "contact-name" == "Priya"
+  expect tree has "transcript"
+
 test "a long press on the contact offers Call, FaceTime and Mail"
   tap "conversation-priya"
   clock settle
@@ -510,6 +524,15 @@ test "Nova joins a group from its options and answers a mention there"
   tap "conversation-weekend"
   clock settle
   expect state agentState.canAdd == true
+  tap "contact"
+  clock settle
+  expect text "info-name" == "Weekend Plans"
+  expect text "info-member-sam" == "You"
+  expect text "info-member-priya" == "Priya Shah"
+  expect tree missing "info-member-jordan"
+  expect tree missing "info-call"
+  tap "info-close"
+  clock settle
   tap "options"
   tap "add-agent"
   clock data
@@ -530,9 +553,19 @@ test "Nova joins a group from its options and answers a mention there"
 test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, voice, and what it knows"
   tap "conversation-nova"
   clock settle
+  expect layout "agent-starter-strip" left == layout "transcript" left within 1
+  expect layout "agent-starter-strip" right == layout "transcript" right within 1
+  expect layout "open-catalog" left == layout "add" left within 1
   expect tree has "agent-card-seed-1"
   expect tree has "rich-callout"
   expect tree has "followups-seed-1"
+  tap "contact"
+  clock settle
+  expect text "info-name" == "Nova"
+  expect tree has "info-bio"
+  expect tree missing "info-call"
+  tap "info-close"
+  clock settle
   // The thinking is a disclosure, folded until its toggle opens it
   tap "thinking-toggle-seed-1"
   expect tree has "thinking-body-seed-1"
@@ -549,6 +582,8 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   expect tree has "context-summary"
   tap "context-close"
   expect closed "agent-memory"
+  // Wait for the closing sheet to uncover the composer
+  clock settle
   tap "open-voice"
   expect open "agent-voice"
   expect state voiceOpen == true
@@ -558,11 +593,11 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   expect closed "agent-voice"
   expect state voiceOpen == false
 
-test "Nova runs interactive Agentic UI end-to-end: Context share, interactive Checklist, and live Poll"
+test "Nova answers a shared device summary, a checklist request and a live poll"
   tap "conversation-nova"
   clock settle
-  // 1. Share explicit device/thread context -> Nova streams a context-aware table via Snapback
   tap "open-context"
+  clock settle
   tap "share-context"
   clock data
   clock +1500 real
@@ -571,7 +606,6 @@ test "Nova runs interactive Agentic UI end-to-end: Context share, interactive Ch
   clock settle
   expect state recent.rows.length == 3
   expect tree has "rich-table"
-  // 2. Tap Checklist chip -> Nova returns interactive checklist and toggling checks an item off
   tap "chip-plan"
   clock data
   clock +1500 real
@@ -580,7 +614,6 @@ test "Nova runs interactive Agentic UI end-to-end: Context share, interactive Ch
   clock settle
   expect state recent.rows.length == 5
   expect tree has "rich-checklist"
-  // 3. Tap Live Poll chip -> Nova creates a real Snapback poll card in the transcript
   tap "chip-poll"
   clock data
   clock +1500 real
@@ -605,6 +638,8 @@ test "the examples filter by area and search, and a card's number sets its butto
   type "catalog-search" "Pomodoro"
   clock data
   expect tree has "catalog-item-ex-007"
+  // Let the list adjust to the keyboard before tapping the matching row
+  clock settle
   tap "catalog-item-ex-007"
   expect closed "agent-examples"
   clock data
@@ -691,3 +726,59 @@ test "a non-tailed balloon replies from its menu and gains a tail when the messa
   tap "reply-message"
   clock data
   expect state threadRoot == "seed-11"
+
+test "Voice explains microphone access and stops listening when dismissed"
+  prefer permission.microphone denied
+  tap "conversation-nova"
+  clock settle
+  tap "open-voice"
+  clock settle
+  expect layout "voice-display" height == 96
+  expect layout "voice-mic" top == layout "voice-display" top + 108 within 1
+  tap "voice-mic"
+  clock data
+  expect tree has "voice-error"
+  expect tree missing "voice-status"
+  expect layout "voice-mic" top == layout "voice-display" top + 108 within 1
+  prefer permission.microphone granted
+  prefer permission.speech-recognition denied
+  tap "voice-mic"
+  clock data
+  expect tree has "voice-error"
+  expect tree missing "voice-status"
+  expect layout "voice-mic" top == layout "voice-display" top + 108 within 1
+  expect tree missing "voice-cancel"
+  prefer permission.speech-recognition granted
+  tap "voice-mic"
+  clock data
+  expect tree missing "voice-error"
+  expect tree has "voice-status"
+  expect tree missing "voice-settings"
+  expect tree has "voice-cancel"
+  prefer extension speech-recognition.heard="Hello Nova"
+  clock +1200
+  clock data
+  expect text "voice-transcript" == "Hello Nova"
+  prefer extension speech-recognition.heard="Please put together a checklist for a picnic at the lake on Saturday morning. We need a blanket, some snacks and two bottles of water. Remind me to ask Alex for directions before we leave."
+  clock +15000
+  clock data
+  expect tree has "voice-transcript"
+  expect layout "voice-display" height == 96
+  expect layout "voice-mic" top == layout "voice-display" top + 108 within 1
+  tap "voice-close"
+  clock settle
+  tap "open-voice"
+  clock settle
+  expect tree missing "voice-cancel"
+  expect tree missing "voice-transcript"
+  expect state recent.rows.length == 1
+  tap "voice-mic"
+  clock data
+  prefer extension speech-recognition.heard="Make a checklist"
+  clock +1500
+  clock data
+  expect text "voice-transcript" == "Make a checklist"
+  tap "voice-mic"
+  clock data
+  expect state recent.rows.1.body == "Make a checklist"
+  expect tree missing "voice-cancel"

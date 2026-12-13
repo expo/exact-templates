@@ -139,6 +139,7 @@ shape Thread
   phone: string
   email: string
   isAgent: bool
+  members: string[]
   draft: string
   latestAt: number
   latestBody: string
