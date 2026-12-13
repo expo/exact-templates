@@ -1,4 +1,4 @@
-use Balloon, Sent from "./bubble.contract"
+use Balloon, Sent, bubbleRadius, bubbleOverhang from "./bubble.contract"
 use statusSpace from "./types.contract"
 
 // A send's flight: a copy of the balloon starts under the field's glass, its
@@ -67,8 +67,8 @@ component SendFlight
   state rise = 0
   // A one-line balloon's corners, and how far a balloon's frame reaches
   // below its body (`Balloon`'s `tailDepth`)
-  derive balloonRadius = (bodySize * 1.193359 + 20) / 2
-  derive tailDepth = balloonRadius / 20.14355 * 7.20089 + 0.5
+  derive balloonRadius = bubbleRadius(bodySize)
+  derive tailDepth = bubbleOverhang(balloonRadius)
   derive motion = phase >= 3 ? "translate -exact-spring(141.759, 17.3503, 1), scale -exact-spring(310, 38, 2), opacity 200ms ease-in" : "none"
   derive swellMotion = phase >= 4 ? "scale -exact-spring(320, 38, 2)" : "none"
   derive narrowMotion = phase >= 3 ? "translate 200ms cubic-bezier(0.541951, 0, 0.58, 1)" : "none"
@@ -180,4 +180,4 @@ component SendFlight
           box position="absolute" left=reach top=0 bottom=0 right=20 overflow="hidden"
             box position="absolute" inset=0 border-radius=balloonRadius class=Sent translate=`${narrowed}px 0px` transition=narrowMotion
           box max-width="min(85%, calc(100% - 89.333333px))"
-            Balloon(body=body, labelledBy="", mine=true, tail=true, bodySize=bodySize, identifier=`${name}-balloon`, shift=shift, shiftMotion=narrowMotion, tailMotion="none", menu=false, aim=aim(flying, body), deleteGen=0, tailGrowing=false)
+            Balloon(body=body, labelledBy="", mine=true, tail=true, bodySize=bodySize, identifier=`${name}-balloon`, shift=shift, shiftMotion=narrowMotion, tailMotion="none", menu=false, aim=aim(flying, body))

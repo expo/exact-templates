@@ -1,5 +1,5 @@
 use Message, Thread, Peek, PeekMessage, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, appear, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
-use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
+use MessageRow, Typing, Balloon, Sent, Received, bubbleRadius from "./bubble.contract"
 use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, AgentMemorySheet, AgentExamplesSheet, SheetHeader, SheetPlacement, sheetFill from "./agent.contract"
 use speak, cancelSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice, SpeechSynthesisVoices from "@exact/speech-synthesis"
 use Composer, ChoiceBar from "./composer.contract"
@@ -230,7 +230,7 @@ component ExactChat
   derive noResults = searching and needle.startsWith(matches.query.toLowerCase()) and shown.length == 0 and matches.found.length == 0
   derive composerHeight = max(60, min(263.158, viewport.height * 0.45))
   // A one-line balloon's corners: half its height
-  derive balloonRadius = (bodySize * 1.193359 + 20) / 2
+  derive balloonRadius = bubbleRadius(bodySize)
   derive sendError = match changed { case some(c) => c.error, case none => "" }
   derive replyError = match replied { case some(c) => c.error, case none => "" }
   // The rows of the thread asked for: the last one's stay until its own
@@ -801,16 +801,7 @@ component ExactChat
     choosing = false
     chosen = []
     picked = []
-  // Deletion generation & active tail-growth window for newly exposed run-ends
-  state deleteGen = 0
-  state tailGrowing = false
-  action finishTailGrow
-    tailGrowing = false
-  task growTail when tailGrowing and not pending(changed) and not pending(recent) and not pending(window) key=deleteGen
-    after(32, finishTailGrow)
   action deleteChosen
-    deleteGen = deleteGen + 1
-    tailGrowing = true
     send changed = command(persona, "delete", openId, chosen.join("\n"), "", "", wall.epochAtZero + performanceNow(), "")
     choosing = false
     chosen = []
@@ -995,7 +986,7 @@ component ExactChat
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
                           AgentMessageRow(message=message, arriving=(message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
-                          MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+                          MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx)
                 else
                   list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=following reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A row that leaves (a deleted message, the typing
@@ -1011,7 +1002,7 @@ component ExactChat
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
                           AgentMessageRow(message=message, arriving=(message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
-                          MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
+                          MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx)
               // Nothing to show, as the server did not answer and the device
               // keeps none of this conversation: the platform's
               // content-unavailable view, centred over the transcript (a
@@ -1034,7 +1025,7 @@ component ExactChat
                         column testId=`reply-message-${m.id}` press=pressReplyMessage retainFocus=true max-width=`min(85%, calc(100% - ${balloonRoom()}px))` align-items="flex-start" opacity=(threadFlying == m.id ? 0 : 1)
                           if m.author != ""
                             text m.author testId=`thread-author-${m.id}` class=Secondary font="-exact-caption1" margin-left=13 margin-bottom=3
-                          Balloon(body=m.body, labelledBy="", mine=m.mine, tail=(m.endsRun or m.id == threadHeldTail), bodySize=bodySize, identifier=`thread-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
+                          Balloon(body=m.body, labelledBy="", mine=m.mine, tail=(m.endsRun or m.id == threadHeldTail), bodySize=bodySize, identifier=`thread-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body))
             // The bottom edge of the box the flight is placed in, which the
             // send measures it from, not the route, whose frame can span the
             // window beside the list

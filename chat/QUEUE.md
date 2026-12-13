@@ -4,7 +4,7 @@
 
 - Lock the Duo on each display, fold it while asleep and return unfolded with the list visible. Compare the transcript’s left edge with the composer. Check whether the sidebar title collapses on return or during a foreground fold.
 - If a pane stops scrolling, record which gestures still work before tapping anything. Compare Chat and Landmarks. Check the scroll view’s pan recognizer, hit testing and keyboard dismissal.
-- Profile uninterrupted scrolling, loading an older page and returning to the newest messages in a release build. Separate collection updates from time spent measuring and drawing rows. Use `--timing platform` for flings. The frozen clock can report zero velocity.
+- On a 120 Hz device, profile steady scrolling separately from loading an older page. Check how often the scroll callback must build visible rows and how much time Exact spends applying batches and retiring offscreen rows. Use `--timing platform` for flings. The frozen clock can report zero velocity.
 - Check the 30,000-message conversation for black rows in dark mode. Measure how many views and layers a visible message needs.
 - Exercise Return, rapid sends, keyboard dismissal and cancelling a drag halfway through. Check the composer with hardware and floating keyboards, and above the home indicator on older iOS versions.
 - Run the full suite on the open Duo, iPhone 18 Pro and iPad. Refresh the screenshots.
