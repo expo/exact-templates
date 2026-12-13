@@ -74,7 +74,7 @@ const sources: Sources = {
     return latestFirst(rooms(session).map((room): Thread => threadOf(session, room))).slice(offset, offset + limit);
   },
 
-  // A conversation's messages answer at once once its person's store is open and synced as far as the change poll
+  // A conversation answers synchronously when its store is open and synced as far as the change poll
   // has heard, so that a conversation opened or peeked at from the list has its rows in its first frame. `found`, a
   // message a search found, asks for the messages around it.
   loadTranscript: ([persona, contact, start, end, found, durable], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> => {
@@ -101,8 +101,10 @@ const sources: Sources = {
   loadReplies: async ([persona, contact, root], _store, storage): Promise<Result<'loadReplies'>> => {
     const session = await connect(persona, storage);
     const room = await required(session, contact);
-    const all = messagesOf(session, room).filter((item): boolean => item.id === root || item.reply === root);
-    return { rows: present(all[0]?.id === root ? [all[0], ...all.slice(1).slice(-kept)] : all.slice(-kept)) };
+    const history = historyOf(session, room);
+    const thread = history.rows.filter((row): boolean => row._key === root || row.thread === root);
+    const rows = thread[0]?._key === root ? [thread[0], ...thread.slice(1).slice(-kept)] : thread.slice(-kept);
+    return { rows: present(messagesOf(session, room, history, rows)) };
   },
 
   searchMessages: async ([persona, query, durable], _store, storage): Promise<Result<'searchMessages'>> => {
@@ -112,7 +114,10 @@ const sources: Sources = {
     }
     const session = await fresh(persona, durable, storage);
     await everyRoom(session);
-    const all = rooms(session).map((room): { thread: Thread; messages: SavedMessage[] } => ({ thread: threadOf(session, room), messages: messagesOf(session, room) }));
+    const all = rooms(session).map((room): { thread: Thread; messages: SavedMessage[] } => {
+      const history = historyOf(session, room);
+      return { thread: threadOf(session, room, history), messages: messagesOf(session, room, history, history.rows) };
+    });
     const needle = q.toLowerCase();
     const threads = latestFirst(all.map((item): Thread => item.thread)).filter((item): boolean => item.name.toLowerCase().includes(needle)).slice(0, searchLimit);
     const found = all
@@ -718,7 +723,7 @@ function personOf(row: ProfileRow): Person {
 }
 
 /** The room as the list shows it, from its members as the session last read them */
-function threadOf(session: Session, room: string): Thread {
+function threadOf(session: Session, room: string, history: RoomHistory = historyOf(session, room)): Thread {
   const accounts = session.members.get(room)?.accounts ?? [];
   const { read } = session.api;
   const chat = read.chats(room)[0];
@@ -738,14 +743,13 @@ function threadOf(session: Session, room: string): Thread {
     const initials = name.split(/\s+/u).filter((word): boolean => word !== '').slice(0, 2).map((word): string => [...word][0]!.toUpperCase()).join('');
     person = { id: room, name, short: chat?.title ?? names[0] ?? name, initials, phone: '', email: '', isAgent: false };
   }
-  const messages = messagesOf(session, room);
-  const latest = messages.at(-1);
+  const latest = history.rows.at(-1);
   const readThrough = read.chatSettings().find((row): boolean => row._key === room)?.read_through ?? 0;
   return {
     ...person, id: contactOf(session, room),
     draft: read.drafts().find((row): boolean => row._key === room)?.body ?? '',
-    latestAt: latest?.at ?? 0, latestBody: latest?.body ?? '',
-    seen: !messages.some((item): boolean => !item.mine && item.ordinal > readThrough),
+    latestAt: latest?.at ?? 0, latestBody: latest === undefined ? '' : history.polls.get(latest._key)?.question ?? textOf(session, latest),
+    seen: !history.rows.some((row): boolean => row.sender !== session.me && row.ordinal > readThrough),
   };
 }
 
@@ -759,20 +763,36 @@ function lastOrdinal(session: Session, room: string): number {
 // Messages
 // ---------------------------------------------------------------------------
 
-/** The room's messages the person keeps (not deleted for them), in the order they were sent */
-function messagesOf(session: Session, room: string): SavedMessage[] {
-  const accounts = session.members.get(room)?.accounts ?? [];
+interface RoomHistory {
+  rows: MessageRow[];
+  all: MessageRow[];
+  polls: Map<string, ReturnType<Api['read']['polls']>[number]>;
+}
+
+/** Read the room once. Quotes can refer to messages outside the visible window. */
+function historyOf(session: Session, room: string): RoomHistory {
   const { read } = session.api;
   const floor = read.chatSettings().find((row): boolean => row._key === room)?.cleared_through ?? 0;
   const hidden = new Set(read.hidden().filter((row): boolean => row.chat === room).map((row): string => row.message));
+  const all = read.messages(room);
+  const rows = all.filter((row): boolean => row.ordinal > floor && !hidden.has(row._key)).sort((a, b): number => a.ordinal - b.ordinal);
+  const polls = new Map(read.polls(room).map((row): [string, typeof row] => [row._key, row]));
+  return { rows, all, polls };
+}
+
+/** Build receipts, cards and formatting only for the rows the caller needs. */
+function messagesOf(session: Session, room: string, history: RoomHistory, rows: MessageRow[]): SavedMessage[] {
+  const { read } = session.api;
+  const accounts = session.members.get(room)?.accounts ?? [];
+  const { polls } = history;
   // The agent is not a member, but keeps receipts where its runs read
   const others = read.memberStates(room).filter((state): boolean => state._key !== session.me && (accounts.includes(state._key) || state._key === AGENT));
   const reactions = read.reactions(room);
-  const polls = new Map(read.polls(room).map((row): [string, typeof row] => [row._key, row]));
   const votes = read.votes(room);
   const cards = new Map(read.cardStates().filter((row): boolean => row._key.startsWith(`${room}/`)).map((row): [string, string] => [row._key.slice(room.length + 1), row.value]));
-  const rows = read.messages(room).filter((row): boolean => row.ordinal > floor && !hidden.has(row._key)).sort((a, b): number => a.ordinal - b.ordinal);
-  const bodies = new Map(read.messages(room).map((row): [string, string] => [row._key, row.body ?? '']));
+  const bodies = rows.some((row): boolean => !!row.thread)
+    ? new Map(history.all.map((row): [string, string] => [row._key, row.body ?? '']))
+    : undefined;
   return rows.map((row): SavedMessage => {
     const mine = row.sender === session.me;
     const readers = others.filter((state): boolean => state.seen_ordinal >= row.ordinal);
@@ -788,7 +808,7 @@ function messagesOf(session: Session, room: string): SavedMessage[] {
       }));
     return {
       id: row._key, ordinal: row.ordinal, body: poll?.question ?? textOf(session, row), mine, at: row.at,
-      reply: row.thread ?? '', quoted: row.thread ? bodies.get(row.thread) ?? '' : '',
+      reply: row.thread ?? '', quoted: row.thread ? bodies?.get(row.thread) ?? '' : '',
       receipt: mine ? (readers.length > 0 ? 'Read' : delivered ? 'Delivered' : '') : '',
       readAt: mine ? Math.max(0, ...readers.map((state): number => state.seen_at ?? 0)) : 0,
       agentRun: row.agent_run ?? '',
@@ -819,14 +839,15 @@ function textOf(session: Session, row: MessageRow): string {
  * from `loadMore` before it; or between the two, at most `kept`
  */
 function transcript(session: Session, room: string, contact: string, start: string, end: string, found = ''): Window {
-  const all = messagesOf(session, room);
+  const history = historyOf(session, room);
+  const all = history.rows;
   const at = (ordinal: number): number => {
     const index = all.findIndex((item): boolean => item.ordinal >= ordinal);
     return index === -1 ? all.length : index;
   };
   let from: number;
   let to: number;
-  const middle = start === '' && end === '' && found !== '' ? all.findIndex((item): boolean => item.id === found) : -1;
+  const middle = start === '' && end === '' && found !== '' ? all.findIndex((item): boolean => item._key === found) : -1;
   if (middle !== -1) {
     // `viewing` messages with the one found in their middle, away from an edge where a page lands: more before it
     // where the conversation ends sooner
@@ -844,7 +865,11 @@ function transcript(session: Session, room: string, contact: string, start: stri
     to = end === '' ? all.length : Math.min(at(Number(end) + 1), from + kept);
     from = end === '' ? Math.max(from, to - kept) : from;
   }
-  const part = windowOf({ ...threadOf(session, room), id: contact }, all.slice(from, to), all.slice(Math.max(0, from - loadMore), from), all.slice(to, to + loadMore + 1));
+  // Include a page on either side so windowOf can compute the next cursors and group the end balloons
+  const first = Math.max(0, from - loadMore);
+  const rows = messagesOf(session, room, history, all.slice(first, to + loadMore + 1));
+  const thread = { ...threadOf(session, room, history), id: contact };
+  const part = windowOf(thread, rows.slice(from - first, to - first), rows.slice(0, from - first), rows.slice(to - first));
   // A window asked for around a message names it, so the app knows the answer to its request from another window
   return start === '' && end === '' && found !== '' ? { ...part, around: found } : part;
 }

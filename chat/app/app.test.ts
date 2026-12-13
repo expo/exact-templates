@@ -12,6 +12,7 @@ import { COMPILED_MANIFEST, createServiceApi, createTypedApi } from './backend/g
 import { startMockOpenAI } from './backend/mock-openai/server.mjs';
 import { seed } from './backend/seed.mjs';
 import { startAgent } from './backend/workers/agent.mjs';
+import type { Thread, Window } from './model';
 
 const backend = new URL('./backend/', import.meta.url).pathname;
 const appOrigin = 'http://127.0.0.1:4400';
@@ -80,13 +81,37 @@ describe('the list', () => {
 });
 
 describe('a transcript', () => {
-  test('opens at its latest messages, loads more at each edge, and answers at once once the store is open', async () => {
+  test('opens at its latest messages, loads more at each edge, and answers synchronously from the open store', async () => {
     const { app, ask } = await launch();
     const latest = await ask('loadTranscript', ['sam', 'jordan', '', '', '', 0]);
     expect([latest.rows.length, latest.rows[0].id, latest.rows.at(-1).id, latest.hasEarlier, latest.hasLater]).toEqual([50, 'history-194', 'seed-4', true, false]);
+    const filled = await ask('loadTranscript', ['sam', 'jordan', '0', '', '', 0]);
+    expect([filled.rows.length, filled.rows[0].id, filled.rows.at(-1).id, filled.hasEarlier, filled.hasLater]).toEqual([244, 'history-0', 'seed-4', false, false]);
     const earlier = await ask('loadTranscript', ['sam', 'jordan', latest.earlier, latest.earlierEnd, '', 0]);
     expect([earlier.rows[0].id, earlier.rows.at(-1).id, earlier.hasLater]).toEqual(['history-144', 'seed-4', false]);
     expect(app.answer('loadTranscript', ['sam', 'priya', '', '', '', 0], {} as never, {} as never)).not.toBeInstanceOf(Promise);
+  });
+
+  test('the full window keeps quotes from outside it and pages back to the same end', async () => {
+    const service = dev.serviceApi(createServiceApi);
+    // Extend the 244 seeded messages just past the window's 300, then reply to the first one
+    const now = Date.now();
+    for (let i = 0; i < 58; i++) {
+      const added = await service.ops.importMessage('sam-jordan', {
+        key: `more-${i}`, sender: 'jordan', body: `Message ${i}`, formatting: null, mentions: null, at: now - 58 + i,
+      });
+      expect(added.accepted).toBe(true);
+    }
+    const { ask } = await launch();
+    const page = (start: string, end: string): Promise<Window> => ask('loadTranscript', ['sam', 'jordan', start, end, '', 0]);
+    await ask('command', ['sam', 'send', 'jordan', 'I remember!', '', 'history-0', 1, 'reply-1']);
+    const latest = await page('0', '');
+    expect([latest.rows.length, latest.rows[0].id, latest.hasLater]).toEqual([300, 'history-3', false]);
+    const older = await page(latest.earlier, latest.earlierEnd);
+    expect([older.rows.length, older.rows[0].id, older.hasEarlier, older.hasLater]).toEqual([300, 'history-0', false, true]);
+    expect(latest.rows.at(-1)).toMatchObject({ id: 'reply-1', quoted: older.rows[0].body });
+    const newer = await page(older.laterStart, older.later);
+    expect(newer.rows.map((row): string => row.id)).toEqual(latest.rows.map((row): string => row.id));
   });
 
   test('around a message a search found holds it in its middle, more before it near the end, and pages on from there', async () => {
@@ -184,6 +209,8 @@ describe('a conversation', () => {
     expect(await ask('command', press.args)).toEqual({ id: 'seed-2', error: '' });
     await dev.serviceApi(createServiceApi).ops.agentPoll('weekend', { key: 'poll-1', question: 'Which trail?', choices: ['Ridge', 'Lake'], multiple: false, run: null });
     await ask('changes', ['sam', 0]);
+    const inbox: Thread[] = await ask('loadInbox', ['sam', 0, 50, 0]);
+    expect(inbox.find((thread): boolean => thread.id === 'weekend')?.latestBody).toBe('Which trail?');
     // A vote shows from its press too, counted
     const vote = { ...press, id: 2, args: ['sam', 'votePoll', 'weekend', 'poll-1', '1', '1', 2, ''] };
     const voting = app.overlay('loadTranscript' as never, ['sam', 'weekend', '', '', '', 0] as never, await ask('loadTranscript', ['sam', 'weekend', '', '', '', 0]), [vote] as never) as any;

@@ -80,9 +80,14 @@ test "the + card has the other person type and send, through the server"
 test "a long conversation opens at its latest messages and keeps the composer usable"
   tap "conversation-jordan"
   clock settle
-  // 244 messages: the latest 50 are shown, and more lie before them
+  // The first 50 stay available while the transcript fills its window
   expect state recent.hasEarlier == true
   expect state recent.rows.49.body == "Perfect, see you then!"
+  clock data
+  clock settle
+  expect state loaded.length == 244
+  expect state loaded.0.id == "history-0"
+  expect state loaded.243.id == "seed-4"
   type "composer" "Still here after the earlier messages."
   tap "send"
   clock data

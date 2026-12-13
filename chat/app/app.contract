@@ -309,9 +309,9 @@ component ExactChat
     windowStart = ""
     windowEnd = ""
     foundMessage = ""
-  // The reader came within the transcript's `reach-margin` of the first row
-  // shown: `loadMore` messages before it, the window letting go of rows
-  // past `kept` at its other end
+  // Fill the bounded window on the first reach, while the reader is still at
+  // the end. Starting at ordinal zero asks for the latest `kept` messages in
+  // one read. Further reaches and search results move one page at a time.
   action older
     if useWindow
       if window.hasEarlier
@@ -319,7 +319,7 @@ component ExactChat
         windowEnd = window.earlierEnd
         foundMessage = ""
     else if foundMessage == "" and hasRecent and recent.hasEarlier
-      windowStart = recent.earlier
+      windowStart = "0"
       windowEnd = ""
   // The reader reached the last row shown, not the conversation's: the 50
   // after it
