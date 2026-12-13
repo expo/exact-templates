@@ -1,0 +1,7 @@
+/node_modules/
+# The development server's store, and what the notify worker writes while no push provider is connected
+/data/
+# The link to the pinned Snapback 6 checkout that `bun snapback6.mjs` makes, in a directory
+/.snapback6/
+# What `bun run codegen` generates from schema.ts
+/generated.ts

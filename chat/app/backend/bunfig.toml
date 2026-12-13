@@ -1,0 +1,4 @@
+[test]
+# What line coverage leaves out: the API `bun run codegen` generates, the tests' own helpers, and Mock GPT (the model
+# the tests talk to, with tests of its own)
+coveragePathIgnorePatterns = ["generated.ts", "test/**", "mock-openai/**"]
