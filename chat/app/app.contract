@@ -466,7 +466,7 @@ component ExactChat
     heardIn = openId
     heard = newestTheirs
   task incoming when openId != "" and atEnd key=`${persona}/${openId}/${newestTheirs}`
-    after(1, noteIncoming)
+    change(noteIncoming)
   // The send's scroll follows the transcript's end while the send flies:
   // a typing indicator that shows or goes, or a message that comes
   action followEnd
@@ -994,7 +994,7 @@ component ExactChat
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
                         // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
+                          AgentMessageRow(message=message, arriving=(message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
                           MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
                 else
@@ -1010,7 +1010,7 @@ component ExactChat
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
                         // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
+                          AgentMessageRow(message=message, arriving=(message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
                           MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
               // Nothing to show, as the server did not answer and the device

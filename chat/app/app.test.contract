@@ -598,7 +598,7 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   expect layout "agent-starter-strip" left == layout "transcript" left within 1
   expect layout "agent-starter-strip" right == layout "transcript" right within 1
   expect layout "open-catalog" left == layout "add" left within 1
-  expect tree has "agent-card-seed-1"
+  expect tree has "agent-body-seed-1"
   expect tree has "rich-callout"
   expect tree has "followups-seed-1"
   tap "contact"
