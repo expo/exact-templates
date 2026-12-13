@@ -1,3 +1,82 @@
+// An item of a Markdown list or checklist in an answer
+shape RichItem
+  id: string
+  text: string
+  checked: bool
+
+// A row of a Markdown table, or a source an answer cites
+shape RichRow
+  id: string
+  key: string
+  value: string
+
+// One part of a line in a card an agent composes (`blocks.ts`): what it shows
+// (text, badge, metric, meter, mark, code, divider), what a person sets
+// (check, choice, number) or what they press (button). Each kind reads the
+// fields it needs and leaves the rest at their defaults.
+shape UiLeaf
+  id: string
+  kind: string
+  // What a button's `{name}` reads: a check's or number's own, a choice's group
+  name: string
+  text: string
+  sub: string
+  value: string
+  delta: string
+  tone: string
+  style: string
+  align: string
+  status: string
+  percent: number
+  num: number
+  min: number
+  max: number
+  step: number
+  unit: string
+  checked: bool
+  language: string
+  // A button's message with `{name}`s, the message with them filled in, and
+  // whether each has a value; or the text it copies
+  template: string
+  send: string
+  ready: bool
+  copy: string
+
+// A line of a card: its parts side by side, sharing its width
+shape UiLine
+  id: string
+  leaves: UiLeaf[]
+
+// One choice inside an interactive poll message
+shape PollChoiceInfo
+  position: number
+  text: string
+  votes: number
+  voted: bool
+
+// One block of an answer: Markdown's (heading, paragraph, code, callout,
+// checklist, list, ordered, table), its sources (citations), or a card an
+// agent composes from parts (card)
+shape RichBlock
+  id: string
+  kind: string
+  language: string
+  title: string
+  tone: string
+  text: string
+  items: RichItem[]
+  rows: RichRow[]
+  lines: UiLine[]
+
+// One runnable entry in the distilled 12-example Agentic UI catalog
+shape CatalogItem
+  id: string
+  domain: string
+  title: string
+  summary: string
+  prompt: string
+  primitives: string
+
 shape Message
   id: string
   body: string
@@ -16,9 +95,41 @@ shape Message
   receipt: string
   // When it was read, for a receipt that says "Read"
   readAt: number
+  // The agent run that produced this message, empty for human messages
+  agentRun: string
+  // Structured rich blocks (empty for plain text messages)
+  blocks: RichBlock[]
+  // Agent reasoning trace and duration for collapsible "Thought for X.Xs" UI
+  thinking: string
+  thinkingMs: number
+  model: string
+  steps: AgentStepInfo[]
+  // Suggested follow-up prompts for the latest agent reply
+  followups: string[]
+  // Whether the current viewer reacted positively to this message
+  liked: bool
+  // Interactive poll fields (populated when this message is a poll)
+  pollQuestion: string
+  pollClosed: bool
+  // A vote for another choice adds to the person's, rather than replacing it
+  pollMultiple: bool
+  pollTotalVotes: number
+  pollChoices: PollChoiceInfo[]
 
-// A conversation as the list shows it: its person, its unsent draft, and
-// when its latest message was sent (0 with none) and its text
+// A person or AI agent on the chat's server: `id` is the name the app knows them by
+shape Person
+  id: string
+  name: string
+  short: string
+  initials: string
+  // Fictional, as `model.ts` says
+  phone: string
+  email: string
+  isAgent: bool
+
+// A conversation as the list shows it: its person or group, its unsent draft,
+// when its latest message was sent (0 with none) and its text, and whether the
+// viewer has read up to its newest message
 shape Thread
   id: string
   name: string
@@ -27,9 +138,11 @@ shape Thread
   // Fictional, as `model.ts` says
   phone: string
   email: string
+  isAgent: bool
   draft: string
   latestAt: number
   latestBody: string
+  seen: bool
 
 // Part of a conversation as its transcript shows it: its latest messages as
 // it opens, else a window the reader scrolled to, and the cursors that load
@@ -39,8 +152,6 @@ shape Window
   contact: string
   thread: Thread
   rows: Message[]
-  // The number its newest message was saved under, which a send counts on
-  serial: number
   hasEarlier: bool
   earlier: string
   earlierEnd: string
@@ -51,11 +162,109 @@ shape Window
   // when it holds the latest instead; "" for any other window
   around: string
 
-// A thread as its replies' transcript shows it, and the number its
-// conversation's newest message was saved under, which a send in it counts on
+// A thread as its replies' transcript shows it
 shape Replies
   rows: Message[]
-  serial: number
+
+// Who else is typing in the open conversation; `answer` counts the answers
+shape Typers
+  people: string[]
+  answer: number
+
+// What the change poll has heard (`model.ts`, `Feed`)
+shape Feed
+  ok: bool
+  error: string
+  answer: number
+  durable: number
+  queued: number
+  backoffMs: number
+
+// The open conversation's live stream: `presence` counts what it has said of
+// who is there (typing reads it), `streams` what it has brought of the
+// agent's draft (the agent's state reads it)
+shape Live
+  presence: number
+  streams: number
+
+// An AI agent registered on the server
+shape AgentInfo
+  principal: string
+  handle: string
+  name: string
+  short: string
+  initials: string
+  bio: string
+  model: string
+  tools: string[]
+  defaultMode: string
+  requireApproval: bool
+
+// One step of an agentic run
+shape AgentStepInfo
+  id: string
+  position: number
+  kind: string
+  tool: string
+  label: string
+  status: string
+  at: number
+  finishedAt: number
+
+// One agentic run in a conversation
+shape AgentRunInfo
+  id: string
+  agent: string
+  triggerMessage: string
+  requestedBy: string
+  status: string
+  model: string
+  summary: string
+  thinking: string
+  thinkingMs: number
+  replyMessage: string
+  error: string
+  promptTokens: number
+  completionTokens: number
+  reasoningTokens: number
+  startedAt: number
+  finishedAt: number
+  steps: AgentStepInfo[]
+
+// A remembered fact for a conversation
+shape AgentMemoryInfo
+  key: string
+  value: string
+  updatedBy: string
+  updatedAt: number
+
+// Live and durable agentic chat state for a conversation
+shape AgentState
+  contact: string
+  streaming: bool
+  streamStatus: string
+  streamLabel: string
+  streamThinking: string
+  streamBody: string
+  streamStartedAt: number
+  // The key Nova's answer will be saved under, which its live row takes from
+  // its first frame, so the saved message takes the same row
+  streamKey: string
+  streamBlocks: RichBlock[]
+  activeRunId: string
+  activeStatus: string
+  activeSummary: string
+  pendingStepId: string
+  pendingTool: string
+  pendingLabel: string
+  enabled: bool
+  mode: string
+  instructions: string
+  requireApproval: bool
+  // A group Nova is not in yet, which its options can add Nova to
+  canAdd: bool
+  runs: AgentRunInfo[]
+  memory: AgentMemoryInfo[]
 
 // A message chosen to share, its text kept as it is chosen
 shape ChosenMessage
@@ -150,6 +359,11 @@ keyframes receipt
 // The receipt's old words as they leave
 keyframes fade
   to opacity=0
+
+// A panel above the composer's field rises into place as it opens: half a
+// second on a curve close to UIKit's default spring (keyframes take no spring)
+keyframes panelIn
+  from opacity=0 translate="0px 12px"
 
 // A part of a new row that comes in where it is
 keyframes appear
