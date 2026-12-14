@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
+import { dropBoard, saveDrops } from '../board.ts';
 import { applyCardState, leafKinds, readBlock } from '../blocks.ts';
 import type { UiLeaf } from '../model.ts';
 import { startAppleModel } from './apple-model/server.mjs';
@@ -458,7 +459,8 @@ describe('the model client', () => {
       ['Connect4', [6, 5, 5, 4, 3, 4, 4, 3, 2, 3, 3]],
     ] as const) {
       const [game] = parseRichBlocks((await ask(prompt).turn).text);
-      const source = JSON.parse(game!.design).source;
+      expect(game!.text).toBe('drop');
+      const source = game!.lines[0]!.leaves[0]!.copy;
       expect(source).toStartWith('component App');
       const board = await openProgram(source);
       try {
@@ -472,6 +474,11 @@ describe('the model client', () => {
         }
         const win = board.act({ index: moves.at(-1) });
         expect(win.html).toContain('Amber wins!');
+        const native = dropBoard(win.state);
+        expect(native.status).toBe('Amber wins');
+        expect(native.moves).toBe(moves.join(''));
+        expect(native.rows.flatMap(row => row.cells.filter(c => c.won))).toHaveLength(4);
+        expect(JSON.parse(saveDrops(native.moves + '5'))).toEqual(JSON.parse(win.state));
         expect(board.act({ index: 5 }).state).toEqual(win.state);
         expect(board.act({ index: 7 }).html).not.toContain('wins!');
         expect(board.act({ index: 8 }).state).toEqual(board.first.state);

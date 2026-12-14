@@ -7,7 +7,8 @@
 // under the message (`applyCardState`), and a button sends a message that names those values (`{name}`), so one card
 // can mix inputs and actions however the agent composes it.
 
-import { emptyBoard, playBoard } from './board';
+import { dropBoard, emptyBoard, playBoard } from './board';
+import { dropFourSource } from './starters.generated';
 import type { RichBlock, RichItem, RichRow, UiLeaf, UiLine } from './model';
 
 /** Each part a card's line may hold, and what it reads (`text` for its words, unless said) */
@@ -246,6 +247,10 @@ export function applyCardState(blocks: RichBlock[], message: string, cards: Map<
     if (b.kind !== 'card') {
       return b;
     }
+    if (b.text === 'drop') {
+      const saved = cards.get(`design:${message}:${b.id}`);
+      return saved === undefined ? b : { ...b, board: dropBoard(saved) };
+    }
     if (b.design) {
       const saved = cards.get(`design:${message}:${b.id}`);
       return saved === undefined ? b : { ...b, design: JSON.stringify({ source: b.lines[0]!.leaves[0]!.copy, state: saved }) };
@@ -349,6 +354,9 @@ function readCard(raw: Record<string, unknown>, id: string): RichBlock {
     return block(id, 'card', { text: 'chat', title: text(card.title, 60) || 'Chat', tone: cardTones.has(tone) ? tone : 'info', lines, rows });
   }
   if (lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'text' && first.name === 'novaDesign' && first.copy) {
+    if (first.copy === dropFourSource) {
+      return block(id, 'card', { text: 'drop', title: text(card.title, 60) || 'Drop four', board: dropBoard(), lines });
+    }
     const design = JSON.stringify({ source: first.copy, state: '{}' });
     return block(id, 'card', { text: 'design', title: text(card.title, 60) || 'Interactive', design, lines });
   }

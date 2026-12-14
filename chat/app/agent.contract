@@ -1,4 +1,4 @@
-use Message, Page, RichBlock, CatalogItem, AgentState, Ink, Secondary, dot from "./types.contract"
+use Message, Page, BoardRow, RichBlock, CatalogItem, AgentState, Ink, Secondary, dot from "./types.contract"
 use stampDay from "./bubble.contract"
 use RowText from "exact:content"
 use getBattery, connection, powerState, BatteryManager, NetworkInformation, PowerState from "@exact/device"
@@ -137,6 +137,59 @@ component Design
       if messageId != ""
         for version in [revision] key=version
           iframe src="assets/nova.html" id=target sandbox="allow-scripts" message=report width="100%" height=height testId="design-view" aria-label=block.title
+
+fn piece(row: BoardRow, column: number): string = match row.cells.at(column) { case some(cell) => cell.mark, case none => "" }
+
+// Each column is one native button. The holes stay put as the new disc
+// falls, and a restored position has no entrance animation.
+component DropFour
+  inject
+    reduceMotion: bool
+    savingCard: bool
+  props
+    block: RichBlock
+    messageId: string
+    widgetUpdate: action
+  state landing = ""
+  derive board = block.board
+  derive played = board.moves.length > 0
+  derive writable = messageId != ""
+  derive won = board.done and board.rows.filter(line => line.cells.filter(cell => cell.won).length > 0).length > 0
+  derive amber = board.moves.length % 2 == (won ? 1 : 0)
+  derive amberDisc = "light-dark(#ffba55, #ffc269)"
+  derive mintDisc = "light-dark(#4adcc7, #60e1cf)"
+  derive key = `drop:${messageId}:${block.id}`
+  action drop(c: number)
+    let empty = board.rows.filter(row => piece(row, c) == "")
+    if writable and not board.done and empty.length > 0
+      landing = `${(empty.length - 1) * 7 + c}`
+      widgetUpdate(key, `${board.moves}${c}`)
+  action rewind(moves: string)
+    if writable
+      landing = ""
+      widgetUpdate(key, moves)
+  view
+    column testId="drop-four" min-width=0 max-width="22rem" width="100%" align-self="center" gap=10 aria-busy=savingCard
+      row align-items="center" gap=8
+        text block.title class=Ink font="-exact-headline" font-weight=700 min-width=0 flex=1 overflow-wrap="break-word"
+        button appearance="none" testId="drop-restart" press=rewind("") disabled=(not writable or not played) -exact-hit-slop="10px 4px"
+          text (board.done ? "Play again" : "Restart") font="-exact-subheadline" color="-exact-system-blue" opacity=(played ? 1 : 0.45)
+      row background-color="light-dark(#182440, #202d48)" padding=8 border-radius=19 gap=0 overflow="hidden"
+        for c in range(7) key=c
+          button appearance="none" testId=`drop-column-${c}` aria-label=`Column ${c + 1}, ${board.rows.map(row => piece(row, c) == "" ? "empty" : (piece(row, c) == "A" ? "Amber" : "Mint")).join(", ")}` press=drop(c) disabled=(not writable or board.done or board.rows.filter(row => piece(row, c) == "").length == 0) flex=1 min-width=0 padding=0
+            column gap=5 padding=2.5
+              for line in board.rows key=line.id
+                for cell in line.cells.slice(c, c + 1) key=cell.id
+                  box position="relative" aspect-ratio="1" width="100%" border-radius="50%" background-color="light-dark(#354363, #3c4b68)" aria-hidden=true
+                    box testId=`disc-${cell.id}` position="absolute" inset=0 border-radius="50%" background-color=(cell.mark == "A" ? amberDisc : mintDisc) opacity=(cell.mark == "" ? 0 : (won and not cell.won ? 0.55 : 1)) translate=(cell.mark == "" ? `0px -${(line.id + 1) * 140}%` : "0px 0px") transition=(landing == cell.id and not reduceMotion ? "translate -exact-spring(360, 28, 1)" : "none")
+                      if cell.won
+                        box testId=`win-${cell.id}` position="absolute" inset=4 border-radius="50%" border="2px solid light-dark(#182440, #202d48)"
+      row gap=8 align-items="center" min-height=28
+        if not board.done or won
+          box aria-hidden=true width=15 height=15 border-radius=8 background-color=(amber ? amberDisc : mintDisc) border="1px solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14))"
+        text board.status testId="drop-status" role="status" font="-exact-subheadline" font-weight=600 class=Ink flex=1 min-width=0
+        button appearance="none" press=rewind(board.moves.slice(0, -1)) disabled=(not writable or not played) testId="drop-undo" -exact-hit-slop="10px 4px"
+          text "Undo" font="-exact-subheadline" color="-exact-system-blue" opacity=(played ? 1 : 0.45)
 
 // A move writes the reader's own card state. The local rules supply the
 // opponent's reply in the same update, without another message to Nova.
@@ -375,6 +428,8 @@ component RichContent
                 text block.text font="-exact-footnote" class=AgentDetail white-space="pre-wrap" overflow-wrap="break-word"
         else if block.kind == "card" and block.design != ""
           Design(block=block, messageId=messageId, widgetUpdate=widgetUpdate)
+        else if block.kind == "card" and block.text == "drop"
+          DropFour(block=block, messageId=messageId, widgetUpdate=widgetUpdate)
         else if block.kind == "card" and block.text == "board"
           LineGame(block=block, messageId=messageId, widgetUpdate=widgetUpdate)
         else if block.kind == "card" and block.text == "chat"

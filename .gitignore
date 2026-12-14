@@ -34,3 +34,4 @@ softwear/app/.env.local
 
 # Built from backend/studio by the backend install
 chat/app/assets/nova.html
+chat/app/starters.generated.ts
