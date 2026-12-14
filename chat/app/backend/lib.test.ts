@@ -7,7 +7,9 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
-import { leafKinds } from '../blocks.ts';
+import { applyCardState, leafKinds, readBlock } from '../blocks.ts';
+import type { UiLeaf } from '../model.ts';
+import { startAppleModel } from './apple-model/server.mjs';
 import { startMockOpenAI } from './mock-openai/server.mjs';
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './workers/lib/providers.mjs';
 import { buildFormattingPayload, parseRichBlocks, suggestFollowups, toPlainText } from './workers/lib/rich.mjs';
@@ -156,6 +158,164 @@ describe('the model client', () => {
 
   afterAll(async () => {
     await mock.close();
+  });
+
+  test('the Mac provider streams the current conversation and keeps commands under the worker’s control', async (): Promise<void> => {
+    type Request = { instructions: string; history: { role: string; content: string }[]; prompt: string; short: boolean };
+    const inputs: Request[] = [];
+    const apple = await startAppleModel({
+      port: 0,
+      generate(input: Request, _signal: AbortSignal, send: (text: string) => void): void {
+        inputs.push(input);
+        send('A ');
+        send('blue jay.');
+      },
+    });
+    try {
+      const overrides = { baseUrl: apple.v1Url, model: 'apple-foundation' };
+      const ctx = { config: { instructions: '[model:mock-gpt-5-mini]' }, memory: [{ key: 'park', value: 'Oak Park' }] };
+      const history = [{ role: 'user', content: 'Sam: A blue bird visited.' }, { role: 'assistant', content: 'Where?' }];
+      const chunks: string[] = [];
+      const reply = await generateTurn({
+        config: config(overrides), ctx, systemPrompt: buildSystemPrompt(ctx), toolResults: [],
+        messages: [
+          { role: 'assistant', content: 'Action Plan\nItem · Owner · Status\nKickoff & goals: Sam · Ready' },
+          ...history,
+          { role: 'user', content: 'Sam: @Nova What bird did I find in the park?' },
+        ],
+        signal: new AbortController().signal,
+        onChunk(chunk: string): void { chunks.push(chunk); },
+      });
+      expect(inputs).toEqual([{ instructions: expect.stringContaining('Oak Park'), history, prompt: 'What bird did I find in the park?', short: true, presentation: 'auto' }]);
+      expect(inputs[0]!.instructions).not.toContain('[model:');
+      expect(inputs[0]!.instructions).not.toContain('Answer in Markdown:');
+      expect([chunks, reply.text, reply.reasoning, reply.toolCalls]).toEqual([['A ', 'blue jay.'], 'A blue jay.', undefined, undefined]);
+
+      const poll = 'Make a poll: Lunch? Salad or Soup';
+      expect((await ask(poll, { overrides }).turn).toolCalls).toEqual([{ name: 'create_poll', args: { question: 'Lunch?', choices: ['Salad', 'Soup'], multiple: false } }]);
+      const declined = await ask(poll, { overrides, toolResults: [{ name: 'create_poll', denied: true }] }).turn;
+      expect(declined.text).toContain('I won’t make a poll');
+      expect(declined.toolCalls).toBeUndefined();
+      expect((await ask('Remind us in 15 minutes to bring water', { overrides }).turn).toolCalls).toEqual([{ name: 'schedule_message', args: { body: 'bring water', delayMinutes: 15 } }]);
+      expect((await ask('[example:ex-004]', { overrides }).turn).text).toContain('```ui');
+      expect(inputs).toHaveLength(1);
+    } finally {
+      await apple.close();
+    }
+  });
+
+  test('the Mac sends a complete interactive card with a follow-up based on the reader’s selection', async (): Promise<void> => {
+    const checklist = { title: 'Picnic', tasks: ['Chill drinks', 'Pack fruit'] };
+    const options = { title: 'Lunch', options: [{ label: 'Tacos', reason: 'Easy to share' }, { label: 'Soup', reason: 'Warming' }] };
+    const apple = await startAppleModel({
+      port: 0,
+      generate(input: { presentation: string; prompt: string }, _signal: AbortSignal, send: (value: { card: string } | string) => void): void {
+        if (input.presentation === 'text') {
+          send('Here is more detail.');
+        } else {
+          send({ card: JSON.stringify(input.prompt === 'Plan a picnic' ? checklist : options) });
+        }
+      },
+    });
+    try {
+      const overrides = { baseUrl: apple.v1Url, model: 'apple-foundation' };
+      for (const [prompt, key, selection, expected] of [
+        ['Plan a picnic', 'b-0.0.0', '1', 'How can I do these tasks? Chill drinks'],
+        ['Help me choose lunch', 'b-0.pick', 'b-0.1.0', 'Tell me more about Soup.'],
+      ] as const) {
+        const { turn, chunks } = ask(prompt, { overrides });
+        const reply = await turn;
+        expect(chunks).toEqual([reply.text]);
+        const blocks = parseRichBlocks(reply.text);
+        const saved = buildFormattingPayload({ blocks });
+        const card = readBlock(saved.blocks[0]!, 0);
+        expect(card.kind).toBe('card');
+        expect(card.lines.at(-1)!.leaves[0]!.ready).toBe(false);
+        const [updated] = applyCardState([card], 'reply', new Map([[`ui:reply:${key}`, selection]]));
+        const action = updated!.lines.at(-1)!.leaves[0]!;
+        expect([action.ready, action.send]).toEqual([true, expected]);
+        expect((await ask(action.send, { overrides }).turn).text).toEqual('Here is more detail.');
+      }
+      expect((await ask('[voice] Plan a picnic', { overrides }).turn).text).toBe('Here is more detail.');
+    } finally {
+      await apple.close();
+    }
+  });
+
+  test('an open-ended request for UI offers questions the reader can tap, even after a refusal', async (): Promise<void> => {
+    const questions = ['How do I plan a picnic?', 'Which fruit is in season?', 'Why is the sky blue?'];
+    const modes: string[] = [];
+    const apple = await startAppleModel({
+      port: 0,
+      generate(input: { presentation: string; history: unknown[] }, _signal: AbortSignal, send: (value: { card: string } | string) => void): void {
+        modes.push(input.presentation);
+        if (input.presentation === 'questions' && input.history.length === 0) {
+          send({ card: JSON.stringify({ questions }) });
+        } else {
+          send('Ordinary reply');
+        }
+      },
+    });
+    try {
+      const overrides = { baseUrl: apple.v1Url, model: 'apple-foundation' };
+      const reply = await generateTurn({
+        config: config(overrides), ctx: {}, systemPrompt: 'You are Nova.', toolResults: [],
+        messages: [
+          { role: 'user', content: 'Sam: Show me generative UI.' },
+          { role: 'assistant', content: 'I cannot create an external interface.' },
+          { role: 'user', content: 'Sam: Generate UI for direct interaction with Nova' },
+        ],
+        signal: new AbortController().signal,
+      });
+      const [block] = parseRichBlocks(reply.text);
+      expect(block!.title).toBe('Ask Nova');
+      const buttons = block!.lines.map((line): UiLeaf => line.leaves[0]!);
+      expect(buttons.map((part): [string, string, boolean] => [part.kind, part.text, part.ready])).toEqual(questions.map((question): [string, string, boolean] => ['button', question, true]));
+      const tapped = buttons[0]!.send;
+      expect(tapped).toBe('Nova, How do I plan a picnic?');
+      expect((await ask(tapped, { overrides }).turn).text).toBe('Ordinary reply');
+      for (const [prompt, mode] of [
+        ['Can you give me a UI with buttons I can tap?', 'questions'],
+        ['Show me generative UI', 'questions'],
+        ['Can I see a UI for me to interact with?', 'questions'],
+        ['Make a UI to help me pick a hike', 'card'],
+        ['Show a packing list with generative UI', 'card'],
+        ['Can you make that interactive?', 'card'],
+        ['What is generative UI?', 'text'],
+        ['Write a UI in SwiftUI', 'text'],
+        ['[voice] Show me a UI', 'text'],
+      ] as const) {
+        await ask(prompt, { overrides }).turn;
+        expect(modes.at(-1)).toBe(mode);
+      }
+    } finally {
+      await apple.close();
+    }
+  });
+
+  test('closing the stream interrupts generation on the Mac', async (): Promise<void> => {
+    const stopped = Promise.withResolvers<void>();
+    const apple = await startAppleModel({
+      port: 0,
+      async generate(_input: unknown, signal: AbortSignal, send: (text: string) => void): Promise<void> {
+        signal.addEventListener('abort', (): void => stopped.resolve(), { once: true });
+        send('First sentence.');
+        await stopped.promise;
+      },
+    });
+    try {
+      const response = await fetch(`${apple.v1Url}/chat/completions`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'Sam: Tell me a story.' }] }),
+      });
+      const reader = response.body!.getReader();
+      const first = await reader.read();
+      expect(new TextDecoder().decode(first.value)).toContain('First sentence.');
+      await reader.cancel();
+      await stopped.promise;
+    } finally {
+      await apple.close();
+    }
   });
 
   test('streams reasoning, text, tool calls and token counts, and sends back the tools\' results', async () => {

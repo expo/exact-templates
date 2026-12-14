@@ -65,7 +65,7 @@ export function planCompletion({ messages = [], tools = [], model = DEFAULT_MODE
   return makePlan({ reasoning, content: direct.content, prompt: clean, slow });
 }
 
-function planToolCall(prompt, lower, available, triggerId) {
+export function planToolCall(prompt, lower, available, triggerId) {
   const id = (tag) => `call_${tag}_${Date.now().toString(36)}`;
 
   const poll = /(?:create\s+(?:a\s+)?)?poll[:\s]+([^?]+\?)\s*(.+)/i.exec(prompt);
@@ -154,7 +154,7 @@ function planToolCall(prompt, lower, available, triggerId) {
   return null;
 }
 
-function composeToolReply(toolResults) {
+export function composeToolReply(toolResults) {
   const sections = [];
   for (const tr of toolResults) {
     const name = tr.tool ?? tr.name;
