@@ -31,7 +31,7 @@ Keywords: chat, messaging, groups, mentions, inbox, transcript, split view, comp
 
 `blocks.ts` parses Nova’s answer on both the server and the device. A draft and its saved reply use the same row key. Text streams directly into the transcript. A standalone card appears once its controls can save changes. Copy, Read, Like and an optional next step share a footer. Tapping a suggestion sends its label.
 
-On iOS and macOS, Voice transcribes US English on the device. If the device needs a speech model, choose **Download English** before opening the microphone. Review the transcript and tap the arrow to send it to Nova.
+On iOS and macOS, Voice transcribes US English on the device. If the device needs a speech model, choose **Download English** before opening the microphone. The listening light stays on through pauses. The waveform follows the microphone level. Review the transcript and tap the arrow to send it to Nova.
 
 ## Adapt
 
@@ -52,7 +52,7 @@ Create a project from the repository root. The server setup builds the pinned Sn
 bun new.mjs chat ../my-chat --name "My Chat" --bundle-id com.example.chat
 cd ../my-chat
 (cd backend && bun snapback6.mjs && bun run codegen)
-for module in device media-capture speech-recognition speech-synthesis; do
+for module in device media-capture recording speech-recognition speech-synthesis; do
   bun exact.mjs add "$module"
 done
 bun exact.mjs web-build

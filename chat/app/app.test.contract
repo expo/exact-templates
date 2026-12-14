@@ -1009,26 +1009,29 @@ test "Voice explains microphone access and stops listening when dismissed"
   clock settle
   tap "open-voice"
   clock settle
-  expect layout "voice-display" height == 96
-  expect layout "voice-mic" top == layout "voice-display" top + 115 within 1
+  expect layout "voice-display" height == 76
+  expect layout "voice-mic" top == layout "voice-display" top + 82 within 1
   tap "voice-mic"
   clock data
   expect tree has "voice-error"
   expect tree missing "voice-status"
-  expect layout "voice-mic" top == layout "voice-display" top + 115 within 1
+  expect layout "voice-mic" top == layout "voice-display" top + 82 within 1
   prefer permission.microphone granted
   prefer permission.speech-recognition denied
   tap "voice-mic"
   clock data
   expect tree has "voice-error"
   expect tree missing "voice-status"
-  expect layout "voice-mic" top == layout "voice-display" top + 115 within 1
+  expect layout "voice-mic" top == layout "voice-display" top + 82 within 1
   expect tree missing "voice-cancel"
   prefer permission.speech-recognition granted
   tap "voice-mic"
   clock data
   expect tree missing "voice-error"
-  expect tree has "voice-status"
+  expect text "voice-status" == "Listening"
+  expect tree has "voice-listening"
+  expect tree has "voice-waveform"
+  expect layout "voice-waveform" top == layout "voice-display" top within 1
   expect tree missing "voice-settings"
   expect tree has "voice-cancel"
   prefer extension speech-recognition.heard="Hello Nova"
@@ -1039,13 +1042,18 @@ test "Voice explains microphone access and stops listening when dismissed"
   clock +15000
   clock data
   expect tree has "voice-transcript"
-  expect layout "voice-display" height == 96
-  expect layout "voice-mic" top == layout "voice-display" top + 115 within 1
+  expect tree has "voice-listening"
+  expect tree has "voice-waveform"
+  expect layout "voice-waveform" top == layout "voice-display" top within 1
+  expect layout "voice-display" height == 76
+  expect layout "voice-mic" top == layout "voice-display" top + 82 within 1
   tap "voice-close"
   clock settle
   tap "open-voice"
   clock settle
   expect tree missing "voice-cancel"
+  expect tree missing "voice-waveform"
+  expect tree missing "voice-listening"
   expect tree missing "voice-transcript"
   expect state recent.rows.length == 1
   tap "voice-mic"
@@ -1059,3 +1067,5 @@ test "Voice explains microphone access and stops listening when dismissed"
   clock settle
   expect state recent.rows.1.body == "Make a checklist"
   expect tree missing "voice-cancel"
+  expect tree missing "voice-waveform"
+  expect tree missing "voice-listening"

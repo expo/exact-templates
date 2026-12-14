@@ -866,16 +866,9 @@ component AgentMemorySheet
           button press=testSecurity testId="test-security-boundary"
             text "Try a Blocked Request"
 
-// The bars react to speech activity, including a pause between words.
-component VoiceWave
-  props
-    reverse: bool
-    active: bool
-    reduced: bool
-  view
-    row aria-hidden=true flex-direction=(reverse ? "row-reverse" : "row") align-items="center" gap=3 opacity=(active ? 0.9 : 0.36) transition=(reduced ? "none" : "opacity 160ms ease-out")
-      for bar in [4, 7, 12, 8, 16, 26, 14, 9, 18, 11, 6] key=bar
-        box width=3 height=bar border-radius=1.5 background-color="-exact-system-blue" scale=(active ? "1 1.65" : "1 1") transition=(reduced ? "none" : "scale 180ms ease-out")
+keyframes listenPulse
+  from opacity=0.48
+  to opacity=1
 
 // Check the English speech model before opening the microphone. On Apple
 // devices a recognizer can start successfully and immediately end if its
@@ -920,6 +913,7 @@ component AgentVoiceSheet
   derive needsDownload = apple and not dictation and language.availability == "downloadable" and not downloading
   derive unavailable = apple ? (not dictation and (language.availability == "unavailable" or failed(language))) : not speech.available
   derive listening = recognitionId != ""
+  derive live = listening and not finishing and heard.id == recognitionId and heard.state == "listening"
   derive starting = pending(openedMic) or pending(startedRec)
   derive finals = heard.results.map(r => r.alternatives.slice(0, 1).map(a => a.transcript).join("")).join(" ")
   derive interim = match heard.interim { case some(i) => i.alternatives.slice(0, 1).map(a => a.transcript).join(""), case none => "" }
@@ -1089,48 +1083,54 @@ component AgentVoiceSheet
   action openSettings
     openURL("app-settings:")
   view
-    dialog id="agent-voice" max-width=(platform == "macos" ? "540px" : "100%") testId="agent-voice" navigationDetent="424 large" close=dismissVoice width="100%" box-sizing="border-box"
+    dialog id="agent-voice" max-width=(platform == "macos" ? "540px" : "100%") testId="agent-voice" navigationDetent="288 large" close=dismissVoice width="100%" box-sizing="border-box"
       header class=SheetHeader background-color="pill.voice"
         text "Talk to Nova" role="heading" aria-level=2
         button commandfor="agent-voice" command="close" aria-label="Close" testId="voice-close"
           image "symbol:close"
       SheetPlacement(placement=sheetPosition, sheet="voice")
-      column align-items="center" padding="4px 22px 20px" background-color=sheetFill(platform)
-        scroll testId="voice-display" height=96 flex-shrink=0 align-self="stretch" overflow-y="auto" scrollFollowEnd=canSend
-          column min-height=96 gap=5 justify-content="center" align-items="center"
-            if voiceError != ""
-              text voiceError testId="voice-error" role="alert" font="-exact-body" class=Ink align-self="stretch" text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
-            else
-              text statusLabel testId="voice-status" role="status" font=(canSend ? "-exact-subheadline" : "-exact-body") class=AgentDetail text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
-              if canSend
-                text transcriptText testId="voice-transcript" font="-exact-title3" class=Ink text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
-        row align-items="center" justify-content="center" height=120 gap=8
+      column align-items="center" padding="0px 20px 8px" background-color=sheetFill(platform)
+        column testId="voice-display" height=76 flex-shrink=0 align-self="stretch" justify-content="center" align-items="center" gap=2
+          if live
+            row align-items="center" justify-content="center" gap=8 height=30 flex-shrink=0
+              box testId="voice-listening" aria-hidden=true width=9 height=9 border-radius=5 background-color="-exact-system-blue" animation=(reduced ? "none" : "listenPulse 760ms ease-in-out infinite alternate")
+              text "Listening" testId="voice-status" role="status" font="-exact-subheadline" font-weight=600 color="-exact-system-blue"
+              if trackId != "" and not reduced
+                audio-waveform track=trackId tint="#2688ff" testId="voice-waveform" width=132 height=30 pointer-events="none" aria-hidden=true
+              else if heard.speech
+                text "Speech detected" font="-exact-caption1" class=AgentDetail
+          // Reserve the two transcript lines before the first word arrives
+          scroll flex=1 align-self="stretch" overflow-y="auto" scrollFollowEnd=canSend
+            column min-height=(live ? 44 : 76) gap=2 justify-content="center" align-items="center"
+              if voiceError != ""
+                text voiceError testId="voice-error" role="alert" font="-exact-body" class=Ink align-self="stretch" text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
+              else
+                if not live
+                  text statusLabel testId="voice-status" role="status" font=(canSend ? "-exact-subheadline" : "-exact-body") class=AgentDetail text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
+                if canSend
+                  text transcriptText testId="voice-transcript" font="-exact-body" class=Ink text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
+        row align-self="stretch" align-items="center" justify-content="center" height=76 gap=8 margin-bottom=12
           if showSetup
-            button buttonStyle="filled" press=toggleMic testId="voice-setup" min-height=48
-              if needsDownload
-                image "symbol:download"
+            button buttonStyle="filled" press=toggleMic testId="voice-setup" min-height=46
               text buttonLabel
-          else
-            VoiceWave(reverse=false, active=((listening and heard.speech) or speaking), reduced=reduced)
-            box width=120 height=120 display="flex" align-items="center" justify-content="center" position="relative"
-              box aria-hidden=true position="absolute" width=116 height=116 border-radius=58 background-color="pill.voice" animation=(listening and not reduced ? "dot 950ms ease-in-out infinite alternate" : "none")
-              box aria-hidden=true position="absolute" width=98 height=98 border-radius=49 background-color="light-dark(#d7e7ff, #1b3960)"
-              button press=toggleMic testId="voice-mic" aria-label=buttonLabel disabled=(job != "") appearance="none" display="flex" align-items="center" justify-content="center" width=82 height=82 border-radius=41 background-color="-exact-system-blue" background-image="linear-gradient(145deg, #2688ff, #334adb)" opacity=(job == "" ? 1 : 0.55)
-                image (canSend ? "symbol:send" : (listening or speaking ? "symbol:stop-fill" : "symbol:microphone")) color="light-dark(#ffffff, #ffffff)" font-size=34 aria-hidden=true
-            VoiceWave(reverse=true, active=((listening and heard.speech) or speaking), reduced=reduced)
-        row min-height=48 align-items="center" justify-content="center" gap=18
-          if needsSettings and platform == "ios"
-            button press=openSettings testId="voice-settings" min-height=44
-              text "Open Settings" color="-exact-system-blue"
-          else if wantsMic or canSend
-            button press=cancelMic testId="voice-cancel" min-height=44
-              text "Cancel"
-          else if speaking
-            text "Stop Reading" font="-exact-subheadline" class=AgentDetail
-          else if showSetup or downloading or voiceError != ""
             button press=useKeyboard testId="voice-keyboard" min-height=44
               text "Use Keyboard"
-        row align-self="stretch" align-items="center" gap=10 padding="14px 2px" border-top="1px solid -exact-separator"
+          else
+            row flex=1 align-items="center" justify-content="center"
+              if needsSettings and platform == "ios"
+                button press=openSettings testId="voice-settings" min-height=44
+                  text "Settings" color="-exact-system-blue" text-align="center"
+              else if wantsMic or canSend
+                button press=cancelMic testId="voice-cancel" min-height=44
+                  text "Cancel"
+              else if downloading or voiceError != ""
+                button press=useKeyboard testId="voice-keyboard" min-height=44
+                  text "Use Keyboard"
+            box width=76 height=76 border-radius=38 background-color=(live ? "light-dark(#cfe5ff, #1b3960)" : "pill.voice") display="flex" align-items="center" justify-content="center"
+              button press=toggleMic testId="voice-mic" aria-label=buttonLabel disabled=(job != "") appearance="none" display="flex" align-items="center" justify-content="center" width=64 height=64 border-radius=32 background-color="-exact-system-blue" background-image="linear-gradient(145deg, #2688ff, #334adb)" opacity=(job == "" ? 1 : 0.55)
+                image (canSend ? "symbol:send" : (listening or speaking ? "symbol:stop-fill" : "symbol:microphone")) color="light-dark(#ffffff, #ffffff)" font-size=28 aria-hidden=true
+            box flex=1
+        row align-self="stretch" align-items="center" gap=10 padding="10px 2px" border-top="1px solid -exact-separator"
           image "symbol:speaker" font-size=20 color="-exact-system-blue" aria-hidden=true
           text "Read Replies Aloud" class=Ink font="-exact-body" flex=1
           input type="checkbox" switch checked=autoSpeak change=setAutoSpeak aria-label="Read Replies Aloud" testId="voice-autospeak"
