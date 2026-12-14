@@ -616,7 +616,7 @@ component ExactChat
     showModal("agent-voice")
   action voiceClosed
     voiceOpen = false
-    if speakingId != "" or tts.speaking
+    if speakingId != "" or tts.speaking or tts.pending
       stopSpeaking()
   action openMemory
     showModal("agent-memory")
@@ -1159,7 +1159,7 @@ component ExactChat
       if conversation.isAgent
         AgentExamplesSheet(sheetPosition=pillPosition, items=catalog, selectedDomain=catalogDomain, searchQuery=catalogQuery, setDomain=setCatalogDomain, setQuery=setCatalogQuery, launchExample=sendStarter, closed=examplesClosed)
         AgentMemorySheet(sheetPosition=pillPosition, agent=agentState, messageCount=loaded.length, now=now, utcOffset=wall.utcOffset, toggleApproval=toggleApprovalGate, forgetFact=forgetFact, sendPrompt=sendStarter)
-        AgentVoiceSheet(sheetPosition=sheetPosition, agentActive=agentActive, speaking=tts.speaking, autoSpeak=autoSpeak, naturalVoice=(readingVoice != ""), reduced=viewport.prefersReducedMotion, sendSpoken=sendStarter, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, closed=voiceClosed)
+        AgentVoiceSheet(sheetPosition=sheetPosition, opened=voiceOpen, agentActive=(agentActive or pending(changed) or not hasRecent), speaking=(tts.speaking or tts.pending), autoSpeak=autoSpeak, reduced=viewport.prefersReducedMotion, sendSpoken=sendStarter, toggleAutoSpeak=toggleAutoSpeak, stopSpeaking=stopSpeaking, closed=voiceClosed)
       // The keyboard overlay invokes these same two buttons
       column id="add-menu" popover="auto" role="menu" aria-label="Add to conversation"
         button hatch="receive-message" data-action-title=receiveTitle press=receive popovertarget="add-menu" popovertargetaction="hide" testId="receive"

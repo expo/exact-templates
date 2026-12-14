@@ -9,6 +9,7 @@ theme
   arcade.detail = light-dark(#e0e1ff, #d5d6f6)
   arcade.accent = light-dark(#89f5ee, #7ff6ea)
   arcade.label = light-dark(#141631, #0d0d21)
+  pill.voice = light-dark(#eaf2ff, #122243)
   pill.memory = light-dark(#ebf7f0, #14261e)
 
 icons

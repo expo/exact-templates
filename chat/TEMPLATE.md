@@ -31,6 +31,8 @@ Keywords: chat, messaging, groups, mentions, inbox, transcript, split view, comp
 
 `blocks.ts` parses Nova’s answer on both the server and the device. A draft and its saved reply use the same row key. Text streams directly into the transcript. A standalone card appears once its controls can save changes. Copy, Read, Like and an optional next step share a footer. Tapping a suggestion sends its label.
 
+On iOS and macOS, Voice transcribes US English on the device. If the device needs a speech model, choose **Download English** before opening the microphone. Review the transcript and tap the arrow to send it to Nova.
+
 ## Adapt
 
 - Change the sample people, group and history in `backend/seed.mjs`. Back up any development data first.

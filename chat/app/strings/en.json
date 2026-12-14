@@ -1,4 +1,4 @@
 {
-  "purpose.microphone": "Listens to your voice so you can dictate messages or talk with Nova hands-free.",
-  "purpose.recognition": "Transcribes your speech into messages for your conversation."
+  "purpose.microphone": "Chat uses the microphone to turn your speech into a message for Nova.",
+  "purpose.recognition": "Chat uses speech recognition to show your words before you send them to Nova."
 }

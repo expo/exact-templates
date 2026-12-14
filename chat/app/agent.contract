@@ -3,7 +3,7 @@ use stampDay from "./bubble.contract"
 use RowText from "exact:content"
 use getBattery, connection, powerState, BatteryManager, NetworkInformation, PowerState from "@exact/device"
 use getUserMedia, stopTrack, MediaStream, MediaStreamTrack from "@exact/media-capture"
-use startSpeechRecognition, stopSpeechRecognition, abortSpeechRecognition, speechRecognitionState, SpeechRecognitionInfo, SpeechRecognitionState from "@exact/speech-recognition"
+use startSpeechRecognition, stopSpeechRecognition, abortSpeechRecognition, speechRecognitionState, speechRecognitionStatus, speechRecognitionAvailability, installSpeechRecognition, SpeechRecognitionInfo, SpeechRecognitionState, SpeechRecognitionStatus, SpeechRecognitionAvailability, SpeechRecognitionInstall from "@exact/speech-recognition"
 
 // The system and network a phone reports, as a person would name them
 fn platformName(p: string): string = p == "ios" ? "iOS" : (p == "android" ? "Android" : (p == "macos" ? "macOS" : (p == "web" ? "a web browser" : p)))
@@ -866,20 +866,29 @@ component AgentMemorySheet
           button press=testSecurity testId="test-security-boundary"
             text "Try a Blocked Request"
 
-// Voice, in a sheet: Speak listens (`@exact/media-capture`,
-// `@exact/speech-recognition`) and sends what it heard; while the switch is on,
-// Nova's replies are read aloud. Closing the sheet by its button or a swipe
-// down stops listening and reading.
+// The bars react to speech activity, including a pause between words.
+component VoiceWave
+  props
+    reverse: bool
+    active: bool
+    reduced: bool
+  view
+    row aria-hidden=true flex-direction=(reverse ? "row-reverse" : "row") align-items="center" gap=3 opacity=(active ? 0.9 : 0.36) transition=(reduced ? "none" : "opacity 160ms ease-out")
+      for bar in [4, 7, 12, 8, 16, 26, 14, 9, 18, 11, 6] key=bar
+        box width=3 height=bar border-radius=1.5 background-color="-exact-system-blue" scale=(active ? "1 1.65" : "1 1") transition=(reduced ? "none" : "scale 180ms ease-out")
+
+// Check the English speech model before opening the microphone. On Apple
+// devices a recognizer can start successfully and immediately end if its
+// language is missing. Only use a fallback that keeps audio on the device.
 component AgentVoiceSheet
   inject
     platform: string
   props
     sheetPosition: string
+    opened: bool
     agentActive: bool
     speaking: bool
     autoSpeak: bool
-    // Reading has an enhanced or premium voice to use
-    naturalVoice: bool
     reduced: bool
     sendSpoken: action
     toggleAutoSpeak: action
@@ -888,35 +897,90 @@ component AgentVoiceSheet
   state trackId = ""
   state recognitionId = ""
   state wantsMic = false
-  derive listening = recognitionId != ""
+  state finishing = false
+  state requestedSend = false
+  state heldWords = ""
   state voiceError = ""
-  resource heard = speechRecognitionState(recognition=recognitionId, interval=80) as shape SpeechRecognitionState else empty()
+  state needsSettings = false
+  state preferredInput = "automatic"
+  derive apple = platform == "ios" or platform == "macos"
+  resource language = speechRecognitionAvailability(langs=["en-US"], processLocally=true) when opened and apple as shape SpeechRecognitionAvailability else empty() transient
+  resource speech = speechRecognitionStatus(lang="en-US", processLocally=apple, apple.engine="sfSpeechRecognizer") when opened as shape SpeechRecognitionStatus else empty() transient
+  resource heard = speechRecognitionState(recognition=recognitionId, interval=80) when recognitionId != "" as shape SpeechRecognitionState else empty() transient
+  mutation installed as shape SpeechRecognitionInstall refreshes language, speech then onInstall
   mutation openedMic as shape MediaStream then onMicOpened
   mutation startedRec as shape SpeechRecognitionInfo then onRecStarted
-  mutation stoppedRec as shape SpeechRecognitionInfo
+  mutation stoppedRec as shape SpeechRecognitionInfo refreshes heard
+  mutation abortedRec as shape SpeechRecognitionInfo
   mutation closedTrack as shape MediaStreamTrack
+  derive checking = opened and ((apple and not current(language) and not failed(language)) or (not current(speech) and not failed(speech)))
+  derive localDictation = apple and speech.available and speech.local and speech.state != "denied"
+  derive dictation = localDictation and (preferredInput == "dictation" or (preferredInput == "automatic" and (language.availability != "available" or failed(language))))
+  derive downloading = pending(installed) or (apple and not dictation and language.availability == "downloading")
+  derive needsDownload = apple and not dictation and language.availability == "downloadable" and not downloading
+  derive unavailable = apple ? (not dictation and (language.availability == "unavailable" or failed(language))) : not speech.available
+  derive listening = recognitionId != ""
+  derive starting = pending(openedMic) or pending(startedRec)
   derive finals = heard.results.map(r => r.alternatives.slice(0, 1).map(a => a.transcript).join("")).join(" ")
   derive interim = match heard.interim { case some(i) => i.alternatives.slice(0, 1).map(a => a.transcript).join(""), case none => "" }
-  derive transcriptText = listening and heard.id == recognitionId ? `${finals}${finals != "" and interim != "" ? " " : ""}${interim}`.trim() : ""
-  derive waitingForSpeech = listening and transcriptText == ""
-  derive micDenied = match failure(openedMic) { case some(e) => e.code == "NotAllowedError", case none => false }
-  derive speechDenied = match failure(startedRec) { case some(e) => e.code == "NotAllowedError", case none => false }
-  derive starting = pending(openedMic) or pending(startedRec)
-  derive statusLabel = starting ? "Starting…" : listening ? (heard.speech ? "Hearing you…" : "Listening…") : (speaking ? "Nova is speaking…" : (agentActive ? "Nova is thinking…" : "Tap Speak to talk with Nova."))
+  derive words = listening and heard.id == recognitionId ? `${finals}${finals != "" and interim != "" ? " " : ""}${interim}`.trim() : ""
+  derive transcriptText = words != "" ? words : heldWords
+  derive canSend = transcriptText != ""
+  derive job = checking ? "Checking voice input…" : downloading ? "Downloading English…" : starting ? "Starting microphone…" : finishing ? "Finishing…" : agentActive ? "Nova is thinking…" : ""
+  derive readyText = needsDownload ? "Voice needs a one-time English download." : unavailable ? "Voice input is unavailable on this device." : "Tap the microphone to start."
+  derive statusLabel = job != "" ? job : listening ? "Listening…" : canSend ? "Ready to send" : speaking ? "Nova is speaking…" : readyText
+  derive buttonLabel = canSend ? "Send" : listening ? "Stop" : speaking ? "Stop reading" : needsDownload ? "Download English" : unavailable ? "Check again" : "Speak"
+  derive showSetup = not wantsMic and not canSend and not speaking and job == "" and (needsDownload or unavailable)
+  task keepWords when listening and words != "" key=words
+    change(remember)
+  action remember
+    heldWords = words
   action setAutoSpeak(on: bool)
     if on != autoSpeak
+      if not on and speaking
+        stopSpeaking()
       toggleAutoSpeak()
   action toggleMic
     if listening
-      stopAndSend()
+      // Keep the track and its state subscription until the final words
+      // arrive. A tap before the first word stops without sending.
+      finishing = true
+      requestedSend = canSend
+      send stoppedRec = stopSpeechRecognition(recognition=recognitionId)
+    else if canSend
+      sendSpoken(transcriptText)
+      heldWords = ""
+    else if speaking
+      stopSpeaking()
     else
       voiceError = ""
-      wantsMic = true
-      if speaking
-        stopSpeaking()
-      send openedMic = getUserMedia(audio=true)
-  // Closing Voice can beat either permission prompt. A late answer still
-  // owns its track or recognizer, and must release it before the next start.
+      needsSettings = false
+      if needsDownload
+        send installed = installSpeechRecognition(langs=["en-US"], processLocally=true)
+      else if unavailable
+        if apple
+          refresh language
+        refresh speech
+      else
+        wantsMic = true
+        if not apple and not speech.inputs.includes("track") and speech.inputs.includes("microphone")
+          send startedRec = startSpeechRecognition(microphone=true, lang="en-US", continuous=true, interimResults=true, history=200)
+        else
+          send openedMic = getUserMedia(audio=true)
+  action onInstall(result: SpeechRecognitionInstall)
+    if not result.installed
+      downloadFailed()
+  task installFailed when failed(installed) key=true
+    change(downloadFailed)
+  action downloadFailed
+    if opened
+      voiceError = "Couldn’t download English. Check your connection and try again."
+  task downloadingElsewhere when opened and downloading and not pending(installed) key=true
+    every(2000, checkLanguage)
+  action checkLanguage
+    refresh language
+  // A permission prompt can finish after dismissal. Release any late
+  // handle instead of starting a recording in a closed sheet.
   action onMicOpened(stream: MediaStream)
     let tid = match stream.tracks.at(0) { case some(t) => t.id, case none => "" }
     if not wantsMic
@@ -926,104 +990,150 @@ component AgentVoiceSheet
       micFailed()
     else
       trackId = tid
-      send startedRec = startSpeechRecognition(track=tid, lang="en-US", continuous=true, interimResults=true)
+      if dictation
+        send startedRec = startSpeechRecognition(track=tid, lang="en-US", continuous=true, interimResults=true, processLocally=true, history=200, apple.engine="sfSpeechRecognizer", apple.taskHint="dictation")
+      else
+        send startedRec = startSpeechRecognition(track=tid, lang="en-US", continuous=true, interimResults=true, processLocally=apple, history=200)
   action onRecStarted(recognition: SpeechRecognitionInfo)
     if not wantsMic
       if recognition.id != ""
-        send stoppedRec = abortSpeechRecognition(recognition=recognition.id)
+        send abortedRec = abortSpeechRecognition(recognition=recognition.id)
     else if recognition.id == ""
       recognitionFailed()
     else
       recognitionId = recognition.id
-  // A refusal does not run the mutation's success handler
   task micRefused when failed(openedMic) key=true
     change(micFailed)
   action micFailed
     if wantsMic
       wantsMic = false
-      voiceError = micDenied ? (platform == "ios" ? "Microphone access is off. Turn it on in Settings." : "Allow microphone access in your settings and try again.") : "Couldn’t open the microphone. Check that it’s available and try again."
+      let denied = match failure(openedMic) { case some(e) => e.code == "NotAllowedError", case none => false }
+      needsSettings = denied
+      voiceError = denied ? "Allow microphone access in Settings to talk to Nova." : "The microphone is unavailable. Check your audio input and try again."
   task recognitionRefused when failed(startedRec) key=true
     change(recognitionFailed)
-  task recognitionEnded when listening and heard.id == recognitionId and heard.state == "ended" key=recognitionId
-    after(1, recognitionFailed)
   action recognitionFailed
     if wantsMic
+      let denied = match failure(startedRec) { case some(e) => e.code == "NotAllowedError", case none => false }
+      reportFailure(denied ? "not-allowed" : "audio-capture")
+  task recognitionEnded when listening and heard.id == recognitionId and heard.state == "ended" key=recognitionId
+    after(1, complete)
+  action complete
+    let reason = match heard.error { case some(e) => e, case none => "" }
+    if requestedSend and canSend and reason == "" and not agentActive
+      sendSpoken(transcriptText)
+      heldWords = ""
       releaseMic()
-      if speechDenied
-        voiceError = platform == "ios" ? "Speech Recognition is off. Turn it on in Settings." : "Allow speech recognition in your settings and try again."
+    else if canSend
+      // An interruption never sends on the speaker’s behalf.
+      heldWords = transcriptText
+      releaseMic()
+    else
+      reportFailure(reason)
+  task unableToFinish when listening and (failed(heard) or (finishing and failed(stoppedRec))) key=recognitionId
+    after(1, interrupt)
+  task finishTimeout when finishing key=recognitionId
+    after(5000, interrupt)
+  action interrupt
+    if listening
+      send abortedRec = abortSpeechRecognition(recognition=recognitionId)
+      if canSend
+        heldWords = transcriptText
+        releaseMic()
       else
-        voiceError = "Speech recognition stopped. Tap Speak to try again."
-  action stopAndSend
-    let spoken = transcriptText
-    send stoppedRec = stopSpeechRecognition(recognition=recognitionId)
+        reportFailure("aborted")
+  action reportFailure(reason: string)
     releaseMic()
-    if spoken != ""
-      sendSpoken(spoken)
+    // A device can advertise local dictation even when it cannot start.
+    // Offer the English model instead of retrying the same recognizer.
+    if dictation and language.availability == "downloadable" and reason != "" and reason != "no-speech"
+      preferredInput = "download"
+      voiceError = "Dictation isn’t available. Download English to use voice input."
+    else if reason == "not-allowed"
+      needsSettings = true
+      voiceError = "Allow speech recognition in Settings to talk to Nova."
+    else if reason == "network"
+      voiceError = "Speech recognition lost its connection. Check your network and try again."
+    else if reason == "no-speech" or reason == ""
+      voiceError = "I didn’t hear anything. Tap the microphone to try again."
+    else if not dictation and localDictation
+      preferredInput = "dictation"
+      voiceError = "Voice input was interrupted. Tap the microphone to try on-device dictation."
+    else if reason == "language-not-supported" and apple
+      refresh language
+      voiceError = "English speech recognition isn’t ready on this device."
+    else
+      voiceError = "Voice input was interrupted. Check your microphone and try again."
   action cancelMic
     if listening
-      send stoppedRec = abortSpeechRecognition(recognition=recognitionId)
+      send abortedRec = abortSpeechRecognition(recognition=recognitionId)
+    heldWords = ""
     releaseMic()
   action releaseMic
     wantsMic = false
+    finishing = false
+    requestedSend = false
     recognitionId = ""
     if trackId != ""
       send closedTrack = stopTrack(track=trackId)
       trackId = ""
   action dismissVoice
     voiceError = ""
+    needsSettings = false
+    preferredInput = "automatic"
     cancelMic()
     closed()
+  action useKeyboard
+    close("agent-voice")
+    focus("composer")
   action openSettings
     openURL("app-settings:")
   view
-    dialog id="agent-voice" max-width=(platform == "macos" ? "540px" : "100%") testId="agent-voice" navigationDetent="450 large" close=dismissVoice width="100%" box-sizing="border-box"
-      header class=SheetHeader background-color=sheetFill(platform)
-        text "Voice" role="heading" aria-level=2
+    dialog id="agent-voice" max-width=(platform == "macos" ? "540px" : "100%") testId="agent-voice" navigationDetent="424 large" close=dismissVoice width="100%" box-sizing="border-box"
+      header class=SheetHeader background-color="pill.voice"
+        text "Talk to Nova" role="heading" aria-level=2
         button commandfor="agent-voice" command="close" aria-label="Close" testId="voice-close"
           image "symbol:close"
       SheetPlacement(placement=sheetPosition, sheet="voice")
-      column gap=12 padding="8px 20px 20px" align-items="center" background-color=sheetFill(platform)
-        // Give status, errors and dictation the same space. A longer transcript
-        // scrolls within it so Speak and Send stay under the same finger.
-        scroll testId="voice-display" height=96 flex-shrink=0 align-self="stretch" overflow-y="auto" scrollFollowEnd=(transcriptText != "")
-          column min-height=96 gap=6 justify-content="center" align-items="center"
+      column align-items="center" padding="4px 22px 20px" background-color=sheetFill(platform)
+        scroll testId="voice-display" height=96 flex-shrink=0 align-self="stretch" overflow-y="auto" scrollFollowEnd=canSend
+          column min-height=96 gap=5 justify-content="center" align-items="center"
             if voiceError != ""
-              text voiceError testId="voice-error" role="alert" font="-exact-body" class=Ink text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
+              text voiceError testId="voice-error" role="alert" font="-exact-body" class=Ink align-self="stretch" text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
             else
-              row align-items="center" gap=8
-                text statusLabel testId="voice-status" font="-exact-body" class=Ink text-align="center"
-                if (listening or speaking) and not reduced
-                  row gap=3 align-items="center" aria-hidden=true
-                    box width=3 height=8 border-radius=1.5 background-color=(listening ? "-exact-system-red" : "-exact-system-blue") animation="dot 0.9s ease-in-out infinite alternate"
-                    box width=3 height=15 border-radius=1.5 background-color=(listening ? "-exact-system-red" : "-exact-system-blue") animation="dot 0.9s ease-in-out 0.15s infinite alternate"
-                    box width=3 height=10 border-radius=1.5 background-color=(listening ? "-exact-system-red" : "-exact-system-blue") animation="dot 0.9s ease-in-out 0.3s infinite alternate"
-              if transcriptText != ""
+              text statusLabel testId="voice-status" role="status" font=(canSend ? "-exact-subheadline" : "-exact-body") class=AgentDetail text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
+              if canSend
                 text transcriptText testId="voice-transcript" font="-exact-title3" class=Ink text-align="center" white-space="pre-wrap" overflow-wrap="break-word"
-        // Speak, then Send once it has heard something (Stop before then); its
-        // three labels share one cell, as wide as the widest, so it keeps its size
-        button appearance="none" press=toggleMic disabled=(starting or (not listening and agentActive)) testId="voice-mic" aria-label=(listening ? (transcriptText != "" ? "Send" : "Stop") : "Speak") display="flex" flex-direction="row" align-items="center" justify-content="center" gap=8 min-height=50 padding="0 28px" border-radius=25 background-color=(waitingForSpeech ? "-exact-system-red" : "-exact-system-blue")
-          box class=IconSlot font-size="1.05rem"
-            image (waitingForSpeech ? "symbol:stop-fill" : (listening ? "symbol:send" : "symbol:microphone")) aria-hidden=true font-size="1.05rem" color="light-dark(#ffffff, #ffffff)"
-          box display="grid" aria-hidden=true
-            text "Speak" grid-row="1" grid-column="1" font="-exact-headline" color="light-dark(#ffffff, #ffffff)" visibility=(listening ? "hidden" : "visible")
-            text "Stop" grid-row="1" grid-column="1" font="-exact-headline" color="light-dark(#ffffff, #ffffff)" visibility=(waitingForSpeech ? "visible" : "hidden")
-            text "Send" grid-row="1" grid-column="1" font="-exact-headline" color="light-dark(#ffffff, #ffffff)" visibility=(listening and transcriptText != "" ? "visible" : "hidden")
-        // What else the moment allows, in one line of fixed height
-        row align-items="center" justify-content="center" gap=16 min-height=44
-          if voiceError != "" and (micDenied or speechDenied) and platform == "ios"
-            button appearance="none" press=openSettings testId="voice-settings" min-height=44
+        row align-items="center" justify-content="center" height=120 gap=8
+          if showSetup
+            button buttonStyle="filled" press=toggleMic testId="voice-setup" min-height=48
+              if needsDownload
+                image "symbol:download"
+              text buttonLabel
+          else
+            VoiceWave(reverse=false, active=((listening and heard.speech) or speaking), reduced=reduced)
+            box width=120 height=120 display="flex" align-items="center" justify-content="center" position="relative"
+              box aria-hidden=true position="absolute" width=116 height=116 border-radius=58 background-color="pill.voice" animation=(listening and not reduced ? "dot 950ms ease-in-out infinite alternate" : "none")
+              box aria-hidden=true position="absolute" width=98 height=98 border-radius=49 background-color="light-dark(#d7e7ff, #1b3960)"
+              button press=toggleMic testId="voice-mic" aria-label=buttonLabel disabled=(job != "") appearance="none" display="flex" align-items="center" justify-content="center" width=82 height=82 border-radius=41 background-color="-exact-system-blue" background-image="linear-gradient(145deg, #2688ff, #334adb)" opacity=(job == "" ? 1 : 0.55)
+                image (canSend ? "symbol:send" : (listening or speaking ? "symbol:stop-fill" : "symbol:microphone")) color="light-dark(#ffffff, #ffffff)" font-size=34 aria-hidden=true
+            VoiceWave(reverse=true, active=((listening and heard.speech) or speaking), reduced=reduced)
+        row min-height=48 align-items="center" justify-content="center" gap=18
+          if needsSettings and platform == "ios"
+            button press=openSettings testId="voice-settings" min-height=44
               text "Open Settings" color="-exact-system-blue"
-          else if listening
-            button press=cancelMic testId="voice-cancel"
+          else if wantsMic or canSend
+            button press=cancelMic testId="voice-cancel" min-height=44
               text "Cancel"
           else if speaking
-            button press=stopSpeaking testId="voice-stop-speaking"
-              text "Stop Reading"
-        row align-items="center" gap=8 align-self="stretch"
-          text "Read Replies Aloud" flex=1
+            text "Stop Reading" font="-exact-subheadline" class=AgentDetail
+          else if showSetup or downloading or voiceError != ""
+            button press=useKeyboard testId="voice-keyboard" min-height=44
+              text "Use Keyboard"
+        row align-self="stretch" align-items="center" gap=10 padding="14px 2px" border-top="1px solid -exact-separator"
+          image "symbol:speaker" font-size=20 color="-exact-system-blue" aria-hidden=true
+          text "Read Replies Aloud" class=Ink font="-exact-body" flex=1
           input type="checkbox" switch checked=autoSpeak change=setAutoSpeak aria-label="Read Replies Aloud" testId="voice-autospeak"
-        if platform == "ios" and not naturalVoice
-          text "For a more natural voice, download an Enhanced or Premium English voice in Settings › Accessibility › Read & Speak › Voices." testId="voice-download-hint" font="-exact-footnote" class=AgentDetail align-self="stretch"
 
 // Inline Approve/Decline card for paused mutating tool calls.
 component AgentApprovalCard

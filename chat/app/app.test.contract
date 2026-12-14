@@ -966,6 +966,43 @@ test "a non-tailed balloon replies from its menu and gains a tail when the messa
   clock data
   expect state threadRoot == "seed-11"
 
+test "Voice offers the keyboard when speech recognition is unavailable"
+  prefer extension speech-recognition.speechRecognitionStatus={"available":false,"local":false}
+  tap "conversation-nova"
+  clock settle
+  tap "open-voice"
+  clock settle
+  expect tree has "voice-setup"
+  expect tree missing "voice-mic"
+  tap "voice-keyboard"
+  clock settle
+  expect closed "agent-voice"
+  expect state recent.rows.length == 1
+
+test "Voice can cancel a partial phrase and stop before hearing any words"
+  prefer permission.microphone granted
+  prefer permission.speech-recognition granted
+  tap "conversation-nova"
+  clock settle
+  tap "open-voice"
+  clock settle
+  tap "voice-mic"
+  clock data
+  tap "voice-mic"
+  clock settle
+  expect tree missing "voice-cancel"
+  expect tree has "voice-error"
+  tap "voice-mic"
+  clock data
+  prefer extension speech-recognition.heard="This is a draft"
+  clock +750
+  clock data
+  expect text "voice-transcript" == "This is"
+  tap "voice-cancel"
+  clock settle
+  expect tree missing "voice-transcript"
+  expect state recent.rows.length == 1
+
 test "Voice explains microphone access and stops listening when dismissed"
   prefer permission.microphone denied
   tap "conversation-nova"
@@ -973,19 +1010,19 @@ test "Voice explains microphone access and stops listening when dismissed"
   tap "open-voice"
   clock settle
   expect layout "voice-display" height == 96
-  expect layout "voice-mic" top == layout "voice-display" top + 108 within 1
+  expect layout "voice-mic" top == layout "voice-display" top + 115 within 1
   tap "voice-mic"
   clock data
   expect tree has "voice-error"
   expect tree missing "voice-status"
-  expect layout "voice-mic" top == layout "voice-display" top + 108 within 1
+  expect layout "voice-mic" top == layout "voice-display" top + 115 within 1
   prefer permission.microphone granted
   prefer permission.speech-recognition denied
   tap "voice-mic"
   clock data
   expect tree has "voice-error"
   expect tree missing "voice-status"
-  expect layout "voice-mic" top == layout "voice-display" top + 108 within 1
+  expect layout "voice-mic" top == layout "voice-display" top + 115 within 1
   expect tree missing "voice-cancel"
   prefer permission.speech-recognition granted
   tap "voice-mic"
@@ -1003,7 +1040,7 @@ test "Voice explains microphone access and stops listening when dismissed"
   clock data
   expect tree has "voice-transcript"
   expect layout "voice-display" height == 96
-  expect layout "voice-mic" top == layout "voice-display" top + 108 within 1
+  expect layout "voice-mic" top == layout "voice-display" top + 115 within 1
   tap "voice-close"
   clock settle
   tap "open-voice"
@@ -1014,10 +1051,11 @@ test "Voice explains microphone access and stops listening when dismissed"
   tap "voice-mic"
   clock data
   prefer extension speech-recognition.heard="Make a checklist"
-  clock +1500
+  clock +1000
   clock data
   expect text "voice-transcript" == "Make a checklist"
   tap "voice-mic"
   clock data
+  clock settle
   expect state recent.rows.1.body == "Make a checklist"
   expect tree missing "voice-cancel"
