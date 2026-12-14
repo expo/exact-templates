@@ -27,23 +27,61 @@ try {
 
   browser = await chromium.launch();
   const sam = await open(page);
+  await sam.getByTestId('conversation-alex').click();
+  await sam.getByTestId('receipt-seed-12').waitFor();
+
+  step('A late read receipt stays under the latest bubble without moving either message');
+  await sam.getByTestId('composer').fill('Hi');
+  await sam.getByTestId('send').click();
+  const latest = sam.locator('[data-testid^="bubble-sent-"]');
+  const previous = sam.getByTestId('bubble-seed-12');
+  const receipts = sam.locator('[data-testid^="receipt-"]');
+  await latest.waitFor();
+  await sam.getByTestId('send-flight').waitFor({ state: 'detached' });
+  assert.equal(await receipts.count(), 0);
+  const positions = () => Promise.all([previous.boundingBox(), latest.boundingBox()]);
+  const pending = await positions();
+  assert.ok(pending[0] && pending[1]);
+  const words = sam.locator('[data-testid^="outgoing-text-bubble-sent-"]');
+  const sentRow = sam.locator('[data-testid^="row-sent-"]').filter({ has: words });
+  const rowHeight = async () => (await sentRow.boundingBox()).height;
+  const pendingHeight = await rowHeight();
+
   const alex = await open(page);
   // Alex's browser is Alex: the account menu's switch
   await alex.getByTestId('account').click();
   await alex.getByTestId('account-alex').click();
-  await alex.getByTestId('conversation-sam').click();
-  await sam.getByTestId('conversation-alex').click();
-  await Promise.all([sam.getByTestId('composer').waitFor(), alex.getByTestId('composer').waitFor()]);
+  await alex.getByTestId('conversation-sam').waitFor();
+  const delivered = await visibleReceipt(sam, 'Delivered');
+  assert.deepEqual(await positions(), pending);
+  step('Alex can preview the message while it still says Delivered');
+  await alex.getByTestId('conversation-sam').click({ button: 'right' });
+  const preview = alex.getByTestId('peek-preview').filter({ hasText: 'Hi' });
+  await preview.waitFor();
+  assert.equal(await receipts.innerText(), 'Delivered');
+  await preview.click();
+  await alex.getByTestId('composer').waitFor();
+  const label = await visibleReceipt(sam, 'Read');
+  assert.equal(label.y, delivered.y);
+  assert.ok(Math.abs(label.x + label.width - delivered.x - delivered.width) < 1);
+  assert.equal(await receipts.count(), 1);
+  assert.deepEqual(await positions(), pending);
+  const body = await words.boundingBox();
+  assert.ok(body && label.y >= body.y + body.height);
+  assert.ok(label.x + label.width <= pending[1].x + pending[1].width);
   const theirs = (page, text) => page.locator('[data-testid^="incoming-text-"]', { hasText: text });
   const typing = (page) => page.getByTestId('typing-indicator');
 
   step('Alex types, and Sam sees them typing');
   await alex.getByTestId('composer').pressSequentially('On my way', { delay: 50 });
   await typing(sam).waitFor({ timeout: 5000 });
+  assert.equal(await receipts.count(), 1);
 
-  step('Alex sends: the message comes, and the typing goes');
+  step('Alex sends and the receipt goes away without shrinking the preceding row');
   await alex.getByTestId('send').click();
   await theirs(sam, 'On my way').waitFor({ timeout: 5000 });
+  await receipts.waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(await rowHeight(), pendingHeight);
   await typing(sam).waitFor({ state: 'detached', timeout: 5000 });
 
   step('Sam answers; Alex, at the end of the conversation, reads it, and Sam sees Read');
@@ -79,6 +117,18 @@ try {
     child.kill('SIGTERM');
   }
   rmSync(site, { recursive: true, force: true });
+}
+
+// A receipt has a layout box during its delay and fade. Measure it once it is readable.
+async function visibleReceipt(page, prefix) {
+  const box = await page.waitForFunction((prefix) => {
+    const label = document.querySelector('[data-testid^="receipt-"]');
+    if (label?.textContent.startsWith(prefix) && getComputedStyle(label).opacity === '1') {
+      return label.getBoundingClientRect().toJSON();
+    }
+    return false;
+  }, prefix, { timeout: 5000 });
+  return box.jsonValue();
 }
 
 function step(what) {

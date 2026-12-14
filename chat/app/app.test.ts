@@ -138,9 +138,12 @@ describe('sending', () => {
     expect(await ask('command', ['sam', 'send', 'alex', 'On my way', '', '', 1, 'sent-1'])).toEqual({ id: 'sent-1', error: '' });
     expect((await ask('loadTranscript', ['sam', 'alex', '', '', '', 0])).rows.at(-1)).toMatchObject({ id: 'sent-1', body: 'On my way', mine: true, receipt: '' });
     await ask('changes', ['alex', 0]);
-    expect((await ask('loadTranscript', ['alex', 'sam', '', '', '', 0])).rows.at(-1)).toMatchObject({ id: 'sent-1', mine: false });
+    // Alex's device has synced. No transcript or preview needs to be open.
     const receipt = async (): Promise<string> => (await ask('loadTranscript', ['sam', 'alex', '', '', '', 0])).rows.at(-1).receipt;
     expect(await until(ask, 'sam', async () => await receipt() === 'Delivered')).toBe(true);
+    const inbox = await ask('loadInbox', ['alex', 0, 50, 0]);
+    expect(inbox.find((thread: { id: string }): boolean => thread.id === 'sam')).toMatchObject({ seen: false });
+    expect((await ask('loadTranscript', ['alex', 'sam', '', '', '', 0])).rows.at(-1)).toMatchObject({ id: 'sent-1', mine: false });
     expect(await ask('command', ['alex', 'read', 'sam', '', '', '', 2, ''])).toEqual({ id: '', error: '' });
     expect(await until(ask, 'sam', async () => await receipt() === 'Read')).toBe(true);
     expect((await ask('command', ['sam', 'send', 'alex', 'Again', '', '', 3, 'sent-1'])).error).toContain('KEY_TAKEN');

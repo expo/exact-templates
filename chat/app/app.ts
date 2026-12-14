@@ -81,9 +81,6 @@ const sources: Sources = {
     const ready = opened.get(persona);
     const room = ready === undefined || behind(ready, durable) ? undefined : roomOf(ready, contact);
     if (ready !== undefined && room !== undefined && ready.members.has(room)) {
-      // The receipt runs on after the answer, where a native host refuses its network request: it then waits in the
-      // client's outbox for the change poll's next sync
-      void deliver(ready, room);
       return transcript(ready, room, contact, start, end, found);
     }
     return (async (): Promise<Window> => {
@@ -92,7 +89,6 @@ const sources: Sources = {
       }
       const session = await fresh(persona, durable, storage);
       const asked = await required(session, contact);
-      await deliver(session, asked);
       return transcript(session, asked, contact, start, end, found);
     })();
   },
@@ -252,6 +248,12 @@ const sources: Sources = {
       const after = client.getPosition();
       const held = polled.has(persona) && failures === 0;
       polled.add(persona);
+      // Show new messages as soon as the poll answers. The next poll
+      // acknowledges them before it waits. Use the cursor from before
+      // these writes so that messages synced with them still wake the poll.
+      if (held) {
+        await acknowledgeDeliveries(session);
+      }
       const hint = await fetch(`${origin}/v1/hint?after=${after}&timeout_ms=${held ? 25000 : 0}`, {
         headers: { authorization: `Bearer ${client.getAuthState().bearerToken ?? ''}` },
         exactHeld: held,
@@ -265,6 +267,11 @@ const sources: Sources = {
       const { position } = (text === '' ? {} : JSON.parse(text)) as { position?: number | string };
       if (!held || hint.status === 401 || (position !== undefined && BigInt(position) > after) || client.getOfflineStatus().pendingActions > 0) {
         await synced(session);
+        // On launch or reconnect, confirm the server is reachable first.
+        // Offline, a receipt should not join the user's unsent messages.
+        if (!held) {
+          await acknowledgeDeliveries(session);
+        }
       }
       failures = 0;
       return { ok: true, error: '', answer: feedAnswers, durable: Number(client.getPosition()), queued: client.getOfflineStatus().pendingActions, backoffMs: 0 };
@@ -888,12 +895,19 @@ function transcript(session: Session, room: string, contact: string, start: stri
   return start === '' && end === '' && found !== '' ? { ...part, around: found } : part;
 }
 
-/** Marks the room received as far as the person's device holds the other members' messages there */
-async function deliver(session: Session, room: string): Promise<void> {
-  const mine = session.api.read.memberStates(room).find((state): boolean => state._key === session.me);
-  const through = Math.max(0, ...session.api.read.messages(room).filter((row): boolean => row.sender !== session.me).map((row): number => row.ordinal));
-  if (through > (mine?.delivered_ordinal ?? 0)) {
-    await session.api.ops.markReceived(room, { through }).catch((): void => {});
+/** Delivery belongs to the receiving device. Opening a conversation marks it read separately. */
+async function acknowledgeDeliveries(session: Session): Promise<void> {
+  const { read, ops } = session.api;
+  for (const room of rooms(session)) {
+    const delivered = read.memberStates(room).find((state): boolean => state._key === session.me)?.delivered_ordinal ?? 0;
+    if (lastOrdinal(session, room) <= delivered) {
+      continue;
+    }
+    const through = read.messages(room).reduce((latest, row): number =>
+      row.sender === session.me ? latest : Math.max(latest, row.ordinal), delivered);
+    if (through > delivered) {
+      await ops.markReceived(room, { through }).catch((): void => {});
+    }
   }
 }
 

@@ -9,6 +9,7 @@ fresh
 test "sending clears the draft and saves the message across a relaunch"
   tap "conversation-alex"
   clock settle
+  expect tree has "receipt-seed-12"
   expect disabled "send"
   type "composer" "I’m on my way!"
   expect enabled "send"
@@ -22,10 +23,12 @@ test "sending clears the draft and saves the message across a relaunch"
   expect state transcript.12.body == "I’m on my way!"
   clock +2000
   expect state flying == ""
-  // The server has it, and Alex's app does not yet: no receipt under it,
-  // and the one Alex last read keeps saying Read
+  // Alex has only read the preceding message. Keep that fact in the
+  // transcript without leaving a label between the two balloons.
   expect state transcript.12.receipt == ""
-  expect state receiptId == "seed-12"
+  expect state transcript.11.receipt == "Read"
+  expect state lastMessageId == state transcript.12.id
+  expect tree missing "receipt-seed-12"
   reload
   clock data
   expect state inbox.0.latestBody == "I’m on my way!"
@@ -58,6 +61,7 @@ test "the + card has the other person type and send, through the server"
   clock until state typing == true within 5000
   expect tree has "typing-indicator"
   expect state typers.people == ["alex"]
+  expect tree has "receipt-seed-12"
   // The poll asks again, and hears Alex stop typing as they send
   clock +1
   tap "add"
@@ -74,6 +78,7 @@ test "the + card has the other person type and send, through the server"
   expect tree missing "typing-indicator"
   expect state transcript.12.body == "That sounds perfect. See you soon!"
   expect state transcript.12.mine == false
+  expect tree missing "receipt-seed-12"
   clock +400
   expect state arrivedId == ""
 
@@ -486,7 +491,8 @@ test "a message the other person reads says Read"
   tap "conversation-alex"
   clock settle
   expect state transcript.12.receipt == "Read"
-  expect state receiptId == state transcript.12.id
+  expect state lastMessageId == state transcript.12.id
+  expect tree missing "receipt-seed-12"
 
 test "deleting a conversation deletes its messages for you alone"
   tap "conversation-alex"
