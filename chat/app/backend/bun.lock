@@ -1,0 +1,19 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "chat-backend",
+      "dependencies": {
+        "@expo/snapback6": "file:.snapback6/checkout/packages/snapback6",
+      },
+    },
+  },
+  "packages": {
+    "@expo/snapback6": ["@expo/snapback6@file:.snapback6/checkout/packages/snapback6", { "devDependencies": { "typescript": "^5.8.3" }, "optionalDependencies": { "@expo/snapback6-darwin-arm64": "0.2.5", "@expo/snapback6-darwin-x64": "0.2.5", "@expo/snapback6-linux-arm64-gnu": "0.2.5", "@expo/snapback6-linux-arm64-musl": "0.2.5", "@expo/snapback6-linux-x64-gnu": "0.2.5", "@expo/snapback6-linux-x64-musl": "0.2.5", "@expo/snapback6-win32-x64": "0.2.5" }, "peerDependencies": { "react": ">=18.0.0" }, "optionalPeers": ["react"], "bin": { "snapback6": "bin/snapback6.js" } }],
+
+    "@expo/snapback6-darwin-arm64": ["@expo/snapback6-darwin-arm64@0.2.5", "", { "os": "darwin", "cpu": "arm64" }, "sha512-zT+O0mxdyW8G7Ksh3iNiLUY7mYuBBd7BlYe+LDo+jRxQ3DVtkeptCwaZhoHaXrmWpsIB/bdL5OlLopcQC8fNiQ=="],
+
+    "typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
+  }
+}
