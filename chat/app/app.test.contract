@@ -649,6 +649,22 @@ test "Nova renders rich blocks, expandable thinking, model switch, voice, and wh
   expect closed "agent-voice"
   expect state voiceOpen == false
 
+test "sending to Nova clears a multiline draft as its row enters the transcript"
+  tap "conversation-nova"
+  clock settle
+  type "composer" "First line\nSecond line"
+  clock settle
+  tap "send"
+  expect state transcript.1.body == "First line\nSecond line"
+  expect state rowsShown.length == 1
+  clock +50
+  expect text "composer" == ""
+  expect state rowsShown.1.id == state flying
+  clock +600
+  expect state flying == ""
+  expect tree missing "send-flight"
+  expect state rowsShown.1.body == "First line\nSecond line"
+
 test "a chat app in a reply lets me try both sides without sending to the outer conversation"
   tap "conversation-nova"
   clock settle
