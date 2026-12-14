@@ -702,9 +702,8 @@ component AgentMessageRow
                         box class=IconSlot font-size="0.705882rem"
                           image (step.status == "succeeded" or step.status == "approved" ? "symbol:checkmark" : (step.status == "failed" or step.status == "denied" ? "symbol:close" : "symbol:timer")) aria-hidden=true color=(step.status == "succeeded" or step.status == "approved" ? "-exact-system-green" : (step.status == "failed" or step.status == "denied" ? "-exact-system-red" : "-exact-system-blue"))
                         text step.label font="-exact-caption1" class=AgentDetail flex=1 min-width=0
-              // Move the fade with the clip. A mask on the resizing column
-              // keeps its collapsed height until the spring finishes.
-              box position="absolute" bottom=-10 left=0 right=0 height=20 pointer-events="none" aria-hidden=true background-image="linear-gradient(to bottom, transparent, -exact-background 10px)" -exact-layout-transition=(reduced ? "none" : "-exact-spring(438.65, 41.888, 1)")
+              // Slide the gradient past the clip as the last line comes into view
+              box testId=`thinking-fade-${message.id}` position="absolute" bottom=(showThinking ? -20 : -10) left=0 right=0 height=20 pointer-events="none" aria-hidden=true background-image="linear-gradient(to bottom, transparent, -exact-background 10px)" -exact-layout-transition=(reduced ? "none" : "-exact-spring(438.65, 41.888, 1)")
         if hasAnswer
           column testId=`agent-body-${message.id}` min-width=0 gap=8
             if message.blocks.length > 0

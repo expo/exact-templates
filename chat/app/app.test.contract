@@ -621,9 +621,10 @@ test "Nova renders rich blocks, expandable thinking, model switch, voice, and wh
   expect tree missing "info-call"
   tap "info-close"
   clock settle
-  // The thinking is a disclosure, folded until its toggle opens it
+  // Once open, the disclosure shows the last line clear of the gradient
   tap "thinking-toggle-seed-1"
-  expect tree has "thinking-body-seed-1"
+  clock settle
+  expect layout "thinking-fade-seed-1" top >= layout "thinking-body-seed-1" bottom
   // How it answers is a menu, its choice checked
   tap "agent-model-toggle"
   tap "agent-mode-fast"
