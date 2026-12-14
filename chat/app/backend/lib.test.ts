@@ -324,6 +324,44 @@ describe('the model client', () => {
     }
   });
 
+  test('poll confirmations stay out of subsequent answers and model history', async (): Promise<void> => {
+    const suffix = 'Done: the message is acknowledged, and the context is preserved as requested.';
+    const prompt = { role: 'user', content: 'Sam: Make a poll: Lunch? Salad or Soup' };
+    const question = { role: 'assistant', content: 'Lunch?' };
+    const inputs: unknown[] = [];
+    const apple = await startAppleModel({
+      port: 0,
+      generate(input: { history: unknown[] }, _signal: AbortSignal, send: (text: string) => void): void {
+        inputs.push(input.history);
+        for (const letter of 'Hello.' + suffix) {
+          send(letter);
+        }
+      },
+    });
+    try {
+      const settings = config({ baseUrl: apple.v1Url, model: 'apple-foundation' });
+      const poll = await ask('Make a poll: Lunch? Salad or Soup', {
+        overrides: settings, toolResults: [{ name: 'create_poll', output: { question: question.content } }],
+      }).turn;
+      const messages = [prompt, question, { role: 'assistant', content: poll.text }];
+      const previous = { role: 'user', content: 'Sam: What were the poll options?' };
+      const chunks: string[] = [];
+      const reply = await generateTurn({
+        config: settings, ctx: {}, systemPrompt: 'You are Nova.', toolResults: [],
+        messages: [...messages, ...messages, previous, { role: 'assistant', content: 'Hello.' + suffix }, previous],
+        signal: new AbortController().signal,
+        onChunk(chunk: string): void { chunks.push(chunk); },
+      });
+      expect(inputs).toEqual([[prompt, question, previous, { role: 'assistant', content: 'Hello.' }]]);
+      expect(chunks.join('')).toBe('Hello.');
+      expect(reply.text).toBe('Hello.');
+      expect(parseFormatting({ blocks: [{ kind: 'paragraph', text: 'Hello.' + suffix }] }).blocks[0]?.text).toBe('Hello.');
+      expect(parseFormatting({ blocks: [{ kind: 'code', text: 'Hello.' + suffix }] }).blocks[0]?.text).toBe('Hello.' + suffix);
+    } finally {
+      await apple.close();
+    }
+  });
+
   test('the Mac provider streams the current conversation and keeps commands under the worker’s control', async (): Promise<void> => {
     type Request = { instructions: string; history: { role: string; content: string }[]; prompt: string; short: boolean };
     const inputs: Request[] = [];

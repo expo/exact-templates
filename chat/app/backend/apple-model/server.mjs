@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import { readBlock } from '../../blocks.ts';
+import { answerText } from '../../formatting.ts';
 import { gameCard, gamePrompt, lineGame } from '../arcade.mjs';
 import { chatPreview, wantsChatPreview } from '../chat-preview.mjs';
 import { button, card as uiCard, choice, matchCatalogExample, meter, metric, number } from '../mock-openai/catalog.mjs';
@@ -82,6 +83,15 @@ export function startAppleModel({ port = 4412, generate, feedbackDir } = {}) {
       active.add(controller);
       const timer = setTimeout(() => controller.abort(), 40_000);
       let started = false;
+      let generated = '';
+      let written = 0;
+      const flush = streaming => {
+        const visible = answerText(generated, streaming);
+        if (visible.length > written) {
+          emit({ content: visible.slice(written) });
+          written = visible.length;
+        }
+      };
       try {
         let design = turn.design;
         if (!design) {
@@ -89,16 +99,22 @@ export function startAppleModel({ port = 4412, generate, feedbackDir } = {}) {
             if (content?.design) {
               design = turn.prompt;
             } else if (typeof content?.nextStep === 'string') {
+              flush(false);
               const text = content.nextStep.trim();
               if (started && !controller.signal.aborted && text && text.length <= 90 && text !== turn.prompt && !/[{}`\p{Cc}\p{Bidi_Control}]/u.test(text)) {
                 emit({ content: '\n\n' + uiCard('', 'neutral', [[{ ...button(text, text, 'secondary'), name: 'novaNextStep' }]]) });
               }
             } else if (!controller.signal.aborted) {
-              const text = typeof content === 'string' ? content : renderCard(JSON.parse(content.card), turn);
-              emit({ content: text });
+              if (typeof content === 'string') {
+                generated += content;
+                flush(true);
+              } else {
+                emit({ content: renderCard(JSON.parse(content.card), turn) });
+              }
               started = true;
             }
           });
+          flush(false);
         }
         if (design && !controller.signal.aborted) {
           requested = true;
@@ -145,6 +161,32 @@ export function startAppleModel({ port = 4412, generate, feedbackDir } = {}) {
       });
     });
   });
+}
+
+// The worker records both the question and a fixed acknowledgement for a
+// poll. Repeated examples teach the model to append confirmations to ordinary
+// replies. Keep each distinct question and its original request once.
+function conversation(messages, keepPolls) {
+  const history = [];
+  const polls = new Set();
+  for (const message of messages) {
+    if (message.role !== 'assistant') {
+      history.push(message);
+      continue;
+    }
+    const last = history.at(-1);
+    const request = history.at(-2);
+    if (last?.role === 'assistant' && request?.role === 'user' &&
+        message.content === composeToolReply([{ tool: 'create_poll', output: { question: last.content } }])) {
+      if (!keepPolls || polls.has(request.content)) {
+        history.splice(-2);
+      }
+      polls.add(request.content);
+      continue;
+    }
+    history.push({ ...message, content: answerText(message.content) });
+  }
+  return history;
 }
 
 function promptOf(content) {
@@ -248,7 +290,7 @@ function prepare({ messages, model, tools = [] }) {
 
   // Omit the demo's fixed kickoff table and, when the reader sends a
   // selection, the list of unselected tasks that would compete with it.
-  const history = messages.slice(0, -1).filter(message => {
+  const history = conversation(messages.slice(0, -1), !greeting(prompt)).filter(message => {
     if (message.role !== 'assistant') {
       return message.role === 'user';
     }
@@ -262,7 +304,14 @@ function prepare({ messages, model, tools = [] }) {
 
 // A request to use controls in this chat is different from a question about
 // building an interface. Keep voice, source code and explanations in text.
+function greeting(prompt) {
+  return /^(?:hi|hey|hello|thanks|thank you|ok(?:ay)?|great|good (?:morning|evening))(?: nova)?[.,! ?]*$/i.test(prompt);
+}
+
 function presentationFor(prompt) {
+  if (greeting(prompt)) {
+    return 'text';
+  }
   if (prompt.startsWith('Help me reach my goal for ')) {
     return 'checklist';
   }

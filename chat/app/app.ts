@@ -3,7 +3,7 @@ import type { Answer, Database, Overlay, Result, Sources, Storage } from './app.
 import { filterCatalog } from './catalog';
 import { applyCardState } from './blocks';
 import { saveDrops } from './board';
-import { parseFormatting } from './formatting';
+import { answerText, parseFormatting } from './formatting';
 import { peekMessage, summary } from './preview';
 import {
   append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, present, searchLimit, sending, streamText, viewing,
@@ -778,7 +778,7 @@ function messagesOf(session: Session, room: string, history: RoomHistory, rows: 
   const votes = read.votes(room);
   const cards = new Map(read.cardStates().filter((row): boolean => row._key.startsWith(`${room}/`)).map((row): [string, string] => [row._key.slice(room.length + 1), row.value]));
   const bodies = rows.some((row): boolean => !!row.thread)
-    ? new Map(history.all.map((row): [string, string] => [row._key, row.body ?? '']))
+    ? new Map(history.all.map((row): [string, string] => [row._key, textOf(session, row)]))
     : undefined;
   return rows.map((row): SavedMessage => {
     const mine = row.sender === session.me;
@@ -814,7 +814,8 @@ function messagesOf(session: Session, room: string, history: RoomHistory, rows: 
 /** What a message says: its text, or what an event changed */
 function textOf(session: Session, row: MessageRow): string {
   if (row.kind !== 'event') {
-    return row.body ?? '';
+    const body = row.body ?? '';
+    return row.sender === AGENT && row.kind === 'text' ? answerText(body) : body;
   }
   const event = JSON.parse(row.event ?? '{}') as { type?: string; account?: string };
   const name = (account: string | undefined): string =>

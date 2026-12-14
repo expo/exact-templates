@@ -3,6 +3,19 @@
 import { readBlock } from './blocks';
 import type { AgentStepInfo, PollChoiceInfo, RichBlock } from './model';
 
+// The Mac model sometimes copied the poll confirmation onto the end of a
+// spoken answer. Match only the joined suffix, leaving quoted examples alone.
+const acknowledgement = 'Done: the message is acknowledged, and the context is preserved as requested.';
+
+export function answerText(text: string, streaming = false): string {
+  const at = text.lastIndexOf('D');
+  if (at > 0 && /[.!?]/.test(text[at - 1]!) &&
+      (streaming ? acknowledgement.startsWith(text.slice(at)) : text.slice(at) === acknowledgement)) {
+    return text.slice(0, at);
+  }
+  return text;
+}
+
 const emptyFormatting = {
   blocks: [] as RichBlock[], thinking: '', thinkingMs: 0, model: '', steps: [] as AgentStepInfo[], followups: [] as string[],
   pollQuestion: '', pollClosed: false, pollTotalVotes: 0, pollChoices: [] as PollChoiceInfo[],
@@ -20,6 +33,9 @@ export function parseFormatting(raw: unknown): typeof emptyFormatting {
   const asRecs = (v: unknown): Record<string, unknown>[] =>
     Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => x !== null && typeof x === 'object') : [];
   const parts = asRecs(rec.blocks).map((b, i): RichBlock => readBlock(b, i));
+  if (parts.length === 1 && parts[0]?.kind === 'paragraph') {
+    parts[0].text = answerText(parts[0].text);
+  }
   const blocks = parts.filter((part): boolean => part.kind !== 'nextStep');
   return {
     blocks,
