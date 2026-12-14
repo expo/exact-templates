@@ -380,29 +380,13 @@ keyframes dot
 shape Page
   platform: string
 
-// The transcript's times, which a drag toward the leading side brings in
-// from beyond the trailing margin (`MessageRow`). How far the balloons
-// travel for a finger's pull: one to one at first, approaching 66 points as
-// a scroll view's rubber band approaches its end.
-fn timeTravel(pull: number): number = pull > 0 ? 66 * (1 - 1 / (1 + pull / 66)) : 0
-// The travel that shows the time column whole: 56 points, 370 of pull
-fn timeReveal(): number = 56
-// How much of the time column shows
-fn timeShown(travel: number): number = min(1, travel / timeReveal())
-// The column's width: the room the widest short time takes in the time's
-// own font, 54 points at the default text size, growing with it
+// Follow the finger until the timestamp fits. Resist only the extra pull.
+fn timeReveal(): number = 72
+fn extraPull(pull: number): number = max(0, pull - timeReveal()) / 14
+fn timeTravel(pull: number): number = min(pull, timeReveal()) + 14 * (1 - 1 / (1 + extraPull(pull)))
+fn timeReleaseVelocity(vx: number, pull: number): number = max(-1400, min(1400, vx / ((1 + extraPull(pull)) * (1 + extraPull(pull)))))
 fn timeColumn(bodySize: number): number = bodySize * 54 / 17
-// The room a received balloon leaves at its row's trailing side at its
-// widest (its `max-width`)
-fn balloonRoom(): number = 89.333333
-// Trailing inset for the time column so timestamps breathe from the screen's right edge
 fn timeTrailing(): number = 10
-// How far a balloon travels when timestamps are revealed: sent balloons clear
-// the time column with 8 points to spare; received (gray) balloons stay still.
-fn balloonTravel(travel: number, mine: bool, column: number): number = mine ? travel * (column + timeTrailing() + 8) / timeReveal() : 0
-// How far the column stands toward the trailing side of its place on the
-// margin: at rest, its own width, trailing spacing and 16 points more, so it
-// starts clear of a sent balloon even where the margin is 0, and 0 once shown.
-fn timeOffset(shown: number, column: number): number = (1 - shown) * (column + timeTrailing() + 16)
-// Finger release velocity scaled by the rubber-band slope at `pull` for `-exact-translate-velocity`.
-fn timeReleaseVelocity(vx: number, pull: number): number = max(-1400, min(1400, vx / ((1 + max(0, pull) / 66) * (1 + max(0, pull) / 66))))
+fn balloonRoom(): number = 89.333333
+// Leave eight points between the balloon and the widest short time
+fn balloonTravel(travel: number, column: number): number = travel * (column + timeTrailing() + 8) / timeReveal()

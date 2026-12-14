@@ -9,6 +9,9 @@ fresh
 test "sending clears the draft and saves the message across a relaunch"
   tap "conversation-alex"
   clock settle
+  // Revealing the times changes their opacity, never their trailing edge.
+  expect layout "time-seed-12" right == layout "bubble-seed-12" right - 10 within 1
+  expect layout "time-seed-10" right == layout "time-seed-12" right within 1
   expect tree has "receipt-seed-12"
   expect disabled "send"
   type "composer" "I’m on my way!"
