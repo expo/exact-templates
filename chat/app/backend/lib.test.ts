@@ -17,7 +17,7 @@ import { generateDesign, designRequest, preview } from './studio/design.mjs';
 import orbit from './studio/orbit.contract' with { type: 'text' };
 import { openProgram } from './studio/runtime.mjs';
 import { startMockOpenAI } from './mock-openai/server.mjs';
-import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './workers/lib/providers.mjs';
+import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel, resolveModel } from './workers/lib/providers.mjs';
 import { buildFormattingPayload, parseRichBlocks, toPlainText } from './workers/lib/rich.mjs';
 import { APPROVALS, TOOL_DEFS } from './workers/lib/tools.mjs';
 
@@ -787,6 +787,14 @@ describe('the model client', () => {
       })]);
       expect((bodies[0]!.tools as { name: string }[]).length).toBe(TOOL_DEFS.length);
 
+      // A mode the configuration maps carries its reasoning effort
+      const fast = generateTurn({
+        config: config({ ...overrides, models: { 'mock-gpt-5-mini': { model: 'gpt-6.2-sol', effort: 'low' } } }), systemPrompt: 'You are Nova.', messages: [{ role: 'user', content: 'Sam: Hi' }],
+        toolResults: [], ctx: { config: { instructions: '[model:mock-gpt-5-mini]' } }, signal: new AbortController().signal,
+      });
+      await fast;
+      expect(bodies[1]).toMatchObject({ model: 'gpt-6.2-sol', reasoning: { summary: 'auto', effort: 'low' } });
+
       events = [{ type: 'response.failed', response: { error: { code: 'server_error', message: 'The model had an error.' } } }];
       await expect(ask('Hello', { overrides }).turn).rejects.toThrow('The model failed: The model had an error.');
     } finally {
@@ -838,7 +846,7 @@ describe('the model client', () => {
       for (const name of names) {
         delete process.env[name];
       }
-      expect(await loadProviderConfig(projectDir)).toEqual({ apiKey: '', keychain: '', baseUrl: 'http://127.0.0.1:4410/v1', api: 'chat', model: 'mock-gpt-5-thinking', retryDelayMs: 150, idleTimeoutMs: 45_000 });
+      expect(await loadProviderConfig(projectDir)).toEqual({ apiKey: '', keychain: '', baseUrl: 'http://127.0.0.1:4410/v1', api: 'chat', model: 'mock-gpt-5-thinking', models: undefined, retryDelayMs: 150, idleTimeoutMs: 45_000 });
       mkdirSync(join(projectDir, 'data'));
       file({ keychain: 'OPENAI_API_KEY', model: 'gpt-6.2-sol' });
       expect(await loadProviderConfig(projectDir)).toMatchObject({ apiKey: '', keychain: 'OPENAI_API_KEY', baseUrl: 'https://api.openai.com/v1', api: 'responses', model: 'gpt-6.2-sol' });
@@ -861,6 +869,11 @@ describe('the model client', () => {
     }
     const asking = { config: { instructions: 'Be brief. [model:mock-gpt-5-mini]' } };
     expect([resolveEffectiveModel({ model: 'x' }, asking), resolveEffectiveModel({ model: 'x' }, {})]).toEqual(['mock-gpt-5-mini', 'x']);
+    // A server that names its models maps the app's modes to its own, and any other to its model
+    const models = { model: 'gpt-6.2-sol', models: { 'mock-gpt-5-mini': { model: 'gpt-6.2-sol', effort: 'low' }, 'mock-gpt-5-thinking': { model: 'gpt-6.2-sol' } } };
+    expect([resolveModel(models, asking), resolveModel(models, { config: { instructions: '[model:mock-gpt-5-thinking]' } }), resolveModel(models, { config: { instructions: '[model:other]' } }), resolveModel(models, {})]).toEqual([
+      { model: 'gpt-6.2-sol', effort: 'low' }, { model: 'gpt-6.2-sol', effort: undefined }, { model: 'gpt-6.2-sol', effort: undefined }, { model: 'gpt-6.2-sol', effort: undefined },
+    ]);
   });
 
   test('the system prompt carries the agent\'s instructions, how to lay out an answer, the conversation\'s, its people, title and memory', () => {

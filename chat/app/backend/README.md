@@ -39,8 +39,17 @@ Development personas and the notification log are for local testing. A hosted de
 Nova answers with an OpenAI model when `data/agent-provider.json` names one and the login keychain item that holds the API key:
 
 ```json
-{ "keychain": "OPENAI_API_KEY", "model": "gpt-6.2-sol" }
+{
+  "keychain": "OPENAI_API_KEY",
+  "model": "gpt-6.2-sol",
+  "models": {
+    "mock-gpt-5-thinking": { "model": "gpt-6.2-sol" },
+    "mock-gpt-5-mini": { "model": "gpt-6.2-sol", "effort": "low" }
+  }
+}
 ```
+
+The app’s Thinking and Fast modes ask for Mock GPT’s `mock-gpt-5-thinking` and `mock-gpt-5-mini`. `models` maps each to one of the provider’s models, with an optional reasoning effort. A conversation that asks for a model `models` doesn’t list gets `model`.
 
 To add the keychain item, run `security add-generic-password -s OPENAI_API_KEY -a "$USER" -l "OpenAI API Key" -w` and paste the key at the prompt. The worker reads the file before each run and the key before each turn. It calls OpenAI’s [Responses API](https://platform.openai.com/docs/api-reference/responses), which takes function tools together with a reasoning model’s reasoning, and shows the model’s reasoning summary as Nova’s thinking. Other servers get chat completions; `api` chooses `responses` or `chat` for a server that offers both.
 

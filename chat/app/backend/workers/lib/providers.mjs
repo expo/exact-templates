@@ -18,10 +18,11 @@ const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 
 /**
  * The model to call: `data/agent-provider.json` in `projectDir` (`apiKey`, `keychain`, `baseUrl`, `api`, `model`,
- * `retryDelayMs`, `idleTimeoutMs`), under the environment's `AGENT_API_KEY`, `AGENT_KEYCHAIN`, `AGENT_BASE_URL`,
+ * `models`, `retryDelayMs`, `idleTimeoutMs`), under the environment's `AGENT_API_KEY`, `AGENT_KEYCHAIN`, `AGENT_BASE_URL`,
  * `AGENT_API` and `AGENT_MODEL`. `keychain` names the login keychain item that holds the key by its service, which
  * each turn reads when there is no `apiKey`. With no key and no base URL it is Mock GPT on its default port; with a key
- * alone, OpenAI. `api` is `responses` for OpenAI and `chat` (chat completions) for other servers.
+ * alone, OpenAI. `api` is `responses` for OpenAI and `chat` (chat completions) for other servers. `models` maps the
+ * model a conversation asks for (`resolveModel`) to one of this server's, `{ model, effort }`.
  */
 export async function loadProviderConfig(projectDir) {
   let file = {};
@@ -39,6 +40,7 @@ export async function loadProviderConfig(projectDir) {
     baseUrl,
     api: process.env.AGENT_API ?? file.api ?? (baseUrl.replace(/\/$/, '') === OPENAI ? 'responses' : 'chat'),
     model: process.env.AGENT_MODEL ?? file.model ?? (apiKey || keychain ? 'gpt-4.1-mini' : MOCK_MODEL),
+    models: file.models,
     // The wait before the first retry, which doubles for each one after
     retryDelayMs: file.retryDelayMs ?? 150,
     // How long a stream may send nothing before the turn fails
@@ -46,10 +48,23 @@ export async function loadProviderConfig(projectDir) {
   };
 }
 
-/** The model a conversation's instructions ask for with `[model:<name>]`, else the configured one */
+/**
+ * The model to call for a conversation, and its reasoning effort: the one its instructions ask for with
+ * `[model:<name>]` (the app's mode menu asks for Mock GPT's `mock-gpt-5-thinking` or `mock-gpt-5-mini`), as the
+ * configuration's `models` maps it where it has them, an unlisted one being the configured model; else the configured one
+ */
+export function resolveModel(config, ctx) {
+  const asked = /\[model:([a-zA-Z0-9._:-]{2,64})\]/.exec(String(ctx?.config?.instructions ?? ''))?.[1];
+  if (!config.models) {
+    return { model: asked ?? config.model };
+  }
+  const chosen = asked === undefined ? undefined : config.models[asked];
+  return { model: chosen?.model ?? config.model, effort: chosen?.effort };
+}
+
+/** The model to call for a conversation (`resolveModel`) */
 export function resolveEffectiveModel(config, ctx) {
-  const asked = /\[model:([a-zA-Z0-9._:-]{2,64})\]/.exec(String(ctx?.config?.instructions ?? ''));
-  return asked ? asked[1] : config.model;
+  return resolveModel(config, ctx).model;
 }
 
 // How an answer is laid out, which the app draws (`blocks.ts`): Markdown for what is read, and cards the model composes
@@ -101,7 +116,7 @@ export async function generateTurn({ config, systemPrompt, messages, toolResults
     method: 'POST',
     signal,
     headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-    body: JSON.stringify(api.request({ model: resolveEffectiveModel(config, ctx), systemPrompt, history })),
+    body: JSON.stringify(api.request({ ...resolveModel(config, ctx), systemPrompt, history })),
   }, { signal, delayMs: config.retryDelayMs });
   if (!response.ok) {
     throw new Error(`The model's server answered HTTP ${response.status}: ${await response.text()}`);
@@ -137,8 +152,9 @@ export async function generateTurn({ config, systemPrompt, messages, toolResults
 // event of its stream adds to the turn
 const CHAT_COMPLETIONS = {
   path: 'chat/completions',
-  request: ({ model, systemPrompt, history }) => ({
+  request: ({ model, effort, systemPrompt, history }) => ({
     model,
+    ...(effort ? { reasoning_effort: effort } : {}),
     stream: true,
     stream_options: { include_usage: true },
     messages: [{ role: 'system', content: systemPrompt }, ...history],
@@ -175,13 +191,13 @@ const CHAT_COMPLETIONS = {
 // (https://platform.openai.com/docs/api-reference/responses-streaming)
 const RESPONSES = {
   path: 'responses',
-  request: ({ model, systemPrompt, history }) => ({
+  request: ({ model, effort, systemPrompt, history }) => ({
     model,
     stream: true,
     store: false,
     instructions: systemPrompt,
     input: history,
-    reasoning: { summary: 'auto' },
+    reasoning: { summary: 'auto', ...(effort ? { effort } : {}) },
     tools: TOOL_DEFS.map(t => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false })),
   }),
   read(json, turn, emit) {
