@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { dropBoard, saveDrops } from '../board.ts';
 import { applyCardState, leafKinds, readBlock } from '../blocks.ts';
+import { parseFormatting } from '../formatting.ts';
 import type { UiLeaf } from '../model.ts';
 import { startAppleModel } from './apple-model/server.mjs';
 import { generateDesign, designRequest, preview } from './studio/design.mjs';
@@ -17,7 +18,7 @@ import orbit from './studio/orbit.contract' with { type: 'text' };
 import { openProgram } from './studio/runtime.mjs';
 import { startMockOpenAI } from './mock-openai/server.mjs';
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './workers/lib/providers.mjs';
-import { buildFormattingPayload, parseRichBlocks, suggestFollowups, toPlainText } from './workers/lib/rich.mjs';
+import { buildFormattingPayload, parseRichBlocks, toPlainText } from './workers/lib/rich.mjs';
 import { APPROVALS, TOOL_DEFS } from './workers/lib/tools.mjs';
 
 describe('an editable design', () => {
@@ -237,23 +238,9 @@ describe('rich replies', () => {
     expect(toPlainText('   ')).toBe('');
   });
 
-  test('follow-ups fit what the reply did, and an oversized reply\'s formatting shrinks within the budget', () => {
-    expect(suggestFollowups([], [{ name: 'create_poll' }])).toEqual(['Remind us in 15 minutes to vote']);
-    expect(suggestFollowups([], [{ name: 'search_messages' }])).toEqual(['Summarize this conversation', 'Remember the key point']);
-    expect(suggestFollowups([], [{ name: 'summarize_thread' }])).toEqual(['Draft an action checklist', 'What do you remember?']);
-    expect(suggestFollowups([], [{ name: 'remember' }])).toEqual(['What do you remember?', 'Share a code example']);
-    // By the parts its cards hold, then by its blocks
-    const holding = (part: string): unknown[] => [{ kind: 'card', lines: [{ leaves: [{ kind: part }] }] }];
-    for (const [blocks, first] of [
-      [holding('choice'), 'Make a poll: Which option wins? Option A, Option B or Option C'], [holding('number'), 'Show monthly spending breakdown'],
-      [holding('meter'), 'Share a TypeScript code example'], [holding('code'), 'Compare sync options in a table'],
-      [[{ kind: 'checklist' }], 'Make a poll: Which time works? 9am, 10am or noon'], [[{ kind: 'table' }], 'Share a TypeScript code example'],
-    ] as const) {
-      expect([JSON.stringify(blocks), suggestFollowups(blocks, [])[0]]).toEqual([JSON.stringify(blocks), first]);
-    }
-    expect(suggestFollowups([], []).length).toBe(3);
+  test('an oversized reply keeps its formatting within the budget', (): void => {
     const blocks = Array.from({ length: 24 }, (_, i) => ({ kind: 'paragraph', text: 'x'.repeat(400), id: `b-${i}` }));
-    const big = { blocks, thinking: 'y'.repeat(3000), steps: Array.from({ length: 20 }, (_, i) => ({ id: `s${i}` })), followups: ['a', 'b', 'c', 'd'] };
+    const big = { blocks, thinking: 'y'.repeat(3000), steps: Array.from({ length: 20 }, (_, i) => ({ id: `s${i}` })) };
     const trimmed = buildFormattingPayload(big);
     expect([JSON.stringify(trimmed).length <= 7800, trimmed.blocks.length]).toEqual([true, 12]);
     const huge = buildFormattingPayload({ ...big, blocks: blocks.map(b => ({ ...b, text: 'x'.repeat(2000) })) });
@@ -306,6 +293,35 @@ describe('the model client', () => {
 
   afterAll(async () => {
     await mock.close();
+  });
+
+  test('a next step comes from the model and stays out of the answer and its spoken text', async (): Promise<void> => {
+    using project = mkdtempDisposableSync(join(tmpdir(), 'chat-step-test-'));
+    const text = 'Help me rehearse the salary conversation.';
+    const apple = await startAppleModel({
+      port: 0, feedbackDir: project.path,
+      generate(input: { prompt: string }, _signal: AbortSignal, send: (delta: string | { nextStep: string }) => void): void {
+        send('After a successful project.');
+        if (input.prompt.includes('raise')) {
+          send({ nextStep: text });
+        }
+      },
+    });
+    try {
+      const overrides = { baseUrl: apple.v1Url, model: 'apple-foundation' };
+      for (const [prompt, expected] of [['When should I ask for a raise?', [text]], ['What is a milestone?', []]] as const) {
+        const { turn } = ask(prompt, { overrides });
+        const answer = (await turn).text!;
+        expect(toPlainText(answer)).toBe('After a successful project.');
+        const saved = buildFormattingPayload({ blocks: parseRichBlocks(answer) });
+        const reply = parseFormatting(JSON.stringify(saved));
+        expect(reply.blocks.map((block): string => block.kind)).toEqual(['paragraph']);
+        expect(reply.followups).toEqual(expected);
+      }
+      expect(await Bun.file(join(project.path, 'data/designs.sqlite')).exists()).toBe(false);
+    } finally {
+      await apple.close();
+    }
   });
 
   test('the Mac provider streams the current conversation and keeps commands under the worker’s control', async (): Promise<void> => {

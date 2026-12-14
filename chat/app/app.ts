@@ -6,18 +6,15 @@ import { saveDrops } from './board';
 import { parseFormatting } from './formatting';
 import { peekMessage, summary } from './preview';
 import {
-  append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, parseLiveBlocks, present, searchLimit, sending, viewing,
-  windowOf, type AgentInfo, type AgentMemoryInfo, type AgentRunInfo, type AgentState, type Found, type Person, type PollChoiceInfo,
-  type Message, type Replies, type SavedMessage, type Thread, type Window,
+  append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, present, searchLimit, sending, streamText, viewing,
+  windowOf, type AgentMemoryInfo, type AgentState, type Found, type Person, type PollChoiceInfo,
+  type Message, type Replies, type SavedMessage, type StreamText, type Thread, type Window,
 } from './model';
 import { ExactPort, portSchema } from './port';
 import { COMPILED_MANIFEST, createTypedApi, partitions } from './server.generated';
 
 export const appId = 'com.example.chat';
-/**
- * The chat's backend: Snapback 6 as `bun dev.mjs` runs it in `backend/`. A build for another server sets
- * `EXACT_BACKEND_ORIGIN`, which replaces this origin and its grant at bake time.
- */
+/** A build can replace the URL and network grant together with `EXACT_BACKEND_ORIGIN`. */
 export const origin = 'http://127.0.0.1:4400';
 export const grants = [
   `net.fetch ${origin}`,
@@ -53,19 +50,6 @@ const sources: Sources = {
   loadPeople: async ([persona, durable], _store, storage): Promise<Result<'loadPeople'>> => {
     const session = await fresh(persona, durable, storage);
     return session.api.read.profiles().map(personOf);
-  },
-
-  loadAgents: async ([persona, durable], _store, storage): Promise<Result<'loadAgents'>> => {
-    const session = await fresh(persona, durable, storage);
-    const profiles = session.api.read.profiles();
-    return session.api.read.agents().map((row): AgentInfo => {
-      const profile = profiles.find((item): boolean => item._key === row.account);
-      return {
-        principal: row.account, handle: row._key, name: profile?.name ?? row._key, short: profile?.short ?? row._key,
-        initials: profile?.initials ?? '', bio: profile?.bio ?? '', model: row.model, tools: row.tools ?? [],
-        defaultMode: row.default_mode, requireApproval: row.require_approval,
-      };
-    });
   },
 
   loadCatalog: ([domain, query]): Result<'loadCatalog'> => filterCatalog(domain, query),
@@ -159,22 +143,9 @@ const sources: Sources = {
     const session = await fresh(persona, durable, storage);
     const room = await required(session, contact);
     const { read } = session.api;
-    const steps = read.agentSteps(room);
-    const runs = read.agentRuns(room)
-      .map((row): AgentRunInfo => ({
-        id: row._key, agent: 'nova', triggerMessage: row.trigger_message, requestedBy: contactName(session, row.requested_by), status: row.status,
-        model: row.model ?? '', summary: row.summary ?? '', thinking: row.thinking ?? '', thinkingMs: row.thinking_ms ?? 0,
-        replyMessage: row.reply_message ?? '', error: row.error ?? '', promptTokens: row.prompt_tokens ?? 0,
-        completionTokens: row.completion_tokens ?? 0, reasoningTokens: row.reasoning_tokens ?? 0, startedAt: row.started_at,
-        finishedAt: row.finished_at ?? 0,
-        steps: steps.filter((step): boolean => step.run === row._key).sort((a, b): number => a.position - b.position).map((step) => ({
-          id: step._key, position: step.position, kind: step.kind, tool: step.tool ?? '', label: step.label ?? '', status: step.status,
-          at: step.at, finishedAt: step.finished_at ?? 0,
-        })),
-      }))
-      .sort((a, b): number => b.startedAt - a.startedAt);
+    const runs = read.agentRuns(room).slice().sort((a, b): number => b.started_at - a.started_at);
     const config = read.agentConfig(room)[0];
-    const memory = read.agentMemory(room).map((row): AgentMemoryInfo => ({ key: row._key, value: row.value, updatedBy: contactName(session, row.updated_by), updatedAt: row.updated_at }));
+    const memory = read.agentMemory(room).map((row): AgentMemoryInfo => ({ key: row._key, value: row.value }));
     const finished = (status: string): boolean => status === 'completed' || status === 'cancelled' || status === 'failed';
     // The worker clears the stream in the same transaction that saves its
     // reply. The stream event, local sync and rendered transcript can each
@@ -185,50 +156,49 @@ const sources: Sources = {
     const messages = live.shown || streams.length > 0 ? read.messages(room) : [];
     const saved = new Map(messages.map((row): [string, number] => [row._key, row.ordinal]));
     const current = streams.find((item): boolean => {
-      const status = runs.find((run): boolean => run.id === item.key)?.status ?? '';
+      const status = runs.find((run): boolean => run._key === item.key)?.status ?? '';
       return item.messageKey ? !saved.has(item.messageKey) && status !== 'cancelled' && status !== 'failed' : !item.done && !finished(status);
     });
     const pending = live.shown;
-    const run = pending && runs.find((item): boolean => item.id === pending.key);
+    const run = pending && runs.find((item): boolean => item._key === pending.key);
     const waitingForReply = pending?.messageKey && run && run.status !== 'awaiting_approval' && (
       !finished(run.status) || (run.status === 'completed' && (saved.get(pending.messageKey) ?? 0) > (saved.get(newestTheirs) ?? 0))
     );
     const entry = current ?? (waitingForReply ? pending : undefined);
     live.shown = entry;
     const draft = entry?.payload;
+    const continuing = entry?.key === pending?.key && entry?.messageKey === pending?.messageKey;
+    live.text = draft?.body ? streamText(draft.body, continuing ? live.text : undefined) : undefined;
     const active = runs.find((run): boolean => !finished(run.status)) ?? runs[0];
-    const waiting = runs.flatMap((run) => run.steps).find((step): boolean => step.kind === 'approval' && step.status === 'waiting');
-    const state: AgentState = {
+    // The server pauses a run and saves its approval step in one transaction.
+    const paused = runs.find((run): boolean => run.status === 'awaiting_approval');
+    const waiting = paused && read.agentSteps(room).find((step): boolean =>
+      step.run === paused._key && step.kind === 'approval' && step.status === 'waiting');
+    return {
       contact,
       streaming: current !== undefined,
       streamStatus: draft?.status ?? '',
       streamLabel: draft?.label ?? '',
       streamThinking: draft?.thinking ?? '',
       streamBody: draft?.body ?? '',
-      streamStartedAt: draft?.startedAt ?? 0,
       streamKey: entry?.messageKey ?? '',
-      streamBlocks: draft?.body ? parseLiveBlocks(draft.body) : [],
-      activeRunId: active?.id ?? '',
+      streamBlocks: live.text?.blocks ?? [],
+      streamRuns: live.text?.runs ?? [],
+      activeRunId: active?._key ?? '',
       activeStatus: active?.status ?? '',
-      activeSummary: active?.summary ?? '',
-      pendingStepId: waiting?.id ?? '',
-      pendingTool: waiting?.tool ?? '',
+      triggerMessage: active?.trigger_message ?? '',
+      pendingStepId: waiting?._key ?? '',
       pendingLabel: waiting?.label ?? '',
       enabled: config?.enabled ?? true,
       mode: config?.mode ?? 'mention',
-      instructions: config?.instructions ?? '',
       requireApproval: config?.require_approval ?? false,
       canAdd: config === undefined && read.chats(room)[0]?.kind === 'group',
-      runs,
       memory,
     };
-    return state;
   },
 
-  // Waits for the server to have changes past what the device has synced (`GET /v1/hint`), syncs them, and answers
-  // with the position synced to; the contract asks again as each answer comes, and later after a failure. The first
-  // answers at once. A later one is held, up to 25 s, so no clock waits on it (`exactHeld`), and goes beside the app's
-  // ordered requests (`exactIndependentHttp`), since a native host sends a write only after those before it settle.
+  // Long polls run independently so they cannot delay a send. The first
+  // poll checks connectivity immediately, then later polls wait for changes.
   changes: async ([persona], _store, storage): Promise<Result<'changes'>> => {
     feedAnswers += 1;
     let session: Session | undefined;
@@ -324,15 +294,14 @@ async function perform([persona, operation, contact, body, reply, replyKey, at, 
           settle(await ops.saveCardState({ key: `${room}/${slot}`, value }), 'keep what you chose');
           return { id: body, error: '' };
         }
-        case 'send':
-        case 'askAgent': {
+        case 'send': {
           if (body.trim() === '') {
             return { id: '', error: 'Write a message before sending.' };
           }
           await typing(session, room, false).catch((): void => {});
           // One the server cannot take now (`sent.pending`) waits in the client's outbox, shown in its conversation, and
           // goes once the server is back, without a word, as the platform's messages do
-          settle(await send(session, room, key, body.trim(), replyKey, operation === 'askAgent'), 'send the message');
+          settle(await send(session, room, key, body.trim(), replyKey), 'send the message');
           return { id: key, error: '' };
         }
         case 'receive': {
@@ -344,7 +313,7 @@ async function perform([persona, operation, contact, body, reply, replyKey, at, 
           if (last > 0) {
             settle(await them.api.ops.markSeen(room, { through: last }), 'mark the conversation read');
           }
-          settle(await send(them, room, key || `received-${Math.round(at * 1000)}`, body, '', false), 'send their message');
+          settle(await send(them, room, key || `received-${Math.round(at * 1000)}`, body, ''), 'send their message');
           await synced(session);
           return { id: key, error: '' };
         }
@@ -390,9 +359,6 @@ async function perform([persona, operation, contact, body, reply, replyKey, at, 
           settle(await ops.configureAgent(room, { enabled: config?.enabled ?? true, mode: config?.mode ?? 'always', instructions, requireApproval: config?.require_approval ?? false }), 'change Nova\'s model');
           return { id: body, error: '' };
         }
-        case 'remember':
-          settle(await ops.rememberFact(room, { key, value: body }), 'save the fact');
-          return { id: key, error: '' };
         case 'forget':
           settle(await ops.forgetFact(room, { key }), 'forget the fact');
           return { id: key, error: '' };
@@ -417,15 +383,7 @@ async function perform([persona, operation, contact, body, reply, replyKey, at, 
 export const answer: Answer = (source, args, store, storage, native): ReturnType<Answer> =>
   sources[source](args, store, storage, native);
 
-/**
- * What a person does shows from the moment they do it, before the server has it, and the server's answer then agrees.
- * A sent message shows in its conversation under the key the send gives it, so the transcript makes room for it at
- * once and its balloon flies to its row: in a transcript's window that reaches the conversation's end, in its thread's
- * replies, and as its conversation's latest message at the top of the list's first page. A like, a poll vote and a
- * card's choice show on their message in any window; a fact forgotten, an answer to Nova's question and whether Nova
- * asks first show in Nova's state. A press the server refuses is in no answer, so it goes when the answer asked after
- * it comes.
- */
+/** Show pending changes immediately. When the server answers, its result replaces the overlay, including any rejected edits. */
 export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overlay> => {
   if (source !== 'loadTranscript' && source !== 'loadReplies' && source !== 'loadAgentState' && (source !== 'loadInbox' || args[1] !== 0)) {
     return undefined;
@@ -444,7 +402,7 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
   }
   const pending = new Map<string, SavedMessage[]>();
   for (const [, operation, contact, body, , replyKey, at, key] of presses) {
-    if ((operation !== 'send' && operation !== 'askAgent' && operation !== 'receive') || body.trim() === '') {
+    if ((operation !== 'send' && operation !== 'receive') || body.trim() === '') {
       continue;
     }
     // The other person's message, while developing, shows as soon as it is asked for too, so that it takes the typing
@@ -485,7 +443,6 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
   })) as never;
 };
 
-/** A command's arguments: who, the operation, the conversation, then the operation's own */
 type Press = Parameters<Sources['command']>[0];
 
 // Both the optimistic edit and the saved move use the original design's
@@ -494,14 +451,9 @@ function cardEdit(key: string, value: string): [string, string] {
   return key.startsWith('drop:') ? ['design:' + key.slice(5), saveDrops(value)] : [key, value];
 }
 
-/** The presses that change a message's row: a like (`react`), a vote, a card's choice (`widget`) */
 const rowPresses = new Set(['react', 'votePoll', 'widget']);
 
-/**
- * The row as the presses in flight leave it, in order: a like (its kind in `reply`), a vote (the poll's message, the
- * choice in `reply`, `replyKey` "0" to take it back) and what is set in a card (its key `<kind>:<message>:<part>` in
- * `body`, the value in `reply`)
- */
+/** Replay pending edits in order so the most recent choice wins. */
 function pressed(row: Message, presses: Press[]): Message {
   let next = row;
   const cards = new Map<string, string>();
@@ -530,10 +482,6 @@ function voted(row: Message, choice: number, on: boolean): Message {
   return { ...row, pollChoices: choices, pollTotalVotes: choices.reduce((total, item): number => total + item.votes, 0) };
 }
 
-/**
- * Nova's state as the presses in flight leave it: a fact forgotten (its key in `key`), whether Nova asks first (the
- * settings in `body`), and its question answered (the step in `body`); unchanged, none
- */
 function agentPressed(state: AgentState, presses: Press[]): AgentState | undefined {
   let next = state;
   for (const [, operation, , body, , , , key] of presses) {
@@ -543,15 +491,13 @@ function agentPressed(state: AgentState, presses: Press[]): AgentState | undefin
       const settings = JSON.parse(body) as { enabled?: boolean; mode?: string; requireApproval?: boolean };
       next = { ...next, enabled: settings.enabled ?? next.enabled, mode: settings.mode ?? next.mode, requireApproval: settings.requireApproval ?? next.requireApproval };
     } else if ((operation === 'approveStep' || operation === 'denyStep') && body === next.pendingStepId) {
-      next = { ...next, pendingStepId: '', pendingTool: '', pendingLabel: '' };
+      next = { ...next, pendingStepId: '', pendingLabel: '' };
     }
   }
   return next === state ? undefined : next;
 }
 
-// ---------------------------------------------------------------------------
 // Sessions: one Snapback 6 client for each person signed in on this device
-// ---------------------------------------------------------------------------
 
 let feedAnswers = 0;
 let typingAnswers = 0;
@@ -629,10 +575,7 @@ const behind = (session: Session, durable: number): boolean => BigInt(Math.trunc
 const prepared = new WeakSet<Storage>();
 let opening: Promise<unknown> = Promise.resolve();
 
-/**
- * Runs `work` on the database, open only while it runs: Exact refuses to open a database another handle holds, so the
- * people's stores take turns
- */
+/** Serialize access across accounts because Exact allows one open handle per database. */
 function withDatabase<T>(storage: Storage, work: (db: Database) => Promise<T>): Promise<T> {
   const run = opening.then(async (): Promise<T> => {
     const db = await storage.sqlite.open(database);
@@ -650,19 +593,13 @@ function withDatabase<T>(storage: Storage, work: (db: Database) => Promise<T>): 
   return run;
 }
 
-// ---------------------------------------------------------------------------
 // Rooms, as the person's list names them
-// ---------------------------------------------------------------------------
 
-/** The person's rooms */
 function rooms(session: Session): string[] {
   return session.api.roots.chats.list().map((room): string => room.rootId);
 }
 
-/**
- * The room's members, read from the server once for each version of the person's directory and kept in the database,
- * which answers while the server cannot be reached: the client syncs no members (expo/snapback6#6)
- */
+/** Cache members by directory version for offline use. The client does not sync membership (expo/snapback6#6). */
 async function membersOf(session: Session, room: string): Promise<string[]> {
   const at = Number(session.api.client.getDirectory().find((entry): boolean => entry.partition.kind === 'Root' && entry.partition.rootId === room)?.dirPos ?? 0);
   const known = session.members.get(room);
@@ -749,7 +686,7 @@ function contactName(session: Session, account: string): string {
 function personOf(row: ProfileRow): Person {
   return {
     id: row._key === AGENT ? 'nova' : row.handle, name: row.name, short: row.short, initials: row.initials,
-    phone: row.phone ?? '', email: row.email ?? '', isAgent: row.is_agent,
+    phone: row.phone ?? '', email: row.email ?? '', bio: row.bio ?? '', isAgent: row.is_agent,
   };
 }
 
@@ -765,14 +702,14 @@ function threadOf(session: Session, room: string, history: RoomHistory = history
   let person: Person;
   if (chat?.kind === 'agent') {
     const nova = profile(AGENT);
-    person = nova === undefined ? { id: 'nova', name: 'Nova', short: 'Nova', initials: 'NV', phone: '', email: '', isAgent: true } : personOf(nova);
+    person = nova === undefined ? { id: 'nova', name: 'Nova', short: 'Nova', initials: 'NV', phone: '', email: '', bio: '', isAgent: true } : personOf(nova);
   } else if (chat?.kind === 'direct' && other !== undefined) {
     person = personOf(other);
   } else {
     const names = others.map((account): string => profile(account)?.short ?? account);
     const name = chat?.title ?? (names.length > 0 ? names.join(', ') : 'Group');
     const initials = name.split(/\s+/u).filter((word): boolean => word !== '').slice(0, 2).map((word): string => [...word][0]!.toUpperCase()).join('');
-    person = { id: room, name, short: chat?.title ?? names[0] ?? name, initials, phone: '', email: '', isAgent: false };
+    person = { id: room, name, short: chat?.title ?? names[0] ?? name, initials, phone: '', email: '', bio: '', isAgent: false };
   }
   const latest = previewRows(history).at(-1);
   const formatting = parseFormatting(latest?.formatting);
@@ -793,9 +730,7 @@ function lastOrdinal(session: Session, room: string): number {
   return session.api.read.chats(room)[0]?.last_ordinal ?? 0;
 }
 
-// ---------------------------------------------------------------------------
 // Messages
-// ---------------------------------------------------------------------------
 
 interface RoomHistory {
   rows: MessageRow[];
@@ -867,9 +802,7 @@ function messagesOf(session: Session, room: string, history: RoomHistory, rows: 
       agentRun: row.agent_run ?? '',
       blocks: cards.size > 0 && formatting.blocks.length > 0 ? applyCardState(formatting.blocks, row._key, cards) : formatting.blocks,
       thinking: formatting.thinking, thinkingMs: formatting.thinkingMs, model: formatting.model, steps: formatting.steps,
-      // A card with its own next step needs no generic starter prompts.
-      followups: formatting.blocks.some((block): boolean => (block.kind === 'card' && block.text !== '') || block.lines.some((line): boolean =>
-        line.leaves.some((part): boolean => part.kind === 'button' && part.template !== ''))) ? [] : formatting.followups,
+      followups: formatting.followups,
       liked: reactions.some((item): boolean => item.message === row._key && item.account === session.me && (item.kind === 'love' || item.kind === 'like')),
       pollQuestion: poll?.question ?? formatting.pollQuestion, pollClosed: poll?.closed ?? formatting.pollClosed, pollMultiple: poll?.multiple ?? false,
       pollTotalVotes: poll === undefined ? formatting.pollTotalVotes : pollVotes.length, pollChoices,
@@ -946,12 +879,12 @@ async function acknowledgeDeliveries(session: Session): Promise<void> {
 }
 
 /** Sends a text: it mentions the members whose handles it names, and asks the agent when it names `@nova` */
-function send(session: Session, room: string, key: string, body: string, replyKey: string, askAgent: boolean): Promise<ActionOutcome> {
+function send(session: Session, room: string, key: string, body: string, replyKey: string): Promise<ActionOutcome> {
   const handles = new Set([...body.matchAll(/(?:^|[\s([{"“])@([a-z0-9_]+)(?![\p{L}\p{N}_@])/giu)].map((found): string => found[1]!.toLowerCase()));
   const mentions = (session.members.get(room)?.accounts ?? []).filter((account): boolean => account !== session.me && account !== AGENT && handles.has(contactName(session, account).toLowerCase()));
   return session.api.ops.send(room, {
     key, body, formatting: null, replyTo: replyKey === '' ? null : replyKey, thread: replyKey === '' ? null : replyKey,
-    mentions: mentions.length > 0 ? mentions : null, askAgent: askAgent || handles.has('nova'), hasLink: /https?:\/\//iu.test(body),
+    mentions: mentions.length > 0 ? mentions : null, askAgent: handles.has('nova'), hasLink: /https?:\/\//iu.test(body),
   });
 }
 
@@ -968,18 +901,17 @@ function settle(outcome: ActionOutcome, what: string): ActionOutcome {
   return outcome;
 }
 
-// ---------------------------------------------------------------------------
 // The open conversation's live stream
-// ---------------------------------------------------------------------------
 
 /** The agent's draft of its reply, as its worker streams it */
-type Draft = { status?: string; label?: string; thinking?: string; body?: string; startedAt?: number };
+type Draft = { status?: string; label?: string; thinking?: string; body?: string };
 
 /** A room's live stream for a person: the agent's drafts in it, and how many times it has told of presence and drafts */
 type LiveState = {
   streams: StreamSessionState;
   presence: number;
   drafts: number;
+  text?: StreamText;
   shown?: { key: string; messageKey: string | null; payload: Draft };
 };
 

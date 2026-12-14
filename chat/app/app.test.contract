@@ -588,19 +588,20 @@ test "Nova joins a group from its options and answers a mention there"
   clock +1
   clock data
   clock settle
-  expect state agentState.runs.0.triggerMessage == state recent.rows.5.id
-  expect state agentState.runs.0.status == "completed"
-  expect state recent.rows.6.agentRun == state agentState.runs.0.id
+  expect state agentState.triggerMessage == state recent.rows.5.id
+  expect state agentState.activeStatus == "completed"
+  expect state recent.rows.6.agentRun == state agentState.activeRunId
 
-test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, voice, and what it knows"
+test "Nova renders rich blocks, expandable thinking, model switch, voice, and what it knows"
   tap "conversation-nova"
   clock settle
   expect layout "agent-starter-strip" left == layout "transcript" left within 1
   expect layout "agent-starter-strip" right == layout "transcript" right within 1
   expect layout "open-catalog" left == layout "add" left within 1
-  expect tree has "agent-card-seed-1"
+  expect tree has "agent-body-seed-1"
   expect tree has "rich-callout"
-  expect tree has "followups-seed-1"
+  expect tree has "agent-actions-seed-1"
+  expect tree missing "followups-seed-1"
   tap "contact"
   clock settle
   expect text "info-name" == "Nova"
@@ -608,9 +609,10 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   expect tree missing "info-call"
   tap "info-close"
   clock settle
-  // The thinking is a disclosure, folded until its toggle opens it
+  // Once open, the disclosure shows the last line clear of the gradient
   tap "thinking-toggle-seed-1"
-  expect tree has "thinking-body-seed-1"
+  clock settle
+  expect layout "thinking-fade-seed-1" top >= layout "thinking-body-seed-1" bottom
   // How it answers is a menu, its choice checked
   tap "agent-model-toggle"
   tap "agent-mode-fast"

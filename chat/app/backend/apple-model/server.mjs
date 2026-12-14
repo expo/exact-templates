@@ -88,6 +88,11 @@ export function startAppleModel({ port = 4412, generate, feedbackDir } = {}) {
           await generate(turn, controller.signal, content => {
             if (content?.design) {
               design = turn.prompt;
+            } else if (typeof content?.nextStep === 'string') {
+              const text = content.nextStep.trim();
+              if (started && !controller.signal.aborted && text && text.length <= 90 && text !== turn.prompt && !/[{}`\p{Cc}\p{Bidi_Control}]/u.test(text)) {
+                emit({ content: '\n\n' + uiCard('', 'neutral', [[{ ...button(text, text, 'secondary'), name: 'novaNextStep' }]]) });
+              }
             } else if (!controller.signal.aborted) {
               const text = typeof content === 'string' ? content : renderCard(JSON.parse(content.card), turn);
               emit({ content: text });

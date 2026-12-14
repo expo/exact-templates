@@ -1,4 +1,4 @@
-use Message, Thread, Peek, PeekMessage, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentInfo, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, appear, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
+use Message, Thread, Peek, PeekMessage, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, appear, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
 use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, AgentMemorySheet, AgentExamplesSheet, SheetHeader, SheetPlacement, sheetFill from "./agent.contract"
 use speak, cancelSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice, SpeechSynthesisVoices from "@exact/speech-synthesis"
@@ -146,7 +146,6 @@ component ExactChat
   // resources that read what it counts are asked again with it
   resource feed = changes(persona, asks) as shape Feed else empty(ok=true) transient
   resource people = loadPeople(persona) with feed.durable as shape Person[] else empty()
-  resource agents = loadAgents(persona) with feed.durable as shape AgentInfo[] else empty()
   // The list's first conversations, the most recent first, synced into the
   // device's SQLite copy; then more, each time the list reaches its end
   resource inbox = loadInbox(persona, 0, inboxPage()) with feed.durable as shape Thread[] else empty()
@@ -199,9 +198,9 @@ component ExactChat
   // The open conversation: the list's row, whose draft each key refreshes,
   // else its transcript's, for one the list has not loaded
   derive hasRecent = recent.contact == openId and openId != ""
-  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", isAgent=false, members=[], draft="", latestAt=0, latestBody="", latestKind="", seen=true) }
+  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", bio="", isAgent=false, members=[], draft="", latestAt=0, latestBody="", latestKind="", seen=true) }
   derive mentionPeople = people.filter(p => conversation.members.length > 0 and p.id != persona and (p.isAgent ? (agentState.contact == openId and not agentState.canAdd and agentState.enabled) : conversation.members.includes(p.id)))
-  derive me = match people.filter(p => p.id == persona).at(0) { case some(p) => p, case none => Person(id=persona, name=persona, short=persona, initials="", phone="", email="", isAgent=false) }
+  derive me = match people.filter(p => p.id == persona).at(0) { case some(p) => p, case none => Person(id=persona, name=persona, short=persona, initials="", phone="", email="", bio="", isAgent=false) }
   // A message from the other person that has just arrived takes the indicator's
   // place, until the server has heard they stopped
   derive typing = current(typers) and typers.people.length > 0 and arrivedId == ""
@@ -248,7 +247,9 @@ component ExactChat
   // The step Nova is on (making a poll), beside its dots while it answers;
   // its thinking and writing show as themselves, in the disclosure and the card
   derive agentStatus = agentState.streamStatus == "tool_use" ? agentState.streamLabel : ""
-  derive streamShown = liveKey != "" and atEnd and flying == "" and not loaded.map(m => m.id).includes(liveKey)
+  derive answering = liveKey != "" and not loaded.map(m => m.id).includes(liveKey)
+  derive streamShown = answering and atEnd and flying == ""
+  derive streamRuns = streamShown and not viewport.prefersReducedMotion ? agentState.streamRuns : []
   derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, author=(conversation.members.length > 0 ? "Nova" : ""), at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
   derive typingRow = typing and streamRow.length == 0 ? [Message(id="typing", body="", mine=false, author="", at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
   // While a send flies, what came after it waits until the flight ends, its
@@ -256,6 +257,7 @@ component ExactChat
   // never drawn over what comes; then the rows come in below it as any
   // message does, the list scrolling to them (Nova's answer among them)
   derive flyingAt = flying == "" ? -1 : loaded.map(m => m.id).indexOf(flying)
+  derive replyWaiting = answering or (flyingAt >= 0 and flyingAt < loaded.length - 1)
   derive visibleMessages = flyingAt < 0 ? loaded : loaded.slice(0, flyingAt + 1)
   derive transcript = visibleMessages.concat(streamRow).concat(typingRow)
   // A reply waiting behind a flight cannot move its landing point.
@@ -402,12 +404,9 @@ component ExactChat
   action flightLanded
     flightArrived = true
   action flightEnded
+    let reveal = replyWaiting
     flying = ""
-    // What waited for the flight comes in below it, the list scrolling to it
-    // smoothly as for a message that comes
-    let waited = flyingAt >= 0 and flyingAt < loaded.length - 1
-    let answering = liveKey != "" and not loaded.map(m => m.id).includes(liveKey)
-    if waited or answering
+    if reveal
       let tail = answering ? liveKey : (match loaded.at(-1) { case some(m) => m.id, case none => "" })
       if viewport.prefersReducedMotion
         scrollIntoView("transcript", tail, block="end", behavior="instant")
@@ -466,12 +465,15 @@ component ExactChat
     heardIn = openId
     heard = newestTheirs
   task incoming when openId != "" and atEnd key=`${persona}/${openId}/${newestTheirs}`
-    after(1, noteIncoming)
+    change(noteIncoming)
   // The send's scroll follows the transcript's end while the send flies:
   // a typing indicator that shows or goes, or a message that comes
   action followEnd
     let lastRow = match transcript.at(transcript.length - 1) { case some(m) => m.id, case none => "" }
-    if lastRow != "" and lastRow != revealedRow
+    // Release a waiting reply as soon as the outgoing bubble has landed.
+    if flightArrived and replyWaiting
+      flightEnded()
+    else if lastRow != "" and lastRow != revealedRow
       revealedRow = lastRow
       if viewport.prefersReducedMotion
         scrollIntoView("transcript", lastRow, block="end", behavior="instant")
@@ -994,7 +996,7 @@ component ExactChat
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
                         // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
+                          AgentMessageRow(message=message, runs=(message.id == liveKey ? streamRuns : []), arriving=(message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
                           MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
                 else
@@ -1010,7 +1012,7 @@ component ExactChat
                           AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
                         // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
                         else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
+                          AgentMessageRow(message=message, runs=(message.id == liveKey ? streamRuns : []), arriving=(message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
                           MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx, deleteGen=deleteGen, tailGrowing=tailGrowing)
               // Nothing to show, as the server did not answer and the device
@@ -1052,7 +1054,7 @@ component ExactChat
                 // chips are there from the conversation's first frame
                 if agentState.pendingStepId != ""
                   column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
-                    AgentApprovalCard(tool=agentState.pendingTool, label=agentState.pendingLabel, approve=approveAgent, deny=denyAgent)
+                    AgentApprovalCard(label=agentState.pendingLabel, approve=approveAgent, deny=denyAgent)
                 if threadRoot == "" and conversation.isAgent
                   AgentToolbar(model=agentModel, answering=(agentActive or pending(changed)), openCatalog=openExamples, openContext=openMemory, sendPrompt=sendStarter)
         if entry.name == "inbox"
@@ -1124,8 +1126,7 @@ component ExactChat
             text conversation.initials font-size=38 class=Initials
           text conversation.name testId="info-name" font="-exact-title1" font-weight=600 text-align="center"
           if conversation.isAgent
-            for agent in agents.filter(a => a.handle == openId) key=agent.handle
-              text agent.bio class=Secondary text-align="center" max-width="22rem" testId="info-bio"
+            text conversation.bio class=Secondary text-align="center" max-width="22rem" testId="info-bio"
           else if conversation.members.length > 0
             column gap=12 align-self="stretch" padding="12px 16px" border-radius=22 background-color="light-dark(#f0f0f3, #303034)"
               for person in people.filter(p => conversation.members.includes(p.id)) key=person.id
@@ -1233,7 +1234,7 @@ component ExactChat
           button press=addNova popovertarget="conversation-menu" popovertargetaction="hide" testId="add-agent"
             text "Add Nova"
             image "symbol:sparkles"
-        if conversation.isAgent or agentState.runs.length > 0
+        if conversation.isAgent or agentState.activeRunId != ""
           // A setting, checked when on, its words the same either way
           button press=toggleApprovalGate popovertarget="conversation-menu" popovertargetaction="hide" aria-checked=agentState.requireApproval testId="toggle-approval-gate"
             text "Ask Before Acting"

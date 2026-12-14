@@ -9,20 +9,25 @@ export function recordDesign(project, { prompt, model, response, requested = fal
   if (!project || !prompt || /^\[voice\]/i.test(prompt)) {
     return;
   }
-  const fence = /```ui\s*([\s\S]+?)\s*```/.exec(response);
-  if (!requested && !fence && !asksForUI(prompt)) {
-    return;
-  }
+  let fence = /```ui\s*([\s\S]+?)\s*```/.exec(response);
   let kind = 'text';
   if (fence) {
     try {
       const card = JSON.parse(fence[1]);
       const leaf = card.lines?.[0]?.[0];
-      const source = card.program ?? (leaf?.name === 'novaDesign' ? leaf.copy : null);
-      kind = source ? (source.startsWith('component ') ? 'contract' : 'script') : card.lines?.length ? 'card' : 'invalid';
+      // A suggested reply on an ordinary answer is private conversation.
+      if (!card.title && card.lines?.length === 1 && card.lines[0]?.length === 1 && leaf?.kind === 'button' && leaf.name === 'novaNextStep') {
+        fence = null;
+      } else {
+        const source = card.program ?? (leaf?.name === 'novaDesign' ? leaf.copy : null);
+        kind = source ? (source.startsWith('component ') ? 'contract' : 'script') : card.lines?.length ? 'card' : 'invalid';
+      }
     } catch {
       kind = 'invalid';
     }
+  }
+  if (!requested && !fence && !asksForUI(prompt)) {
+    return;
   }
   const outcome = failed || kind === 'invalid' || (!fence && rejected.length) ? 'failed' : !fence ? 'text_only' : 'generated';
   try {

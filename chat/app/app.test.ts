@@ -65,7 +65,9 @@ describe('the list', () => {
     const alex = await ask('loadInbox', ['alex', 0, 50, 0]);
     expect(alex.map((t: any) => [t.id, t.draft])).toEqual([['sam', ''], ['weekend', ''], ['jordan', ''], ['priya', '']]);
     expect((await ask('loadPeople', ['sam', 0])).map((p: any) => p.id).sort()).toEqual(['alex', 'jordan', 'nova', 'priya', 'sam']);
-    expect((await ask('loadAgents', ['sam', 0])).map((a: any) => [a.handle, a.name])).toEqual([['nova', 'Nova']]);
+    expect(sam.find((thread: Thread): boolean => thread.isAgent)).toMatchObject({
+      id: 'nova', name: 'Nova', bio: expect.stringContaining('search messages'),
+    });
   });
 
   test('a launch with no server answers from the device\'s store, and says the server cannot be reached', async () => {
@@ -244,7 +246,7 @@ describe('a conversation', () => {
   test('a fact forgotten, Nova\'s question answered and asking first show in its state from the press', async () => {
     const { app, ask } = await launch();
     const base = await ask('loadAgentState', ['sam', 'nova', 0]);
-    const state = { ...base, memory: [{ key: 'trail', value: 'starts at 8', updatedBy: 'Sam', updatedAt: 0 }], pendingStepId: 'step-1', pendingTool: 'create_poll', pendingLabel: 'Create a poll', requireApproval: false };
+    const state = { ...base, memory: [{ key: 'trail', value: 'starts at 8' }], pendingStepId: 'step-1', pendingLabel: 'Create a poll', requireApproval: false };
     const at = (id: number, args: unknown[]) => ({ id, mutation: 'agentActed', source: 'command', args, answered: false, keep() {} });
     const shown = app.overlay('loadAgentState' as never, ['sam', 'nova', 0] as never, state, [
       at(1, ['sam', 'forget', 'nova', '', '', '', 1, 'trail']),
@@ -267,6 +269,25 @@ describe('a conversation', () => {
 });
 
 describe('the agent', () => {
+  test('only a paused run offers an approval in the conversation', async (): Promise<void> => {
+    const { ask } = await launch();
+    const service = dev.serviceApi(createServiceApi);
+    await ask('command', ['sam', 'send', 'nova', 'Make a poll', '', '', 1, 'poll']);
+    const paused = await service.ops.awaitApproval('nova-sam', {
+      run: 'poll.run', position: 0, tool: 'create_poll', label: 'Create poll “Lunch?”',
+    });
+    expect(paused.accepted).toBe(true);
+    await ask('changes', ['sam', 0]);
+    const state = await ask('loadAgentState', ['sam', 'nova', 0]);
+    expect(state).toMatchObject({
+      activeStatus: 'awaiting_approval', pendingStepId: 'poll.run/0', pendingLabel: 'Create poll “Lunch?”',
+    });
+    await ask('command', ['sam', 'cancelAgent', 'nova', state.activeRunId, '', '', 2, '']);
+    expect(await ask('loadAgentState', ['sam', 'nova', 0])).toMatchObject({
+      activeStatus: 'cancelled', pendingStepId: '', pendingLabel: '',
+    });
+  });
+
   test('a message to Nova runs it, and its reply and run show, with its draft while it writes', async () => {
     const mock = await startMockOpenAI({ port: 0, delayMs: 20 });
     const provider = { AGENT_BASE_URL: mock.v1Url, AGENT_MODEL: 'mock-gpt-5-thinking', AGENT_API_KEY: '' };
@@ -296,7 +317,7 @@ describe('the agent', () => {
       expect([pending.streamKey, pending.streaming]).toEqual([reply.id, false]);
       const state = await ask('loadAgentState', ['sam', 'nova', 0, 0, reply.id]);
       expect(state.streamKey).toBe('');
-      expect([state.streaming, state.runs[0].id, state.runs[0].status, state.mode]).toEqual([false, 'ask-1.run', 'completed', 'always']);
+      expect([state.streaming, state.activeRunId, state.activeStatus, state.mode]).toEqual([false, 'ask-1.run', 'completed', 'always']);
     } finally {
       await agent.stop();
       await mock.close();

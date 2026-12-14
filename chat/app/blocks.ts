@@ -43,8 +43,13 @@ export interface Citation {
  * The blocks of an answer's Markdown, with its sources last. An unfinished one, as it streams in, reads as far as it
  * goes: a fence still open is code so far, and a card shows once its fence closes.
  */
-export function parseBlocks(markdown: string, citations: Citation[] = []): RichBlock[] {
+export function parseBlocks(markdown: string, citations: Citation[] = [], mode: 'saved' | 'draft' = 'saved'): RichBlock[] {
   const lines = String(markdown ?? '').replace(/\r\n/g, '\n').split('\n');
+  const last = lines.length - 1;
+  const tail = lines[last]!;
+  if (mode === 'draft') {
+    lines[last] = draftLine(tail);
+  }
   const blocks: RichBlock[] = [];
   const push = (kind: string, fields: Partial<RichBlock>): void => {
     blocks.push(block(`b-${blocks.length}`, kind, fields));
@@ -62,7 +67,8 @@ export function parseBlocks(markdown: string, citations: Citation[] = []): RichB
     if (fence) {
       const body: string[] = [];
       for (i += 1; i < lines.length && !/^```\s*$/.test(lines[i]!.trim()); i += 1) {
-        body.push(lines[i]!);
+        // Keep literal Markdown in a code sample
+        body.push(i === last ? tail : lines[i]!);
       }
       const closed = i < lines.length;
       if (closed) {
@@ -72,11 +78,11 @@ export function parseBlocks(markdown: string, citations: Citation[] = []): RichB
         const card = closed ? json(body.join('\n')) : null;
         if (card !== null && typeof card === 'object') {
           const read = readCard(card as Record<string, unknown>, `b-${blocks.length}`);
-          if (read.lines.length > 0) {
+          if (read.lines.length > 0 || read.kind === 'nextStep') {
             blocks.push(read);
           }
         }
-      } else {
+      } else if (closed || body.length > 0 || (fence[1] && fence[1] !== 'u')) {
         push('code', { language: fence[1] || 'text', text: body.join('\n') });
       }
       continue;
@@ -347,6 +353,11 @@ function readCard(raw: Record<string, unknown>, id: string): RichBlock {
   const tone = String(card.tone ?? '');
   const first = lines[0]?.leaves[0];
   const second = lines[1]?.leaves[0];
+  // An untitled button by itself can carry a model-authored next step.
+  // Its visible words are the entire message. Ignore any separate action.
+  if (!card.title && lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'button' && first.name === 'novaNextStep') {
+    return block(id, 'nextStep', { text: first.text });
+  }
   if (lines.length === 2 && first?.name === 'novaChat' && second?.name === 'novaReply'
       && lines.every((line): boolean => line.leaves.length === 1 && line.leaves[0]!.kind === 'text')
       && first.value.trim() && second.value.trim() && first.value !== second.value && first.text && second.text) {
@@ -533,6 +544,22 @@ const checkItem = /^[-*]\s+\[[ xX]\]\s+/;
 const listItem = /^(?:[-*•]|\d+[.)])\s+/;
 const tableStarts = (lines: string[], i: number): boolean => lines[i]!.trim().startsWith('|') && i + 1 < lines.length && /^\|[\s:-]+\|/.test(lines[i + 1]!.trim());
 const cells = (line: string): string[] => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c): string => c.trim());
+
+// A draft can end between the two stars of a marker. Show its words as
+// they arrive without moving them when the closing marker arrives.
+function draftLine(line: string): string {
+  if (line.trimStart().startsWith('```')) {
+    return line;
+  }
+  const text = line
+    .replace(/(^|\s)\*\*([^*]*)\*?$/, '$1$2')
+    .replace(/(^|\s)__([^_]*)_?$/, '$1$2')
+    .replace(/(^|\s)`([^`]*)$/, '$1$2')
+    .replace(/\s\*$/, '');
+  const marker = /^(?:#{1,3}|[-*•]|\d+[.)]|[-*]\s+\[[ xX]?\]?|>\s*(?:\[(?:![^\]]*)?)?)$/;
+  return marker.test(text.trim()) ? '' : text;
+}
+
 const stripInline = (s: string): string => s.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1').replace(/`([^`]+)`/g, '$1');
 const text = (value: unknown, max: number): string => (typeof value === 'string' ? value : (typeof value === 'number' ? String(value) : '')).slice(0, max);
 const number = (value: unknown, fallback: number): number => (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? fallback : Number(value));

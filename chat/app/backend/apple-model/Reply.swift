@@ -93,9 +93,16 @@ struct Reply {
             }
         }
         if sent.isEmpty { exit(1) }
+
+        // Keep suggestions optional. A failed decision must leave the answer intact.
+        let answer = String(decoding: sent, as: UTF8.self)
+        if !request.short, request.presentation != .design, !answer.contains("```"),
+           let step = try? await NextStep.choose(question: request.prompt, answer: answer, model: model) {
+            try send(["nextStep": step])
+        }
     }
 
-    // Each line carries one text delta or a complete card.
+    // Each line carries one text delta, a complete card or a suggested reply.
     static func send(_ value: some Encodable) throws {
         var data = try JSONEncoder().encode(value)
         data.append(10)
@@ -104,6 +111,36 @@ struct Reply {
 
     static func text(_ string: String) -> [Transcript.Segment] {
         [.text(.init(content: string))]
+    }
+}
+
+// Ask the model to identify the reader's own goal before suggesting work.
+// Require evidence in the prompt so that a guessed goal cannot create a button.
+@Generable
+private struct NextStep {
+    @Guide(description: "Copy the exact words from the reader describing their larger unfinished goal. Use an empty string if they gave no such goal.")
+    var goal: String
+
+    @Guide(description: "What task would move this goal forward? Use none if no goal was stated or this reply completed the goal.", .anyOf(["none", "practice", "decision", "draft", "plan"]))
+    var opportunity: String
+
+    @Guide(description: "One short request to Nova. Mention a specific detail from this exchange. Under twelve words. Empty if none.")
+    var request: String
+
+    static func choose(question: String, answer: String, model: SystemLanguageModel) async throws -> String? {
+        let session = LanguageModelSession(model: model, instructions: """
+            You pick a useful next action in a conversation. Identify an unfinished practical goal the reader clearly wants help with. \
+            Use none for courtesy, facts, general explanations, or a completed request. \
+            For a real unfinished goal, write a specific follow-up request from the reader to Nova that would move their goal forward. \
+            Never ask for information from the reader or repeat the answer. Use the reader’s language.
+            """)
+        let exchange = "Reader: \(question.prefix(500))\nNova: \(answer.prefix(1800))"
+        let result = try await session.respond(to: exchange, generating: Self.self, options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 100))
+        let step = result.content
+        let goal = step.goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard step.opportunity != "none", !goal.isEmpty, question.localizedCaseInsensitiveContains(goal),
+              !step.request.isEmpty, !answer.localizedCaseInsensitiveContains(step.request) else { return nil }
+        return step.request
     }
 }
 

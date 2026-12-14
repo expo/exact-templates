@@ -11,7 +11,7 @@ import { recordDesign } from '../studio/feedback.mjs';
 import { preview } from '../studio/design.mjs';
 import { EFFECTS, createServiceApi, partitions, serviceOps } from '../generated.ts';
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './lib/providers.mjs';
-import { buildFormattingPayload, parseRichBlocks, suggestFollowups, toPlainText } from './lib/rich.mjs';
+import { buildFormattingPayload, parseRichBlocks, toPlainText } from './lib/rich.mjs';
 import { logError, runFromEnvironment, watch } from './lib/service.mjs';
 import { APPROVALS, phrases } from './lib/tools.mjs';
 
@@ -189,13 +189,12 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
         blocks = parseRichBlocks(finalMarkdown);
       }
     }
-    const body = (toPlainText(finalMarkdown) || finalMarkdown).slice(0, DRAFT_CHARS);
+    const body = (toPlainText(finalMarkdown) || 'I couldn’t finish that reply. Please try again.').slice(0, DRAFT_CHARS);
     const formatting = buildFormattingPayload({
       blocks,
       thinking,
       thinkingMs,
       model,
-      followups: suggestFollowups(blocks, toolResults),
       steps: toolResults.map((result, index) => ({
         id: `tr-${index}`,
         position: index,
