@@ -20,6 +20,7 @@ export const grants = [
   `net.fetch ${origin}`,
   'sqlite.open app:/data/chat.db',
   'device.microphone purpose.microphone',
+  'device.camera purpose.camera',
   'device.speech-recognition purpose.recognition',
 ].join('\n');
 
@@ -50,6 +51,18 @@ const sources: Sources = {
   loadPeople: async ([persona, durable], _store, storage): Promise<Result<'loadPeople'>> => {
     const session = await fresh(persona, durable, storage);
     return session.api.read.profiles().map(personOf);
+  },
+
+  voiceService: async (): Promise<Result<'voiceService'>> => {
+    try {
+      const response = await fetch(origin + '/voice/available', { exactIndependentHttp: { maxResponseBytes: 256 } });
+      if (response.ok && (await response.json()).available === true) {
+        return { id: 'live', error: '' };
+      }
+    } catch {
+      // Dictation is available even when the server is offline
+    }
+    return { id: '', error: '' };
   },
 
   loadCatalog: ([domain, query]): Result<'loadCatalog'> => filterCatalog(domain, query),

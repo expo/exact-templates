@@ -14,7 +14,7 @@ test('a fresh memory server leaves the persistent store and its previous snapsho
   mkdirSync(join(data, 'snapback6'), { recursive: true });
   mkdirSync(join(data, 'snapback6.previous'));
   copyFileSync(join(import.meta.dirname, 'dev.mjs'), join(project.path, 'dev.mjs'));
-  for (const name of ['.snapback6', 'node_modules', 'schema.ts', 'seed.mjs', 'generated.ts', 'workers', 'mock-openai']) {
+  for (const name of ['.snapback6', 'node_modules', 'schema.ts', 'seed.mjs', 'generated.ts', 'realtime.mjs', 'workers', 'mock-openai']) {
     symlinkSync(join(import.meta.dirname, name), join(project.path, name));
   }
   const server = spawn(process.execPath, ['dev.mjs', '--memory', '--fresh', '--port', '0'], {

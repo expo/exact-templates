@@ -1,6 +1,6 @@
 use Message, Thread, Peek, PeekMessage, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, appear, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received, bubbleRadius from "./bubble.contract"
-use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, AgentMemorySheet, AgentExamplesSheet, SheetHeader, SheetPlacement, sheetFill from "./agent.contract"
+use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, LiveVoiceBar, AgentMemorySheet, AgentExamplesSheet, SheetHeader, SheetPlacement, sheetFill from "./agent.contract"
 use speak, cancelSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice, SpeechSynthesisVoices from "@exact/speech-synthesis"
 use Composer, ChoiceBar from "./composer.contract"
 use SendFlight from "./flight.contract"
@@ -132,6 +132,11 @@ component ExactChat
   // Nova's sheets (Voice, Memory, Examples) and reading aloud: Voice reads
   // Nova's replies aloud while it is open
   state voiceOpen = false
+  state calling = false
+  state controlKey = ""
+  state controlValue = ""
+  state controlRevision = 0
+  resource realtime = voiceService() when platform == "ios" and conversation.isAgent as shape Change else empty() transient
   state catalogDomain = "All"
   state catalogQuery = ""
   state autoSpeak = true
@@ -552,6 +557,7 @@ component ExactChat
   task theirTypingRenewal when theirTyping and openId != "" key=`${persona}/${openId}`
     every(1000, renewTheirTyping)
   action leaveTyping
+    hangUp()
     if openId != ""
       if theirTyping
         theirTyping = false
@@ -608,10 +614,23 @@ component ExactChat
   action stopSpeaking
     speakingId = ""
     send speechStopped = cancelSpeech()
+  action openVoice
+    if realtime.id == "live"
+      blur("composer")
+      stopSpeaking()
+      controlKey = ""
+      controlValue = ""
+      calling = true
+    else
+      openDictation()
+  action hangUp
+    calling = false
+    controlKey = ""
+    controlValue = ""
   action editSpoken(words: string)
     write(words)
     focus("composer")
-  action openVoice
+  action openDictation
     voiceOpen = true
     // Reads aloud only the replies that come once it is open, not one
     // already on the screen
@@ -635,6 +654,10 @@ component ExactChat
     catalogQuery = value
   action widgetUpdate(widgetKey: string, value: string)
     if openId != "" and widgetKey != ""
+      if calling
+        controlKey = widgetKey
+        controlValue = value
+        controlRevision = controlRevision + 1
       send widgeted = command(persona, "widget", openId, widgetKey, value, "", wall.epochAtZero + performanceNow(), "")
   action forgetFact(factKey: string)
     if openId != "" and factKey != ""
@@ -1043,7 +1066,9 @@ component ExactChat
             box id="flight-ground" position="absolute" left=0 right=0 bottom=0 height=0 pointer-events="none" aria-hidden=true
             SendFlight(flying=flying, body=flightBody, bodySize=bodySize, hasStatus=true, ground="flight-ground", rows="transcript", landing="bubble-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="send", handOff=handOff, ended=flightEnded, aim=aim)
             SendFlight(flying=threadFlying, body=threadFlightBody, bodySize=bodySize, hasStatus=false, ground="flight-ground", rows="thread-rows", landing="thread-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="thread", handOff=threadHandOff, ended=threadFlightEnded, aim=aim)
-            if choosing
+            if calling and conversation.isAgent
+              LiveVoiceBar(persona=persona, control=controlKey, selection=controlValue, revision=controlRevision, endCall=hangUp, barResized=barResized)
+            else if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
               Composer(members=mentionPeople, dismissReply=dismissReply, draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keyboardHeight=viewport.keyboardHeight, barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=addPressed, overKeyboard=overKeyboard, actionsOpen=(overKeyboard and actionsOpen), voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice)

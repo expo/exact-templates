@@ -311,6 +311,8 @@ private final class ChatModule: ExactModule {
     override class var views: [String: ExactNativeFactory] {
         ["sheet-placement": ExactNativeFactory(for: ChatModule.self) { module, props, events in
             NativeSheet(module, props: props, events: events)
+        }, "live-conversation": ExactNativeFactory(for: ChatModule.self) { _, props, events in
+            LiveVoice(props: props, events: events)
         }]
     }
 

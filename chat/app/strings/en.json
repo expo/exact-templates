@@ -1,4 +1,5 @@
 {
-  "purpose.microphone": "Chat uses the microphone to turn your speech into a message for Nova.",
-  "purpose.recognition": "Chat uses speech recognition to show your words before you send them to Nova."
+  "purpose.microphone": "Chat uses the microphone when you choose to speak with Nova.",
+  "purpose.camera": "Take a photo to share with Nova. You review the photo before sharing.",
+  "purpose.recognition": "Chat uses on-device speech recognition to turn your words into messages for Nova."
 }

@@ -50,6 +50,20 @@ Try “Split a $120 bill between four people with a 20% tip.” The model choose
 
 After a text answer, the Mac model can suggest one action toward an unfinished goal it identifies in the reader’s words. Other providers can offer a `novaNextStep` button as described in `workers/lib/providers.mjs`. Tapping it sends its label. Copy and Read omit the suggestion.
 
+## Live Voice on iOS
+
+Live Voice is optional. Without a Realtime key, Voice uses the device’s speech recognizer. Hands-Free takes turns with Nova and works with the local Mac model.
+
+The iOS app connects to [OpenAI Realtime over WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=realtime). The development server authorizes one device for one demo persona. A production service needs authenticated accounts, usage limits and device revocation.
+
+1. Start the development server with `CHAT_VOICE_KEY_FILE` pointing to a private file containing the API key. Keep this file outside the project. Use HTTPS for the app’s backend origin on a phone. The server defaults to the Sam persona and `gpt-realtime-2.1`. Set `CHAT_VOICE_PERSONA` and `CHAT_VOICE_MODEL` on the server to change them.
+2. Open Nova’s conversation on the iPhone, tap the waveform and choose **Start**. The first attempt displays the device’s public fingerprint. The private pairing credential stays in the iOS Keychain.
+3. Set `CHAT_VOICE_DEVICE` to that fingerprint on the server, restart it and tap **Retry**. Remove the fingerprint and restart the server to prevent new calls from that device.
+
+Microphone and speaker audio travels directly between the device and OpenAI. Chat saves completed transcripts and cards in the paired persona’s Nova conversation. The server exchanges connection descriptions and never writes audio or photos. OpenAI’s [data controls](https://developers.openai.com/api/docs/guides/your-data) apply to the provider.
+
+During a call, Nova can offer a camera button. Tapping it opens the camera. Confirming a photo sends that image to the active session. Board moves, selected options and numeric or Boolean state from custom cards update the call’s context. The app omits free-form text in custom card state. Closing the call or leaving the conversation releases the microphone.
+
 ## Custom interfaces
 
 Ask for a scoreboard worth three points per tap, then ask to change the scoring rule. Nova receives the preceding program for revisions. Each person’s inputs stay in their own `cardStates` row.

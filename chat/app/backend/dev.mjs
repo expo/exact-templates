@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 import { ServiceClient, SnapbackClient } from '@expo/snapback6';
 import { COMPILED_MANIFEST, createServiceApi, createTypedApi } from './generated.ts';
 import { startMockOpenAI } from './mock-openai/server.mjs';
+import { voiceServer } from './realtime.mjs';
 import { seed } from './seed.mjs';
 import { startAgent } from './workers/agent.mjs';
 import { startNotify } from './workers/notify.mjs';
@@ -75,6 +76,14 @@ if (!(await service.queryFn('messageText', { partition: 'root:chats:sam-alex', k
   console.log('Seeded the empty store.');
 }
 
+const voice = voiceServer({
+  apiKeyFile: process.env.CHAT_VOICE_KEY_FILE,
+  device: process.env.CHAT_VOICE_DEVICE,
+  persona: process.env.CHAT_VOICE_PERSONA,
+  model: process.env.CHAT_VOICE_MODEL,
+  ops: createServiceApi(service).ops,
+});
+
 let generation = 0;
 const front = Bun.serve({
   hostname: '127.0.0.1',
@@ -83,6 +92,9 @@ const front = Bun.serve({
   idleTimeout: 0,
   async fetch(request) {
     const { pathname, search } = new URL(request.url);
+    if (pathname.startsWith('/voice/')) {
+      return voice(request);
+    }
     if (request.method === 'GET' && pathname === '/dev/status') {
       return Response.json({ storeId: `snapback6:${store}`, generation });
     }

@@ -21,7 +21,7 @@
 ## Messaging and Nova
 
 - Retry a failed run against its original message without sending the question again.
-- Evaluate a better voice when the device has only compact voices.
+- Check live voice on a paired iPhone with Realtime access. Interrupt Nova, play four in a row while talking, decline a camera request and confirm a single photo. Verify audio routing with headphones and the speaker.
 - Add membership changes, media attachments, voice recordings, editing, unsending and a reaction picker. Show link previews, scheduled sends, pinned and muted chats, unread state and recently deleted conversations.
 - Replace development personas with sign-in before hosting a shared server. Move to a released Snapback SDK once it supports draft streams.
 

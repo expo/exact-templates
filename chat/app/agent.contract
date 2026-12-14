@@ -870,6 +870,77 @@ keyframes listenPulse
   from opacity=0.48
   to opacity=1
 
+component LiveVoiceBar
+  props
+    persona: string
+    control: string
+    selection: string
+    revision: number
+    endCall: action
+    barResized: action
+  resource page = exactPage() as shape Page
+  state status = "ready"
+  state talking = false
+  state muted = false
+  state offered = false
+  state unsaved = false
+  state shutter = 0
+  derive connected = talking and status != "connecting"
+  derive shortStatus = status == "noCamera" ? "Camera unavailable" : muted ? "Muted" : status == "speaking" ? "Nova is speaking" : status == "waiting" ? "Thinking…" : status == "hearing" ? "I hear you" : status == "connecting" ? "Connecting…" : "Listening"
+  action begin
+    unsaved = false
+    shutter = 0
+    status = "connecting"
+    talking = true
+    muted = false
+  action silence
+    muted = not muted
+  action photo
+    shutter = shutter + 1
+  action update(value: string)
+    if value == "camera"
+      offered = true
+    else if value == "shared"
+      offered = false
+    else if value == "noCamera"
+      offered = false
+      status = value
+    else if value == "unsaved"
+      unsaved = true
+    else if value == "ended"
+      endCall()
+    else
+      status = value
+      if value == "failed" or value == "denied" or value.startsWith("pair:")
+        talking = false
+        offered = false
+  view
+    column testId="live-bar" -exact-safe-area-bar="bottom edge-effect region" resize=barResized gap=5 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=6
+      if page.platform == "ios"
+        if talking
+          live-conversation persona=persona control=control selection=selection revision=`${revision}` silenced=(muted ? "yes" : "no") shutter=`${shutter}` message=update width=1 height=1 position="absolute" pointer-events="none" aria-hidden=true
+      if offered
+        button press=photo testId="live-photo" class=AgentChip align-self="flex-start"
+          image "symbol:camera"
+          text "Take a photo to share with Nova" font="-exact-subheadline"
+      if unsaved
+        text "Some words weren’t saved. Check your connection." role="alert" font="-exact-caption1" class=AgentDetail
+      row align-items="center" gap=10 min-height=48
+        if talking
+          button press=silence testId="live-mute" aria-pressed=muted aria-label=(muted ? "Unmute" : "Mute") disabled=(not connected) appearance="none" display="flex" align-items="center" justify-content="center" width=40 height=40 border-radius=20 background-color=(muted ? "pill.voice" : "-exact-system-blue") -exact-hit-slop="4px"
+            image "symbol:microphone" color=(muted ? "-exact-label" : "light-dark(#ffffff, #ffffff)") font-size=19
+          text shortStatus role="status" font="-exact-subheadline" font-weight=600 class=Ink flex=1
+        else
+          text (status.startsWith("pair:") ? `Pair this device on your server.\n${status.slice(5)}` : status == "denied" ? "Allow microphone access in Settings to talk." : status == "failed" ? "Couldn’t connect. Check your network and try again." : "OpenAI receives audio and card actions. Chat saves the transcript and cards.") font="-exact-footnote" class=AgentDetail flex=1 min-width=0 overflow-wrap="break-word"
+          button press=begin buttonStyle="filled" testId="live-start"
+            text (status == "ready" ? "Start" : "Retry")
+        button press=endCall appearance="none" aria-label="End voice chat" testId="live-end" display="flex" align-items="center" justify-content="center" width=40 height=40 border-radius=20 background-color=(talking ? "-exact-system-red" : "light-dark(#ececf1, #303036)") -exact-hit-slop="4px"
+          if talking
+            svg width=24 height=24 viewBox="0 0 24 24" aria-hidden=true
+              path d="M 1 13 C 2 5 22 5 23 13 L 23 15 Q 23 16 21.5 16 L 17.5 15 Q 16 14.7 16 13.5 L 16 11.5 Q 12 10 8 11.5 L 8 13.5 Q 8 14.7 6.5 15 L 2.5 16 Q 1 16 1 15 Z" fill="#ffffff"
+          else
+            image "symbol:close" font-size=16 class=Ink
+
 // Check the English speech model before opening the microphone. On Apple
 // devices a recognizer can start successfully and immediately end if its
 // language is missing. Only use a fallback that keeps audio on the device.

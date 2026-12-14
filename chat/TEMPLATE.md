@@ -18,7 +18,7 @@ Keywords: chat, messaging, groups, mentions, inbox, transcript, split view, comp
 | Send a message, watch the receipt and swipe left for times. | `composer.contract`, `SendFlight` in `flight.contract` and `MessageRow` in `bubble.contract` |
 | Long-press a message and choose Reply. The thread has a separate draft. Tap the backdrop to return. | `openThread`, `sendInThread` and `dismissReply` in `app.contract` |
 | In Weekend Plans, type a name or `@` to complete a mention. Add Nova from the conversation menu. | `mentionPeople` in `app.contract`, `Composer` in `composer.contract`, `send` in `app.ts` |
-| Open Examples or Memory in Nova’s conversation. Tap the waveform in the empty composer for Voice. | `AgentExamplesSheet`, `AgentMemorySheet` and `AgentVoiceSheet` in `agent.contract` |
+| Open Examples or Memory in Nova’s conversation. Tap the waveform in the empty composer for Voice. | `AgentExamplesSheet`, `AgentMemorySheet`, `AgentVoiceSheet` and `LiveVoiceBar` in `agent.contract` |
 | Turn on Ask Before Acting and ask Nova to make a poll. | `AgentApprovalCard` and `PollCard` in `agent.contract`, `awaitApproval` and `decideAgentStep` in `backend/schema.ts` |
 | Ask Nova for a scoreboard, change the scoring rule or play four in a row. | `RichContent` in `agent.contract`, `board.ts` and [custom interfaces](app/backend/README.md#custom-interfaces) |
 | Tap Arcade and steer through a 3D course. | `backend/arcade.mjs` builds the course. `gpu/src/game.rs`, `scene.rs` and `world.wgsl` handle play, geometry and lighting. |
@@ -33,6 +33,8 @@ Keywords: chat, messaging, groups, mentions, inbox, transcript, split view, comp
 
 On iOS and macOS, the microphone uses on-device US English dictation. Download English if prompted. Tap the arrow to send, the pencil to edit your words in the composer or the trash can to discard them. Turn on **Hands-Free** before speaking to send after a pause and listen again after Nova finishes reading the reply.
 
+A paired iPhone can also [talk to Nova over WebRTC](app/backend/README.md#live-voice-on-ios). The call controls stay below the conversation so you can use a card while talking. Try asking for a game of four in a row, then make a move.
+
 ## Adapt
 
 - Change the sample people, group and history in `backend/seed.mjs`. Back up any development data first.
@@ -42,7 +44,7 @@ On iOS and macOS, the microphone uses on-device US English dictation. Download E
 
 ## Verified
 
-At the [pinned Exact commit](exact.json), the generated app’s Chat suite passes on web, macOS and the folded iOS 27.1 Duo simulator. The two-person test covers typing, delivery, previews and read receipts. On the unfolded simulator, the Mac model produced a bill calculator and a French grammar explanation with a suggested exercise. The suggestion survived reopening the conversation and sent its visible text.
+At the [pinned Exact commit](exact.json), the generated app’s Chat suite passes on web, macOS and the folded iOS 27.1 Duo simulator. The two-person test covers typing, delivery, previews and read receipts. On the unfolded simulator, the Mac model produced a bill calculator and a French grammar explanation with a suggested exercise. The suggestion survived reopening the conversation and sent its visible text. The voice tests use simulated speech and Realtime events. Live calls, interruption timing and camera capture need a paired device and API access.
 
 ## Needs
 
