@@ -16,14 +16,15 @@ style Sent
 style Received
   background-color="light-dark(#e9e9eb, #262629)"
 
-// The balloon's outline. The body is W x H with Apple's continuous corners of
-// radius r, half the natural one-line height. Each half corner has a budget,
-// half its side up to 1.5286655r, and its control points move linearly from a
-// circular corner (budget r) to the full continuous corner. The tail replaces
-// the corner at the tail's side with a fixed curve below the body. Points are
-// written for a tail on the right and mirrored about the box for one on the
-// left.
-fn point(left: bool, width: number, x: number, y: number): string = `${(left ? width - x : x).toFixed(3)} ${y.toFixed(3)}`
+// A balloon and its in-flight copy share a radius of half a single line
+// with padding. The tail scales from the radius at 17-point text.
+fn bubbleRadius(bodySize: number): number = (bodySize * 1.193359 + 20) / 2
+fn bubbleScale(radius: number): number = radius / 20.14355
+fn bubbleOverhang(radius: number): number = bubbleScale(radius) * 7.20089 + 0.5
+
+// The bottom of the body crosses this path at y = 20. The rest of the
+// path overlaps the body so both can draw without measuring the text.
+fn tailClip(): string = "path('M 24 0 C 24 4.194 22.575 8.416 19.943 11.866 C 18.877 13.264 17.646 14.496 16.285 15.545 C 14.346 17.057 13.507 18.634 13.507 20.406 C 13.507 21.598 13.718 22.775 15.429 25.023 C 16.250 26.101 15.426 27.201 14.143 26.713 C 11.504 25.711 8.499 23.887 5.866 21.940 C 3.507 20.196 2.878 20.020 1.772 20.013 L 0 8 L 12 0 Z')"
 
 component Balloon
   inject
@@ -38,9 +39,6 @@ component Balloon
     // a send starts with it where the field had it
     shift: number
     shiftMotion: string
-    // How the tail goes and comes, when a later message takes it or gives it
-    // back: a transition of `clip-path`, which moves the outline as its size
-    // changes too
     tailMotion: string
     // A transcript's balloon, which a long press lifts into the message's
     // menu; any other is drawn only
@@ -50,120 +48,20 @@ component Balloon
     // transcript's balloon's text and its time, which its row draws only
     // while dragged, as the platform's chat reads a message; empty for none
     labelledBy: string
-    // Deletion generation & active grow-window: when a non-tailed balloon gains
-    // a tail after a message below it is deleted, its first measured frame holds
-    // `roundAsTail` until `tailGrowing` clears so `clip-path` springs out to
-    // `tailCorner` without affecting already-tailed balloons.
-    deleteGen: number
-    tailGrowing: bool
-  state width = 0
-  state height = 0
-  // Flipped by each measurement, which adds or takes away a line of no
-  // length where the outline closes: a clip whose commands change does not
-  // interpolate (LLP 1003.003 D2), so the outline takes its new size at once,
-  // the text having taken its new lines, and only the tail moves on its
-  // transition
-  state measuredOdd = false
-  // Balloons mounted without a tail (`plain`) render with native continuous
-  // rounded corners and skip measurement and clip-path masks during scrolling.
-  // `measuredGen` tags the first measurement of a plain balloon with the active
-  // deletion generation so only newly exposed run-ends spring their tail out.
-  state plain = not tail
-  state measuredGen = 0
-  // Its padding around the text; the outline is drawn around both
-  derive padX = 14
-  derive padY = 8
-  // The probe box covers the balloon's body (excluding `tailDepth` when active),
-  // so `resize` reports the outline's exact width and body height directly.
-  action measured(w: number, h: number)
-    if width == 0 and plain
-      measuredGen = deleteGen
-    measuredOdd = not measuredOdd
-    width = w
-    height = h
-  // The first line is the font's natural height; later lines the line box
   derive lead = bodySize * 1.193359 - (bodySize + 3)
-  derive r = (bodySize * 1.193359 + 20) / 2
-  derive k = r / 20.14355
-  // The tail's scale: as `k`, but never reaching past the corner it replaces
-  // (a narrow balloon at the largest text sizes)
-  derive kt = min(k, eH / 22.22841)
-  // How far below the body the tail reaches (its curve's lowest point): the
-  // balloon's box reaches that far and gives the room back below it, so a
-  // row is laid out by its body
-  derive tailDepth = k * 7.20089 + 0.5
-  derive eMax = r * 1.5286655
-  derive eV = min(height / 2, eMax)
-  derive eH = min(width / 2, eMax)
-  derive uV = (eV - r) / (eMax - r)
-  // A side shorter than the corners' radius twice (a narrow balloon at the
-  // largest text sizes) fits the corners' profile to its half, narrowing
-  // them along it, so their curves stay within their half of the side
-  derive rH = min(r, eH)
-  derive uH = max(0, (eH - r) / (eMax - r))
-  derive left = not mine
-  derive c1V = r * (0.8732607 + uV * 0.2152297)
-  derive c2pV = r * (0.0240926 + uV * -0.0240926)
-  derive c2aV = r * (0.7476761 + uV * 0.1207310)
-  derive endpV = r * (0.0709944 + uV * 0.0039169)
-  derive endaV = r * (0.6299341 + uV * 0.0015598)
-  derive midpV = r * (0.1726399 + uV * -0.0035798)
-  derive midaV = r * (0.3747661 + uV * -0.0019421)
-  derive c1H = rH * (0.8732607 + uH * 0.2152297)
-  derive c2pH = rH * (0.0240926 + uH * -0.0240926)
-  derive c2aH = rH * (0.7476761 + uH * 0.1207310)
-  derive endpH = rH * (0.0709944 + uH * 0.0039169)
-  derive endaH = rH * (0.6299341 + uH * 0.0015598)
-  derive midpH = rH * (0.1726399 + uH * -0.0035798)
-  derive midaH = rH * (0.3747661 + uH * -0.0019421)
-  // A native balloon in the middle of a run may never need a path. Format
-  // only the curves the measured balloon draws.
-  derive holdForGrow = plain and tailGrowing and (width == 0 or measuredGen == deleteGen)
-  derive showTailCorner = tail and (not holdForGrow or tailMotion == "none")
-  derive roundCorner = width > 0 and not showTailCorner
-  derive topLeft = width > 0 ? `M ${point(left, width, 0, eV)} C ${point(left, width, 0, c1V)} ${point(left, width, c2pV, c2aV)} ${point(left, width, endpV, endaV)} C ${point(left, width, midpV, midaV)} ${point(left, width, midaH, midpV)} ${point(left, width, endaH, endpH)} C ${point(left, width, c2aH, c2pH)} ${point(left, width, c1H, 0)} ${point(left, width, eH, 0)}` : ""
-  derive topRight = width > 0 ? `L ${point(left, width, width - eH, 0)} C ${point(left, width, width - c1H, 0)} ${point(left, width, width - c2aH, c2pH)} ${point(left, width, width - endaH, endpH)} C ${point(left, width, width - midaH, midpH)} ${point(left, width, width - midpH, midaV)} ${point(left, width, width - endpV, endaV)} C ${point(left, width, width - c2pV, c2aV)} ${point(left, width, width, c1V)} ${point(left, width, width, eV)} L ${point(left, width, width, height - eV)}` : ""
-  derive tailCorner = width > 0 and showTailCorner ? `C ${point(left, width, width, height - kt * 15.80647)} ${point(left, width, width - kt * 1.42506, height - kt * 11.58438)} ${point(left, width, width - kt * 4.05681, height - kt * 8.13379)} C ${point(left, width, width - kt * 5.12321, height - kt * 6.73577)} ${point(left, width, width - kt * 6.35449, height - kt * 5.50354)} ${point(left, width, width - kt * 7.71498, height - kt * 4.45517)} C ${point(left, width, width - kt * 9.65380, height - kt * 2.94340)} ${point(left, width, width - kt * 10.49278, height - kt * 1.36616)} ${point(left, width, width - kt * 10.49278, height + kt * 0.40647)} C ${point(left, width, width - kt * 10.49278, height + kt * 1.59796)} ${point(left, width, width - kt * 10.28228, height + kt * 2.77536)} ${point(left, width, width - kt * 8.57108, height + kt * 5.02338)} C ${point(left, width, width - kt * 7.75023, height + kt * 6.10106)} ${point(left, width, width - kt * 8.57410, height + kt * 7.20089)} ${point(left, width, width - kt * 9.85725, height + kt * 6.71342)} C ${point(left, width, width - kt * 12.49605, height + kt * 5.71128)} ${point(left, width, width - kt * 15.50147, height + kt * 3.88728)} ${point(left, width, width - kt * 18.13424, height + kt * 1.94041)} C ${point(left, width, width - kt * 20.49305, height + kt * 0.19597)} ${point(left, width, width - kt * 21.12152, height + kt * 0.01972)} ${point(left, width, width - kt * 22.22841, height + kt * 0.01267)} L ${point(left, width, width - eH, height)}` : ""
-  derive bottomLeft = width > 0 ? `L ${point(left, width, eH, height)} C ${point(left, width, c1H, height)} ${point(left, width, c2aH, height - c2pH)} ${point(left, width, endaH, height - endpH)} C ${point(left, width, midaH, height - midpH)} ${point(left, width, midpH, height - midaV)} ${point(left, width, endpV, height - endaV)} C ${point(left, width, c2pV, height - c2aV)} ${point(left, width, 0, height - c1V)} ${point(left, width, 0, height - eV)}${measuredOdd ? ` L ${point(left, width, 0, height - eV)}` : ""} Z` : ""
-  // The corner without the tail, drawn as the tail is, so the tail's
-  // transition moves the one into the other: the tail's point and the curves
-  // either side of it shrink to the middle of the tail's place on the corner
-  // (where the corner's second curve ends), so the tail draws up into the
-  // body about its own middle, and its underside folds onto the corner's last
-  // curve, cut in two at its middle (de Casteljau)
-  derive cornerEnd = roundCorner ? point(left, width, width - eH, height) : ""
-  derive tailCentre = roundCorner ? point(left, width, width - endaH, height - endpH) : ""
-  derive held = roundCorner ? `C ${tailCentre} ${tailCentre} ${tailCentre}` : ""
-  derive lastA = roundCorner ? `C ${point(left, width, width - (endaH + c2aH) / 2, height - (endpH + c2pH) / 2)} ${point(left, width, width - (endaH + 2 * c2aH + c1H) / 4, height - (endpH + 2 * c2pH) / 4)} ${point(left, width, width - (endaH + 3 * c2aH + 3 * c1H + eH) / 8, height - (endpH + 3 * c2pH) / 8)}` : ""
-  derive lastB = roundCorner ? `C ${point(left, width, width - (c2aH + 2 * c1H + eH) / 4, height - c2pH / 4)} ${point(left, width, width - (c1H + eH) / 2, height)} ${cornerEnd}` : ""
-  derive roundAsTail = roundCorner ? `C ${point(left, width, width, height - c1V)} ${point(left, width, width - c2pV, height - c2aV)} ${point(left, width, width - endpV, height - endaV)} C ${point(left, width, width - midpH, height - midaV)} ${point(left, width, width - midaH, height - midpH)} ${tailCentre} ${held} ${held} ${held} ${lastA} ${lastB} L ${cornerEnd}` : ""
-  derive outline = width > 0 ? `${topLeft} ${topRight} ${showTailCorner ? tailCorner : roundAsTail} ${bottomLeft}` : ""
-  // Non-tailed native balloons that have never needed a tail render with native
-  // continuous rounded corners and skip measurement and clip-path masks; on the
-  // web (where dynamic `border-radius` does not get the static `superellipse`
-  // radius scale) and for tailed balloons, the measurement probe and clip-path
-  // outline keep the exact continuous curve in place with no view remount.
-  derive usesClip = platform == "web" or tail or width > 0
-  derive clipActive = usesClip and width > 0
-  // Balloons mounted with a tail (`not plain`, including `SendFlight`'s)
-  // reserve `tailDepth` from frame 0 and stay hidden until their first
-  // measurement so Web `ResizeObserver` cannot skew `flierBottom` or flash a
-  // tail-less frame; plain balloons stay visible at `opacity=1` and take
-  // `tailDepth` only once measured.
-  derive tailSpace = clipActive or not plain
+  derive radius = bubbleRadius(bodySize)
+  derive bodyScale = bubbleScale(radius)
+  derive tailDepth = bubbleOverhang(radius)
+  // Anchor the centre 12 points in and 6 above the bottom at the base
+  // size. Shrinking a tail about that point draws it into the body.
+  derive tailScale = tail ? bodyScale : 0
+  derive inset = 12 * (bodyScale - 1)
   view
-    // One box is the body and, once clipped, the space below it that the tail
-    // reaches into. Unclipped balloons keep native continuous rounded corners
-    // on this box (so UIKit lifts them in the exact same rounded shape) and
-    // skip measurement and clip-path masks; once a tail is present or has been
-    // measured, the clip path takes over in place with no view remount.
-    box id=identifier testId=identifier position="relative" display="flex" min-width=48 max-width="100%" margin-bottom=(tailSpace ? 0 - tailDepth : 0) border-radius=(clipActive ? 0 : r) corner-shape=(clipActive or platform == "web" ? "round" : "-exact-continuous") overflow=(clipActive ? "visible" : "hidden") clip-path=(clipActive ? `path('${outline}')` : "none") opacity=(not plain and width == 0 ? 0 : 1) transition=tailMotion pointer-events=(menu ? "auto" : "none") contextmenu=aim contextPopover="message-menu"
-      // The balloon's colour is a box that fills the outer box and holds the
-      // text, so the outer box paints nothing of its own: a lift then shows
-      // only what the outline or continuous corners hold (LLP 1021 §5.1).
-      box position="relative" display="flex" justify-content="center" flex-grow=1 min-width=0 box-sizing="border-box" padding=(tailSpace ? `${padY}px ${padX}px ${padY + tailDepth}px` : `${padY}px ${padX}px`) class=(mine ? Sent : Received)
-        if usesClip
-          box position="absolute" left=0 right=0 top=0 bottom=(tailSpace ? tailDepth : 0) pointer-events="none" aria-hidden=true resize=measured
+    // The flight measures the whole balloon. Give the tail's space back to
+    // the row so its height depends only on the text.
+    box id=identifier testId=identifier position="relative" display="flex" min-width=48 max-width="100%" padding-bottom=tailDepth margin-bottom=(0 - tailDepth) pointer-events=(menu ? "auto" : "none") contextmenu=aim contextPopover="message-menu"
+      box position="absolute" width=24 height=28 pointer-events="none" clip-path=tailClip() left=(mine ? "auto" : `${inset}px`) right=(mine ? `${inset}px` : "auto") bottom=(tailDepth + 6 * bodyScale - 14) class=(mine ? Sent : Received) aria-hidden=true scale=`${mine ? tailScale : 0 - tailScale} ${tailScale}` transition=tailMotion
+      box position="relative" display="flex" justify-content="center" flex-grow=1 min-width=0 box-sizing="border-box" padding="8px 14px" border-radius=radius corner-shape=(platform == "web" ? "round" : "-exact-continuous") overflow="hidden" class=(mine ? Sent : Received)
         // Keep the 10-point inset while allowing ink beyond the tight line box.
         // The first line sits at the font's natural height, so the lead
         // over the line box goes half above the text and half below.
@@ -228,8 +126,6 @@ component MessageRow
     travel: number
     dragging: bool
     releaseVx: number
-    deleteGen: number
-    tailGrowing: bool
   derive hasStatus = lastMessage and message.mine
   derive tail = message.endsRun or holdsTail or hasStatus
   derive bottom = message.mine and (message.endsRun or lastMessage) ? 2 + statusSpace(bodySize) : (message.endsRun and not lastMessage ? 14.65 : 2)
@@ -282,7 +178,7 @@ component MessageRow
           box position="relative" display="flex" max-width="100%" swipe=replyTo(message.reply != "" ? message.reply : message.id) swipe-follow="right" touch-action="pan-y" transition=swipeMotion
             row swipeIndicator=true position="absolute" left=-42 top="50%" margin-top=-16 width=32 height=32 border-radius=16 background-color="light-dark(#e9e9eb, #2c2c2e)" align-items="center" justify-content="center" opacity=0 scale=0.4 transition=indicatorMotion pointer-events="none" aria-hidden=true
               image "symbol:icon.reply" font-size=14 color="-exact-secondary-label"
-            Balloon(body=message.body, labelledBy=(platform == "web" ? "" : `bubble-${message.id}-text time-text-${message.id}`), mine=message.mine, tail=tail, bodySize=bodySize, identifier=`bubble-${message.id}`, shift=0, shiftMotion="none", tailMotion=(reduced ? "none" : "clip-path -exact-spring(438.649, 41.8879, 1)"), menu=true, aim=aim(message.id, message.body), deleteGen=deleteGen, tailGrowing=tailGrowing)
+            Balloon(body=message.body, labelledBy=(platform == "web" ? "" : `bubble-${message.id}-text time-text-${message.id}`), mine=message.mine, tail=tail, bodySize=bodySize, identifier=`bubble-${message.id}`, shift=0, shiftMotion="none", tailMotion=(reduced ? "none" : "scale -exact-spring(438.649, 41.8879, 1)"), menu=true, aim=aim(message.id, message.body))
             // Stay in the balloon's coordinate system through the send,
             // timestamp drag and swipe to reply. The label never sizes it.
             if message.mine and (lastMessage or preceding)
