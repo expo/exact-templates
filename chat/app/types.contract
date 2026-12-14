@@ -380,10 +380,11 @@ keyframes dot
 shape Page
   platform: string
 
-// Follow the finger until the timestamp fits. Resist only the extra pull.
-fn timeReveal(): number = 72
-fn extraPull(pull: number): number = max(0, pull - timeReveal()) / 14
-fn timeTravel(pull: number): number = min(pull, timeReveal()) + 14 * (1 - 1 / (1 + extraPull(pull)))
+// A short pull opens the entire column. Resist additional travel and
+// scale the release velocity by the slope at the end of the drag.
+fn timeReveal(): number = 44
+fn extraPull(pull: number): number = max(0, pull - timeReveal()) / 8
+fn timeTravel(pull: number): number = min(pull, timeReveal()) + 8 * (1 - 1 / (1 + extraPull(pull)))
 fn timeReleaseVelocity(vx: number, pull: number): number = max(-1400, min(1400, vx / ((1 + extraPull(pull)) * (1 + extraPull(pull)))))
 fn timeColumn(bodySize: number): number = bodySize * 54 / 17
 fn timeTrailing(): number = 10

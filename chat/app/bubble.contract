@@ -133,9 +133,10 @@ component MessageRow
   derive chooseMotion = reduced ? "none" : "300ms ease-in-out"
   derive column = timeColumn(bodySize)
   derive displacement = balloonTravel(travel, column)
-  // Fade the whole label in as the balloon clears it. Even a short
-  // swipe keeps the last digit inside the transcript.
-  derive shown = min(1, max(0, (displacement - column - timeTrailing() + 4) / 12))
+  // Slide the time beside its balloon until it reaches the trailing inset.
+  // Only the balloon moves during overpull.
+  derive timeShift = max(0, column + timeTrailing() + 8 - displacement)
+  derive shown = min(1, travel / 15)
   derive release = dragging or reduced ? "none" : "translate -exact-spring(322.27, 35.9, 1)"
   derive swipeMotion = reduced ? "none" : "translate -exact-spring(322.27, 30.52, 1)"
   derive indicatorMotion = reduced ? "none" : "opacity -exact-spring(322.27, 30.52, 1), scale -exact-spring(322.27, 30.52, 1)"
@@ -183,7 +184,8 @@ component MessageRow
           // order, its time after it in words, drawn nowhere (WCAG technique C7)
           if platform == "web"
             text formatTime(message.at, utcOffset, "short") position="absolute" width=1 height=1 overflow="hidden" clip-path="inset(50%)" white-space="nowrap" pointer-events="none"
-        text formatTime(message.at, utcOffset, "short") id=`time-text-${message.id}` testId=`time-${message.id}` class=Secondary font-size="0.647059rem" line-height="0.764706rem" text-align="right" white-space="nowrap" font-variant-numeric="tabular-nums" position="absolute" top="50%" right=timeTrailing() pointer-events="none" aria-hidden=true opacity=shown translate="0px -50%" transition=(dragging or reduced ? "none" : "opacity 70ms ease-out")
+        box testId=`time-inset-${message.id}` position="absolute" top=0 bottom=0 left=0 right=timeTrailing() overflow="clip" pointer-events="none"
+          text formatTime(message.at, utcOffset, "short") id=`time-text-${message.id}` testId=`time-${message.id}` class=Secondary font-size="0.647059rem" line-height="0.764706rem" text-align="right" white-space="nowrap" font-variant-numeric="tabular-nums" position="absolute" top="50%" right=0 pointer-events="none" aria-hidden=true opacity=shown translate=`${timeShift}px -50%` -exact-translate-velocity=(released ? sentVelocity : none) transition=(dragging or reduced ? "none" : "translate -exact-spring(322.27, 35.9, 1), opacity 140ms ease-out")
       if choosing
         row position="absolute" top=0 bottom=0 left="calc(11px + var(--route-safe-left))" align-items="center" pointer-events="none" animation=(reduced ? "none" : "markIn 300ms ease-in-out both") -exact-exit-animation="markOut 300ms ease-in-out both" aria-hidden=true
           image (chosen ? "symbol:select-fill" : "symbol:circle") font-size=22 testId=`mark-${message.id}` color=(chosen ? "-exact-system-blue" : "-exact-tertiary-label") -exact-symbol-rendering="palette" -exact-symbol-palette=(chosen ? "#ffffff -exact-system-blue" : "-exact-tertiary-label")
