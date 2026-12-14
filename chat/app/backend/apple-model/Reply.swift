@@ -12,7 +12,7 @@ struct Reply {
         }
 
         enum Mode: String, Decodable {
-            case auto, text, card, questions, game
+            case auto, text, card, questions, game, chat
         }
 
         let instructions: String
@@ -112,6 +112,17 @@ struct Presentation {
 
     static func schema(for request: Reply.Request, model: SystemLanguageModel) async throws -> GenerationSchema? {
         if request.presentation == .text { return nil }
+        if request.presentation == .chat {
+            let chat = DynamicGenerationSchema(name: "ChatPreview", properties: [
+                .init(name: "title", description: "Short name for this chat based on the topic", schema: .init(type: String.self)),
+                .init(name: "color", schema: .init(name: "Color", anyOf: ["blue", "green", "orange", "purple"])),
+                .init(name: "first", description: "First person's given name", schema: .init(type: String.self)),
+                .init(name: "second", description: "Other person's given name", schema: .init(type: String.self)),
+                .init(name: "opening", description: "First person's message, under 12 words", schema: .init(type: String.self)),
+                .init(name: "reply", description: "Second person's answer, under 12 words", schema: .init(type: String.self)),
+            ])
+            return try GenerationSchema(root: chat, dependencies: [])
+        }
         if request.presentation == .game {
             let segment = DynamicGenerationSchema(name: "Segment", anyOf: ["left", "right", "slalom", "weave", "switchback"])
             let course = DynamicGenerationSchema(name: "Course", properties: [

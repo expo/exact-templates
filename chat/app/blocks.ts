@@ -245,6 +245,23 @@ export function applyCardState(blocks: RichBlock[], message: string, cards: Map<
     if (b.kind !== 'card') {
       return b;
     }
+    if (b.text === 'chat') {
+      const saved = cards.get(`chat:${message}:${b.id}`);
+      if (saved === undefined) {
+        return b;
+      }
+      // The opening exchange belongs to the answer. The rest belongs to the
+      // reader, so applying another edit replaces only their additions.
+      const rows = b.rows.slice(0, 2);
+      for (const line of saved.split('\n').slice(-8)) {
+        const speaker = line[0] === 'a' ? rows[0] : line[0] === 'b' ? rows[1] : undefined;
+        const value = line.slice(1).trim();
+        if (speaker && value && value.length <= 240) {
+          rows.push({ id: `${line[0]}${rows.length}`, key: speaker.key, value });
+        }
+      }
+      return { ...b, rows };
+    }
     const lines = b.lines.map((line): UiLine => ({ ...line, leaves: line.leaves.map((part): UiLeaf => {
       if (part.kind === 'choice') {
         const picked = cards.get(`ui:${message}:${b.id}.${part.name}`);
@@ -283,6 +300,9 @@ export function blocksText(blocks: RichBlock[]): string {
       case 'citations':
         return (b.title ? `${b.title}\n` : '') + b.rows.map((r): string => `${r.key}: ${r.value}`).join('\n');
       case 'card':
+        if (b.text === 'chat') {
+          return [b.title, ...b.rows.slice(0, 2).map((r): string => `${r.key}: ${r.value}`)].join('\n');
+        }
         return [b.title, ...b.lines.map((line): string => line.leaves.map(partText).filter(Boolean).join(' · '))].filter(Boolean).join('\n');
       default:
         return '';
@@ -309,6 +329,13 @@ function readCard(raw: Record<string, unknown>, id: string): RichBlock {
   }
   const tone = String(card.tone ?? '');
   const first = lines[0]?.leaves[0];
+  const second = lines[1]?.leaves[0];
+  if (lines.length === 2 && first?.name === 'novaChat' && second?.name === 'novaReply'
+      && lines.every((line): boolean => line.leaves.length === 1 && line.leaves[0]!.kind === 'text')
+      && first.value.trim() && second.value.trim() && first.value !== second.value && first.text && second.text) {
+    const rows = [first, second].map((part, i): RichRow => ({ id: i ? 'b1' : 'a0', key: part.value, value: part.text }));
+    return block(id, 'card', { text: 'chat', title: text(card.title, 60) || 'Chat', tone: cardTones.has(tone) ? tone : 'info', lines, rows });
+  }
   const recipe = lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'text' && first.name === 'novaArcade'
     && /^(?:flight|maze)\/(?:aurora|orbit|sunset)\/\d{1,10}\/(?:easy|normal|hard)\/[LCR]{12,20}$/.test(first.sub) ? first.sub : '';
   return filled(block(id, 'card', { text: recipe, title: text(card.title, 140), tone: tone === 'tip' ? 'info' : (cardTones.has(tone) ? tone : 'neutral'), lines }));

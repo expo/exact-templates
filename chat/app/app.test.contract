@@ -593,6 +593,39 @@ test "Nova renders rich blocks, expandable thinking, follow-ups, model switch, v
   expect closed "agent-voice"
   expect state voiceOpen == false
 
+test "a chat app in a reply lets me try both sides without sending to the outer conversation"
+  tap "conversation-nova"
+  clock settle
+  type "composer" "Make a chat app"
+  tap "send"
+  clock data
+  clock +1500 real
+  clock +1
+  clock data
+  clock settle
+  expect tree has "chat-preview"
+  expect disabled "preview-send"
+  type "preview-input" "Meet at six"
+  tap "preview-send"
+  clock data
+  expect text "preview-input" == ""
+  expect state recent.rows.2.blocks.0.rows.2.key == "Mina"
+  tap "preview-switch"
+  type "preview-input" "Yes!"
+  tap "preview-send"
+  clock data
+  expect state recent.rows.length == 3
+  expect state recent.rows.2.blocks.0.rows.3.key == "Theo"
+  expect text "composer" == ""
+  reload
+  clock data
+  clock settle
+  expect state recent.rows.2.blocks.0.rows.2.value == "Meet at six"
+  expect state recent.rows.2.blocks.0.rows.3.value == "Yes!"
+  tap "preview-reset"
+  clock data
+  expect state recent.rows.2.blocks.0.rows.length == 2
+
 test "Nova's arcade shows steering controls during play and hides them on pause"
   tap "conversation-nova"
   clock settle
