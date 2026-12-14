@@ -162,7 +162,27 @@ shape Thread
   draft: string
   latestAt: number
   latestBody: string
+  latestKind: string
   seen: bool
+
+shape PeekLine
+  id: string
+  text: string
+  value: string
+  checked: bool
+  percent: number
+
+shape PeekMessage
+  id: string
+  mine: bool
+  kind: string
+  title: string
+  lines: PeekLine[]
+  board: Board
+
+shape Peek
+  contact: string
+  rows: PeekMessage[]
 
 // Part of a conversation as its transcript shows it: its latest messages as
 // it opens, else a window the reader scrolled to, and the cursors that load

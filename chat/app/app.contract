@@ -1,4 +1,4 @@
-use Message, Thread, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentInfo, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, appear, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
+use Message, Thread, Peek, PeekMessage, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentInfo, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, appear, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received from "./bubble.contract"
 use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, AgentMemorySheet, AgentExamplesSheet, SheetHeader, SheetPlacement, sheetFill from "./agent.contract"
 use speak, cancelSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice, SpeechSynthesisVoices from "@exact/speech-synthesis"
@@ -164,7 +164,7 @@ component ExactChat
   derive windowed = windowStart != "" or windowEnd != "" or foundMessage != ""
   resource window = loadTranscript(persona, windowed ? openId : "", windowStart, windowEnd, foundMessage) with feed.durable as shape Window else empty() transient
   // The conversation the list's long-press menu peeks at
-  resource peekRows = loadTranscript(persona, peeked, "", "", "") with feed.durable when peeked != "" as shape Window else empty() transient
+  resource peekRows = loadPeek(persona, peeked) with feed.durable when peeked != "" as shape Peek else empty() transient
   // The conversations and messages a search finds, the most recent first
   resource matches = searchMessages(persona, query.trim()) with feed.durable as shape Search else empty() transient
   // The open conversation's live stream: who types in it and the agent's
@@ -199,7 +199,7 @@ component ExactChat
   // The open conversation: the list's row, whose draft each key refreshes,
   // else its transcript's, for one the list has not loaded
   derive hasRecent = recent.contact == openId and openId != ""
-  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", isAgent=false, members=[], draft="", latestAt=0, latestBody="", seen=true) }
+  derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", isAgent=false, members=[], draft="", latestAt=0, latestBody="", latestKind="", seen=true) }
   derive mentionPeople = people.filter(p => conversation.members.length > 0 and p.id != persona and (p.isAgent ? (agentState.contact == openId and not agentState.canAdd and agentState.enabled) : conversation.members.includes(p.id)))
   derive me = match people.filter(p => p.id == persona).at(0) { case some(p) => p, case none => Person(id=persona, name=persona, short=persona, initials="", phone="", email="", isAgent=false) }
   // A message from the other person that has just arrived takes the indicator's
@@ -667,6 +667,8 @@ component ExactChat
       // conversations are not theirs to go Back to
       nav = open(nav, "/")
   action peek(id: string)
+    if peeked == id
+      refresh peekRows
     peeked = id
   action card(id: string)
     carded = id
@@ -1157,15 +1159,20 @@ component ExactChat
         button hatch="typing-indicator" data-action-title=typingTitle press=toggleTyping popovertarget="add-menu" popovertargetaction="hide" testId="toggle-typing"
           text typingTitle
           image "symbol:ellipsis"
-      // The peek: the conversation's latest balloons, which open it, and
-      // what can be done to it
+      // UIKit sizes the menu before the transcript arrives. Keep a short
+      // preview in the list's width even when the answer spans many screens.
       column id="conversation-peek" popover="auto" role="menu"
         for thread in known.filter(t => t.id == peeked) key=thread.id
-          button contextPreview=true press=follow(path("thread", thread.id)) popovertarget="conversation-peek" popovertargetaction="hide" aria-label=`Open ${thread.name}` testId="peek-preview" display="flex" flex-direction="column" justify-content="flex-end" width="18.823529rem" padding-top=12 padding-bottom=12 box-sizing="border-box" class=Canvas
-            for m in (peekRows.contact == peeked ? peekRows.rows : []).slice(-5) key=m.id
-              row justify-content=(m.mine ? "flex-end" : "flex-start") padding-left=12 padding-right=12 padding-top=2 padding-bottom=(m.endsRun ? 8 : 2)
-                box max-width="80%"
-                  Balloon(body=m.body, labelledBy="", mine=m.mine, tail=m.endsRun, bodySize=bodySize, identifier=`peek-${m.id}`, shift=0, shiftMotion="none", tailMotion="none", menu=false, aim=aim(m.id, m.body), deleteGen=0, tailGrowing=false)
+          button contextPreview=true press=follow(path("thread", thread.id)) popovertarget="conversation-peek" popovertargetaction="hide" aria-label=`Open ${thread.name}` testId="peek-preview" display="flex" flex-direction="column" gap=8 padding=14 box-sizing="border-box" class=Canvas width=(platform == "ios" or platform == "macos" ? `${min(380, max(200, (listWidth > 0 ? listWidth : 320) - 32))}px` : "100%")
+            text thread.name font="-exact-headline" text-align="center" class=Ink line-clamp=1
+            if peekRows.contact == peeked and peekRows.rows.length > 0
+              for m in peekRows.rows.slice(bodySize > 23 or viewport.height < 500 ? -1 : -2) key=m.id
+                if m.kind != ""
+                  PeekCard(message=m, compact=(bodySize > 23 or viewport.height < 500))
+                else
+                  PeekBubble(body=m.title, mine=m.mine, identifier=`peek-${m.id}`, lines=(bodySize > 23 or viewport.height < 500 ? 3 : (m.mine ? 3 : 5)))
+            else
+              PeekBubble(body=thread.latestBody, mine=false, identifier="peek-latest", lines=3)
         button press=deletePeeked popovertarget="conversation-peek" popovertargetaction="hide" destructive=true testId="peek-delete"
           text "Delete Conversation"
           image "symbol:delete"
@@ -1280,7 +1287,7 @@ component ConversationRow
     peek: action
     card: action
   view
-    link href=path("thread", person.id) testId=`conversation-${person.id}` aria-label=person.name contextmenu=peek(person.id) contextPopover="conversation-peek" position="relative" display="flex" flex-direction="column" gap=2 padding-top=12 padding-bottom=12 padding-left=(large ? 16 : 84) min-height=69 justify-content="center" box-sizing="border-box"
+    link href=path("thread", person.id) testId=`conversation-${person.id}` aria-label=(person.latestKind == "" ? person.name : `${person.name}, ${person.latestKind}, ${person.latestBody}`) contextmenu=peek(person.id) contextPopover="conversation-peek" position="relative" display="flex" flex-direction="column" gap=2 padding-top=12 padding-bottom=12 padding-left=(large ? 16 : 84) min-height=69 justify-content="center" box-sizing="border-box"
       if not large
         row aria-hidden=true position="absolute" left=26 top=0 bottom=0 align-items="center"
           column width=45 height=45 border-radius=22.5 align-items="center" justify-content="center" contextmenu=card(person.id) contextPopover="person-card" testId=`avatar-${person.id}` class=Avatar
@@ -1293,4 +1300,61 @@ component ConversationRow
           if person.isAgent
             image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="-exact-system-blue" flex-shrink=0
         text (person.latestAt > 0 ? formatDay(person.latestAt, now, utcOffset, "list") : "") testId=`sent-${person.id}` font="-exact-subheadline" class=Secondary flex-shrink=0
-      text person.latestBody font="-exact-subheadline" line-clamp=2 class=Secondary
+      row gap=5 align-items="flex-start" min-width=0
+        if person.latestKind != ""
+          PreviewIcon(kind=person.latestKind)
+        text person.latestBody testId=`latest-${person.id}` font="-exact-subheadline" line-clamp=2 class=Secondary flex=1 min-width=0 overflow-wrap="break-word"
+
+// Limit the text inside each bubble so the preview never clips its outline.
+component PeekBubble
+  props
+    body: string
+    mine: bool
+    identifier: string
+    lines: number
+  view
+    box testId=identifier align-self=(mine ? "flex-end" : "flex-start") max-width="92%" min-width=0 box-sizing="border-box" padding="8px 12px" border-radius=18 background-color=(mine ? "light-dark(#0876e7, #086ad6)" : "light-dark(#e9e9eb, #303035)")
+      text body font="-exact-subheadline" line-clamp=lines white-space="pre-wrap" overflow-wrap="break-word" text-align="left" color=(mine ? "light-dark(#ffffff, #ffffff)" : "-exact-label")
+
+component PreviewIcon
+  props
+    kind: string
+  view
+    image (kind == "poll" ? "symbol:chart" : (kind == "game" ? "symbol:icon.game" : (kind == "chat" ? "symbol:messages" : (kind == "checklist" ? "symbol:select-fill" : "symbol:icon.card")))) aria-hidden=true color="-exact-secondary-label" font-size="0.823529rem" margin-top="0.176471rem" flex-shrink=0
+
+// The preview is one control that opens the conversation. Nothing inside
+// it can vote, play a move or run code from a generated answer.
+component PeekCard
+  props
+    message: PeekMessage
+    compact: bool
+  derive board = message.board
+  derive drop = board.rows.length == 6
+  view
+    column testId=`peek-${message.kind}` min-width=0 gap=8 border-radius=17 padding=12 background-color="light-dark(#f1f2f6, #27272c)"
+      row gap=7 align-items="flex-start" min-width=0
+        PreviewIcon(kind=message.kind)
+        text message.title testId=`peek-title-${message.id}` font="-exact-subheadline" font-weight=600 class=Ink line-clamp=2 text-align="left" overflow-wrap="break-word" flex=1 min-width=0
+      if board.rows.length > 0
+        row align-items="center" gap=10
+          column testId="peek-board" gap=2 padding=5 width=(compact ? 78 : 100) border-radius=11 background-color=(drop ? "light-dark(#182440, #202d48)" : "light-dark(#dcdfe8, #414149)") aria-hidden=true
+            for line in board.rows key=line.id
+              row gap=2
+                for cell in line.cells key=cell.id
+                  if drop
+                    box flex=1 min-width=0 aspect-ratio="1" border-radius="50%" background-color=(cell.mark == "" ? "light-dark(#354363, #3c4b68)" : (cell.mark == "A" ? "light-dark(#ffba55, #ffc269)" : "light-dark(#4adcc7, #60e1cf)"))
+                  else
+                    column flex=1 min-width=0 aspect-ratio="1" border-radius=3 align-items="center" justify-content="center" background-color=(cell.won ? "light-dark(#c4f4df, #125740)" : "light-dark(#ffffff, #303033)")
+                      if cell.mark != ""
+                        text (cell.mark == "X" ? "×" : "○") font-size=(board.rows.length == 3 ? 16 : 11) font-weight=700 color=(cell.mark == "X" ? "-exact-system-blue" : "-exact-system-orange")
+          text board.status testId="peek-turn" class=Secondary font="-exact-footnote" flex=1 min-width=0 line-clamp=2 text-align="left"
+      else if message.lines.length > 0
+        for part, i in message.lines.slice(0, compact ? 2 : 3) key=part.id
+          row position="relative" align-items="center" padding="6px 8px" gap=6 border-radius=9 overflow="hidden" background-color="light-dark(#ffffff, #37373b)"
+            if part.percent > 0
+              box position="absolute" left=0 top=0 bottom=0 width=`${part.percent}%` background-color="light-dark(#dcecff, #214669)"
+            if part.checked or message.kind == "checklist" or message.kind == "poll"
+              image (part.checked ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.764706rem" color=(part.checked ? "-exact-system-blue" : "-exact-secondary-label") flex-shrink=0
+            text part.text testId=`peek-line-${message.id}-${i}` font="-exact-footnote" line-clamp=1 class=Ink flex=1 min-width=0 text-align="left"
+            if part.value != ""
+              text part.value class=Secondary font="-exact-footnote" font-variant-numeric="tabular-nums" line-clamp=1 max-width="42%"

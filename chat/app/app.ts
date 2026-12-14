@@ -4,6 +4,7 @@ import { filterCatalog } from './catalog';
 import { applyCardState } from './blocks';
 import { saveDrops } from './board';
 import { parseFormatting } from './formatting';
+import { peekMessage, summary } from './preview';
 import {
   append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, parseLiveBlocks, present, searchLimit, sending, viewing,
   windowOf, type AgentInfo, type AgentMemoryInfo, type AgentRunInfo, type AgentState, type Found, type Person, type PollChoiceInfo,
@@ -75,24 +76,12 @@ const sources: Sources = {
     return latestFirst(rooms(session).map((room): Thread => threadOf(session, room))).slice(offset, offset + limit);
   },
 
-  // A conversation answers synchronously when its store is open and synced as far as the change poll
-  // has heard, so that a conversation opened or peeked at from the list has its rows in its first frame. `found`, a
-  // message a search found, asks for the messages around it.
-  loadTranscript: ([persona, contact, start, end, found, durable], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> => {
-    const ready = opened.get(persona);
-    const room = ready === undefined || behind(ready, durable) ? undefined : roomOf(ready, contact);
-    if (ready !== undefined && room !== undefined && ready.members.has(room)) {
-      return transcript(ready, room, contact, start, end, found);
-    }
-    return (async (): Promise<Window> => {
-      if (contact === '') {
-        return windowOf(emptyThread(), [], [], []);
-      }
-      const session = await fresh(persona, durable, storage);
-      const asked = await required(session, contact);
-      return transcript(session, asked, contact, start, end, found);
-    })();
-  },
+  loadPeek: ([persona, contact, durable], _store, storage): Result<'loadPeek'> | Promise<Result<'loadPeek'>> =>
+    readConversation(persona, contact, durable, storage, (session, room): Result<'loadPeek'> => peek(session, room, contact)),
+
+  loadTranscript: ([persona, contact, start, end, found, durable], _store, storage): Result<'loadTranscript'> | Promise<Result<'loadTranscript'>> =>
+    contact === '' ? windowOf(emptyThread(), [], [], []) : readConversation(persona, contact, durable, storage,
+      (session, room): Window => transcript(session, room, contact, start, end, found)),
 
   // A thread: its first message, then its latest replies, the oldest first
   loadReplies: async ([persona, contact, root], _store, storage): Promise<Result<'loadReplies'>> => {
@@ -492,7 +481,7 @@ export const overlay: Overlay = (source, args, answer, writes): ReturnType<Overl
   }
   return latestFirst(threads.map((item): Thread => {
     const latest = pending.get(item.id)?.at(-1);
-    return latest === undefined ? item : { ...item, latestAt: latest.at, latestBody: latest.body };
+    return latest === undefined ? item : { ...item, latestAt: latest.at, latestBody: latest.body, latestKind: '' };
   })) as never;
 };
 
@@ -711,6 +700,21 @@ function roomOf(session: Session, contact: string): string | undefined {
   return contact === '' ? undefined : rooms(session).find((room): boolean => contactOf(session, room) === contact);
 }
 
+// A menu and a conversation both need their content in the first frame.
+// Read synchronously when the session has caught up to the change poll.
+function readConversation<T>(persona: string, contact: string, durable: number, storage: Storage, read: (session: Session, room: string) => T): T | Promise<T> {
+  const ready = opened.get(persona);
+  const room = ready === undefined || behind(ready, durable) ? undefined : roomOf(ready, contact);
+  if (ready !== undefined && room !== undefined && ready.members.has(room)) {
+    return read(ready, room);
+  }
+  return (async (): Promise<T> => {
+    const session = await fresh(persona, durable, storage);
+    const asked = await required(session, contact);
+    return read(session, asked);
+  })();
+}
+
 /** Reads the members of each of the person's rooms the session has not */
 async function everyRoom(session: Session): Promise<void> {
   for (const room of rooms(session)) {
@@ -770,13 +774,15 @@ function threadOf(session: Session, room: string, history: RoomHistory = history
     const initials = name.split(/\s+/u).filter((word): boolean => word !== '').slice(0, 2).map((word): string => [...word][0]!.toUpperCase()).join('');
     person = { id: room, name, short: chat?.title ?? names[0] ?? name, initials, phone: '', email: '', isAgent: false };
   }
-  const latest = history.rows.at(-1);
+  const latest = previewRows(history).at(-1);
+  const formatting = parseFormatting(latest?.formatting);
+  const preview = latest && summary(textOf(session, latest), history.polls.get(latest._key)?.question ?? formatting.pollQuestion, formatting.blocks, !!latest.agent_run);
   const readThrough = read.chatSettings().find((row): boolean => row._key === room)?.read_through ?? 0;
   return {
     ...person, id: contactOf(session, room),
     members: chat?.kind === 'group' ? accounts.map((account): string => contactName(session, account)) : [],
     draft: read.drafts().find((row): boolean => row._key === room)?.body ?? '',
-    latestAt: latest?.at ?? 0, latestBody: latest === undefined ? '' : history.polls.get(latest._key)?.question ?? textOf(session, latest),
+    latestAt: history.rows.at(-1)?.at ?? 0, latestBody: preview?.title ?? '', latestKind: preview?.kind ?? '',
     seen: !history.rows.some((row): boolean => row.sender !== session.me && row.ordinal > readThrough),
   };
 }
@@ -806,6 +812,21 @@ function historyOf(session: Session, room: string): RoomHistory {
   const rows = all.filter((row): boolean => row.ordinal > floor && !hidden.has(row._key)).sort((a, b): number => a.ordinal - b.ordinal);
   const polls = new Map(read.polls(room).map((row): [string, typeof row] => [row._key, row]));
   return { rows, all, polls };
+}
+
+// A poll and Nova’s confirmation are separate messages in the same run.
+// Keep the poll in both previews without hiding a later conversation turn.
+function previewRows(history: RoomHistory): MessageRow[] {
+  return history.rows.slice(-4).filter((row, index, tail): boolean => {
+    const previous = tail[index - 1];
+    return !previous || !row.agent_run || row.agent_run !== previous.agent_run || !history.polls.has(previous._key) || history.polls.has(row._key);
+  }).slice(-2);
+}
+
+function peek(session: Session, room: string, contact: string): Result<'loadPeek'> {
+  const history = historyOf(session, room);
+  const rows = messagesOf(session, room, history, previewRows(history)).map(peekMessage);
+  return { contact, rows };
 }
 
 /** Build receipts, cards and formatting only for the rows the caller needs. */
