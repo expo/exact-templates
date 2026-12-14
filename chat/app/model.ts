@@ -138,6 +138,8 @@ export interface Person {
 
 /** A conversation as the list shows it: its person or group, its unsent draft, its latest message's time and text, and read state. */
 export interface Thread extends Person {
+  /** The handles of the group's members, including the viewer. Empty in a direct chat. */
+  members: string[];
   draft: string;
   /** When its latest message was sent, 0 with none */
   latestAt: number;
@@ -299,7 +301,7 @@ export interface AgentState {
 export function emptyThread(id = ''): Thread {
   return {
     id, name: '', short: '', initials: '', phone: '', email: '', isAgent: false,
-    draft: '', latestAt: 0, latestBody: '', seen: true,
+    members: [], draft: '', latestAt: 0, latestBody: '', seen: true,
   };
 }
 
