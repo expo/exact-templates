@@ -4,11 +4,11 @@ Each entry is a whole Exact app to start from. Its folder's `TEMPLATE.md` says w
 
 ## chat
 
-A chat app: a list of conversations, a transcript that follows its newest message, and a composer on the keyboard. Saved on the device in SQLite, the list loaded a page at a time.
+[Chat](chat/TEMPLATE.md) combines direct messages, group conversations and an assistant called Nova. The app keeps a local SQLite copy and sends queued messages when it reconnects to the Snapback 6 server. Nova can stream a reply, ask for approval or build an interactive card.
 
-Keywords: chat, messaging, messenger, conversation, inbox, transcript, bubbles, composer, keyboard, typing indicator, read receipt, reply, context menu, peek, popover, Liquid Glass, split view, sidebar, drafts, local persistence, SQLite, paged list, launch speed.
+Keywords: chat, messaging, transcript, split view, keyboard, composer, gestures, replies, mentions, typing, receipts, offline, SQLite, Snapback, AI agent, streaming, generative UI, Apple Intelligence, voice, games, WebGPU.
 
-Hosts verified: web; iOS 27 on iPhone and the closed iPhone Duo. Built on Exact's main at `1fe690b458` (`chat/exact.json`).
+Verified on web, macOS and the folded iOS 27.1 Duo simulator. [Exact version](chat/exact.json).
 
 ## landmarks
 
