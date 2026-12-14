@@ -31,4 +31,5 @@
 - Teach the iOS runner to read the backend origin from its own build and let `fresh` restore Snapback 6 snapshots directly. Until then, build web first and keep the reset adapter in `backend/dev.mjs`.
 - Check the split layout and native menus on Exact’s main branch before moving the pin. Verify painted-host previews and Android header actions.
 - Check that recycled rows report visibility correctly, the first screen can use kept answers and a smooth reveal finishes when the target row is shorter than estimated.
+- On iOS, when `openVoice` blurs the composer and opens the Voice sheet, the keyboard goes down but the field’s `blur` event never reaches the app. Find out whether every programmatic blur loses its event or only one followed by `showModal`, and report it to Exact with a minimal example. Until then, `openVoice` calls `keysEnded()` itself.
 - Keep runtime-only failures separate from Chat regressions. Recheck nested links, external displays, interactive cancellation at zero progress, the sidebar’s initial layout and keyboard focus with minimal platform examples.

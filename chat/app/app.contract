@@ -615,8 +615,12 @@ component ExactChat
     speakingId = ""
     send speechStopped = cancelSpeech()
   action openVoice
+    // UIKit can size the sheet down to its header while the composer owns
+    // the keyboard. On iOS the field's blur does not reach the app once the
+    // sheet opens, so the keys end here
+    blur("composer")
+    keysEnded()
     if realtime.id == "live"
-      blur("composer")
       stopSpeaking()
       controlKey = ""
       controlValue = ""

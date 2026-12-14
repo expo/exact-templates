@@ -947,6 +947,7 @@ component LiveVoiceBar
 component AgentVoiceSheet
   inject
     platform: string
+    bodySize: number
   props
     sheetPosition: string
     opened: bool
@@ -996,18 +997,19 @@ component AgentVoiceSheet
   derive transcriptText = words != "" ? words : heldWords
   derive canSend = transcriptText != ""
   derive job = checking ? "Checking voice input…" : downloading ? "Downloading English…" : starting ? "Starting microphone…" : finishing ? "Finishing…" : agentActive ? "Nova is thinking…" : ""
-  derive readyText = needsDownload ? "Voice needs a one-time English download." : unavailable ? "Voice input is unavailable on this device." : (handsFree ? "Tap to talk hands-free." : "Tap to speak.")
+  derive readyText = handsFree ? "Tap to talk hands-free" : "Tap the microphone to speak"
   derive statusLabel = job != "" ? job : listening ? "Listening…" : canSend ? "Ready to send" : speaking ? "Nova is speaking…" : readyText
   derive buttonLabel = canSend ? "Send" : listening ? "Stop" : speaking ? "Stop reading" : needsDownload ? "Download English" : unavailable ? "Check again" : "Speak"
-  derive showSetup = not wantsMic and not canSend and not speaking and job == "" and (needsDownload or unavailable)
+  derive showSetup = not wantsMic and not canSend and not speaking and (downloading or (job == "" and (needsDownload or unavailable)))
   task keepWords when listening and words != "" key=words
     change(remember)
   action remember
     heldWords = words
-  action toggleRead
-    if autoSpeak and speaking
-      stopSpeaking()
-    toggleAutoSpeak()
+  action setRead(on: bool)
+    if on != autoSpeak and not handsFree
+      if not on and speaking
+        stopSpeaking()
+      toggleAutoSpeak()
   action setHandsFree(on: bool)
     handsFree = on
     if on and not autoSpeak
@@ -1188,55 +1190,64 @@ component AgentVoiceSheet
   action openSettings
     openURL("app-settings:")
   view
-    dialog id="agent-voice" max-width=(platform == "macos" ? "540px" : "100%") testId="agent-voice" navigationDetent="206 large" close=dismissVoice width="100%" box-sizing="border-box"
+    dialog id="agent-voice" max-width=(platform == "macos" ? "540px" : "100%") testId="agent-voice" navigationDetent=(bodySize > 19 ? "large" : "360 large") close=dismissVoice width="100%" box-sizing="border-box"
       header class=SheetHeader background-color="pill.voice"
         text "Talk to Nova" role="heading" aria-level=2
         button commandfor="agent-voice" command="close" aria-label="Close" testId="voice-close"
           image "symbol:close"
       SheetPlacement(placement=sheetPosition, sheet="voice")
-      column padding="4px 18px 0px" background-color=sheetFill(platform) gap=8
+      column padding="4px 20px 8px" background-color=sheetFill(platform)
         if showSetup
-          column gap=8 justify-content="center" min-height=104
-            text (voiceError != "" ? voiceError : readyText) testId="voice-status" role="status" font="-exact-subheadline" class=Ink text-align="center"
-            row gap=20 justify-content="center" align-items="center"
+          column gap=12 justify-content="center" align-items="center" min-height=248
+            image "symbol:microphone" color="-exact-system-blue" font-size=32 aria-hidden=true
+            text (voiceError != "" ? voiceError : downloading ? job : unavailable ? "Voice input is unavailable on this device." : "Download English to turn speech into text on this device.") testId="voice-status" role="status" font="-exact-body" class=Ink text-align="center" max-width="20rem"
+            if not downloading
               button buttonStyle="filled" press=toggleMic testId="voice-setup" min-height=44
                 text buttonLabel
-              button press=useKeyboard testId="voice-keyboard" min-height=44
-                text "Keyboard" color="-exact-system-blue"
+            button press=useKeyboard testId="voice-keyboard" min-height=44
+              text "Use Keyboard" color="-exact-system-blue"
         else
-          row testId="voice-display" align-items="center" gap=10 min-height=54
-            button press=toggleMic testId="voice-mic" aria-label=buttonLabel disabled=(job != "") appearance="none" display="flex" align-items="center" justify-content="center" width=44 height=44 flex-shrink=0 border-radius=22 background-color="-exact-system-blue"
-              image (canSend ? "symbol:send" : (listening or speaking ? "symbol:stop-fill" : "symbol:microphone")) color="light-dark(#ffffff, #ffffff)" font-size=19 aria-hidden=true
+          column testId="voice-display" min-height=72 justify-content="center" align-items="center" gap=6
             if voiceError != ""
-              text voiceError testId="voice-error" role="alert" font="-exact-footnote" class=Ink flex=1 min-width=0
+              text voiceError testId="voice-error" role="alert" font="-exact-body" class=Ink text-align="center"
             else if live
-              row testId="voice-listening" align-items="center" gap=7 flex=1 min-width=0
-                box aria-hidden=true width=7 height=7 border-radius=4 background-color="-exact-system-blue" animation=(reduced ? "none" : "listenPulse 1.2s ease-in-out infinite alternate")
-                text "Listening" testId="voice-status" role="status" font="-exact-subheadline" font-weight=600 class=Ink
-                if trackId != "" and not reduced
-                  audio-waveform track=trackId tint="#2688ff" testId="voice-waveform" flex=1 max-width=148 min-width=0 height=24 pointer-events="none" aria-hidden=true
+              row testId="voice-listening" align-items="center" gap=8
+                box aria-hidden=true width=8 height=8 border-radius=4 background-color="-exact-system-blue" animation=(reduced ? "none" : "listenPulse 1.2s ease-in-out infinite alternate")
+                text "Listening" testId="voice-status" role="status" font="-exact-headline" class=Ink
+              if trackId != "" and not reduced
+                audio-waveform track=trackId tint="#2688ff" testId="voice-waveform" width="80%" max-width=260 height=30 pointer-events="none" aria-hidden=true
             else
-              text statusLabel testId="voice-status" role="status" font="-exact-subheadline" class=AgentDetail flex=1 min-width=0
-            if needsSettings and platform == "ios"
-              button press=openSettings testId="voice-settings" min-height=44
-                text "Settings" color="-exact-system-blue"
-            else if wantsMic or canSend
-              if canSend
-                button press=editWords appearance="none" aria-label="Edit before sending" testId="voice-edit" width=32 height=36 -exact-hit-slop="5px"
+              text statusLabel testId="voice-status" role="status" font="-exact-headline" class=Ink text-align="center"
+              if canSend and job == ""
+                text "Tap the pencil to edit before sending." class=AgentDetail font="-exact-subheadline" text-align="center"
+              else if apple and job == "" and not speaking
+                text "Only text is sent to Nova." class=AgentDetail font="-exact-subheadline" text-align="center"
+          row align-items="center" gap=12 margin-top=6 margin-bottom=12
+            row flex=1 justify-content="flex-end"
+              if wantsMic or canSend
+                button press=cancelMic appearance="none" aria-label="Cancel recording" testId="voice-cancel" display="flex" align-items="center" justify-content="center" width=44 height=44 border-radius=22 background-color="light-dark(#e7e7ed, #36363a)"
+                  image "symbol:delete" font-size=18 class=Ink aria-hidden=true
+            button press=toggleMic testId="voice-mic" aria-label=buttonLabel disabled=(job != "") appearance="none" display="flex" align-items="center" justify-content="center" width=44 height=44 flex-shrink=0 border-radius=22 background-color="-exact-system-blue"
+              image (canSend ? "symbol:send" : (listening or speaking ? "symbol:stop-fill" : "symbol:microphone")) color="light-dark(#ffffff, #ffffff)" font-size=20 aria-hidden=true
+            row flex=1
+              if needsSettings and platform == "ios"
+                button press=openSettings testId="voice-settings" min-height=44
+                  text "Settings" color="-exact-system-blue"
+              else if canSend
+                button press=editWords appearance="none" aria-label="Edit before sending" testId="voice-edit" display="flex" align-items="center" justify-content="center" width=44 height=44 border-radius=22 background-color="light-dark(#e7e7ed, #36363a)"
                   svg width=20 height=20 viewBox="0 0 20 20" aria-hidden=true
                     path d="M 4 12 L 13.5 2.5 Q 15 1 16.5 2.5 L 17.5 3.5 Q 19 5 17.5 6.5 L 8 16 L 3 17 Z M 12 4 L 16 8" fill="none" stroke="-exact-system-blue" stroke-width=1.6 stroke-linejoin="round"
-              button press=cancelMic appearance="none" aria-label="Cancel recording" testId="voice-cancel" display="flex" align-items="center" justify-content="center" width=32 height=32 border-radius=16 background-color="light-dark(#e7e7ed, #36363a)" -exact-hit-slop="6px"
-                image "symbol:delete" font-size=16 class=Ink aria-hidden=true
-            else if downloading or voiceError != ""
-              button press=useKeyboard testId="voice-keyboard" min-height=44
-                text "Keyboard" color="-exact-system-blue"
-          row gap=8 align-items="center" padding-top=8 border-top="1px solid -exact-separator"
+              else if voiceError != ""
+                button press=useKeyboard testId="voice-keyboard" min-height=44
+                  text "Keyboard" color="-exact-system-blue"
+          row gap=12 align-items="center" padding="10px 0px" border-top="1px solid -exact-separator"
             column flex=1 gap=2
-              text "Hands-Free" class=Ink font="-exact-subheadline" font-weight=600
-              text (handsFree ? "Pause to send. Speak again after Nova." : "Send automatically after a pause.") class=AgentDetail font="-exact-caption1"
+              text "Hands-Free" class=Ink font="-exact-body"
+              text (handsFree ? "Pause to send. Speak again after Nova." : "Send automatically after a pause.") class=AgentDetail font="-exact-footnote"
             input type="checkbox" switch checked=handsFree change=setHandsFree aria-label="Hands-Free" testId="voice-hands-free"
-            button press=toggleRead appearance="none" testId="voice-autospeak" aria-label="Read replies aloud" aria-pressed=autoSpeak disabled=handsFree width=36 height=40 -exact-hit-slop="4px"
-              image "symbol:speaker" font-size=19 color=(autoSpeak ? "-exact-system-blue" : "-exact-secondary-label") aria-hidden=true
+          row gap=12 align-items="center" min-height=50 border-top="1px solid -exact-separator"
+            text "Read Replies Aloud" class=Ink font="-exact-body" flex=1
+            input type="checkbox" switch checked=autoSpeak change=setRead disabled=handsFree aria-label="Read replies aloud" testId="voice-autospeak"
 
 // Inline Approve/Decline card for paused mutating tool calls.
 component AgentApprovalCard

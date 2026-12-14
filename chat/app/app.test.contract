@@ -970,13 +970,19 @@ test "Voice offers the keyboard when speech recognition is unavailable"
   prefer extension speech-recognition.speechRecognitionStatus={"available":false,"local":false}
   tap "conversation-nova"
   clock settle
+  tap "composer"
+  clock settle
+  expect focused "composer"
   tap "open-voice"
   clock settle
-  expect tree has "voice-setup"
+  expect state composerFocused == false
+  expect layout "voice-setup" bottom <= layout "agent-voice" bottom
+  expect layout "voice-keyboard" bottom <= layout "agent-voice" bottom
   expect tree missing "voice-mic"
   tap "voice-keyboard"
   clock settle
   expect closed "agent-voice"
+  expect focused "composer"
   expect state recent.rows.length == 1
 
 test "Voice can cancel a partial phrase and stop before hearing any words"
@@ -997,7 +1003,8 @@ test "Voice can cancel a partial phrase and stop before hearing any words"
   prefer extension speech-recognition.heard="This is a draft"
   clock +750
   clock data
-  expect tree has "voice-edit"
+  expect layout "voice-edit" height >= 44
+  expect layout "voice-cancel" height >= 44
   expect tree missing "voice-transcript"
   tap "voice-cancel"
   clock settle
@@ -1011,7 +1018,8 @@ test "Voice explains microphone access and stops listening when dismissed"
   tap "open-voice"
   clock settle
   expect layout "voice-mic" height == 44
-  expect layout "voice-mic" top == layout "voice-display" top + 5 within 1
+  expect layout "voice-mic" top == layout "voice-display" top + 78 within 1
+  expect layout "voice-autospeak" bottom <= layout "agent-voice" bottom
   tap "voice-mic"
   clock data
   expect tree has "voice-error"
@@ -1022,7 +1030,8 @@ test "Voice explains microphone access and stops listening when dismissed"
   clock data
   expect tree has "voice-error"
   expect tree missing "voice-status"
-  expect layout "voice-mic" top == layout "voice-display" top + 5 within 1
+  expect layout "voice-mic" top == layout "voice-display" top + 78 within 1
+  expect layout "voice-autospeak" bottom <= layout "agent-voice" bottom
   expect tree missing "voice-cancel"
   prefer permission.speech-recognition granted
   tap "voice-mic"
@@ -1031,7 +1040,8 @@ test "Voice explains microphone access and stops listening when dismissed"
   expect text "voice-status" == "Listening"
   expect tree has "voice-listening"
   expect tree has "voice-waveform"
-  expect layout "voice-waveform" top == layout "voice-display" top + 15 within 1
+  expect layout "voice-waveform" top >= layout "voice-status" bottom
+  expect layout "voice-waveform" bottom <= layout "voice-mic" top
   expect tree missing "voice-settings"
   expect tree has "voice-cancel"
   prefer extension speech-recognition.heard="Hello Nova"
@@ -1044,9 +1054,11 @@ test "Voice explains microphone access and stops listening when dismissed"
   expect tree missing "voice-transcript"
   expect tree has "voice-listening"
   expect tree has "voice-waveform"
-  expect layout "voice-waveform" top == layout "voice-display" top + 15 within 1
+  expect layout "voice-waveform" top >= layout "voice-status" bottom
+  expect layout "voice-waveform" bottom <= layout "voice-mic" top
   expect layout "voice-mic" height == 44
-  expect layout "voice-mic" top == layout "voice-display" top + 5 within 1
+  expect layout "voice-mic" top == layout "voice-display" top + 78 within 1
+  expect layout "voice-autospeak" bottom <= layout "agent-voice" bottom
   tap "voice-close"
   clock settle
   tap "open-voice"
