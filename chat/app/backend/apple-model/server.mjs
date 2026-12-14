@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
+import { gameCard, gamePrompt } from '../arcade.mjs';
 import { button, card as uiCard, matchCatalogExample } from '../mock-openai/catalog.mjs';
 import { composeToolReply, planToolCall } from '../mock-openai/planner.mjs';
 
@@ -68,7 +69,7 @@ export function startAppleModel({ port = 4412, generate } = {}) {
       try {
         await generate(turn, controller.signal, content => {
           if (!controller.signal.aborted) {
-            const text = typeof content === 'string' ? content : renderCard(JSON.parse(content.card));
+            const text = typeof content === 'string' ? content : renderCard(JSON.parse(content.card), turn);
             emit({ content: text });
             started = true;
           }
@@ -146,10 +147,18 @@ function prepare({ messages, model, tools = [] }) {
     .replace(/\[model:[^\]]+\]/g, '');
   const short = model === 'mock-gpt-5-mini' || /\[voice\]/i.test(prompt);
   const selected = prompt.startsWith('How can I do these tasks? ');
+  const game = gamePrompt(prompt, messages);
+  if (game) {
+    return {
+      instructions: 'Design one original arcade game for the built-in 3D player. Choose flight to pilot a ship through rings, or maze to roll a marble to three gems. Give it an evocative two or three word name. Choose a sky, difficulty and varied course segments to match the request.',
+      prompt: game, history: [], presentation: 'game', short,
+    };
+  }
   const presentation = selected ? 'text' : presentationFor(prompt);
   const instructions = [
     context,
-    'You are Nova. Answer the latest message directly, in its language. Use remembered facts only when relevant. Omit speaker labels. Never claim you performed an action or searched outside this conversation.',
+    'You are Nova. Answer the latest message directly in its language. Omit speaker labels. Never claim you performed an action or searched outside this conversation.',
+    context.includes('Remembered facts:') ? 'Use the remembered facts when relevant to this request.' : '',
     presentation === 'card' || presentation === 'questions' ? 'Chat displays your answer as native controls inside this conversation. Supply the content the reader can act on now. Omit instructions for creating interfaces or developing software.' :
       (short ? 'Reply in one or two short sentences.' : 'Use concise Markdown.'),
     selected ? 'Give one practical tip for each task named in the latest question. Answer in sentences without checkboxes.' :
@@ -160,7 +169,7 @@ function prepare({ messages, model, tools = [] }) {
   // an interface can otherwise make the questions about building software.
   if (presentation === 'questions') {
     return {
-      instructions, history: [], presentation, short,
+      instructions, history: [], presentation, short, showGames: /\bgen(?:erative)?[- ]?ui\b/i.test(prompt),
       prompt: 'Write three short questions a person could ask an assistant. Start the first with “How can I”, the second with “Should I” and the third with “Why does”. Pick a specific activity to plan, two alternatives to choose between, and a phenomenon in nature to explain. Each question should stand alone.',
     };
   }
@@ -226,15 +235,22 @@ async function streamReply(executable, turn, signal, send) {
 
 // The model writes the labels and details. Keep the controls and the messages
 // their buttons can send in the app's vocabulary.
-function renderCard(card) {
+function renderCard(card, turn) {
+  if (turn.presentation === 'game') {
+    return gameCard(turn.prompt, card, crypto.randomUUID());
+  }
   const clean = (value, limit) => Array.from(value.replace(/\s+/gu, ' ').trim()).slice(0, limit).join('');
   if (card.questions) {
     // A reader taps the question to ask it. Keep the address outside the
     // generated text so no question can be mistaken for a tool command.
-    return uiCard('Ask Nova', 'neutral', card.questions.map(value => {
+    const lines = card.questions.map(value => {
       const question = clean(value, 120).replace(/[{}]/g, '');
       return [button(question, `Nova, ${question}`, 'secondary')];
-    }));
+    });
+    if (turn.showGames) {
+      lines.push([button('Fly in 3D', 'Make me a 3D flying game in space'), button('Marble maze', 'Make me a marble maze under the northern lights')]);
+    }
+    return uiCard('Ask Nova', 'neutral', lines);
   }
   const choices = Array.isArray(card.options);
   const lines = choices

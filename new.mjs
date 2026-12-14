@@ -16,8 +16,9 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
+import { pathToFileURL } from 'node:url';
 
-function main(argv) {
+async function main(argv) {
   const { template, path, name, bundleId, override, develop } = parse(argv);
   const from = resolve(import.meta.dirname, template, 'app');
   if (!existsSync(from)) {
@@ -30,7 +31,7 @@ function main(argv) {
   if (develop) {
     developInPlace(from, own, script);
   } else {
-    makeApp(template, from, own, script, resolve(path), name, bundleId);
+    await makeApp(template, from, own, script, resolve(path), name, bundleId);
   }
 }
 
@@ -107,7 +108,7 @@ function git(args, what) {
   }
 }
 
-function makeApp(template, from, own, script, target, name, bundleId) {
+async function makeApp(template, from, own, script, target, name, bundleId) {
   if (existsSync(target) && readdirSync(target).length > 0) {
     fail(`${target} already has files, and the template would overwrite them. Choose a new or empty directory.`);
   }
@@ -117,6 +118,13 @@ function makeApp(template, from, own, script, target, name, bundleId) {
     copy(resolve(from, file), resolve(target, file));
   }
   writeFileSync(resolve(target, 'app.json'), JSON.stringify(manifest(own, generated), null, 2) + '\n');
+  // Exact looks up the GPU library by the generated app's crate name
+  const gpu = resolve(target, 'gpu/Cargo.toml');
+  if (existsSync(gpu)) {
+    const { appCrateName } = await import(pathToFileURL(resolve(dirname(script), 'app-shells.mjs')).href);
+    const manifest = readFileSync(gpu, 'utf8');
+    writeFileSync(gpu, manifest.replace(/^name = "app-gpu"$/m, 'name = "' + appCrateName(target) + '-gpu"'));
+  }
   // The template's placeholder id in its data module becomes the new app's
   const appTs = resolve(target, 'app.ts');
   writeFileSync(appTs, readFileSync(appTs, 'utf8').replaceAll(`'${own.app.id}'`, `'${generated.app.id}'`));
@@ -224,5 +232,5 @@ function fail(message) {
 }
 
 if (import.meta.main) {
-  main(process.argv.slice(2));
+  await main(process.argv.slice(2));
 }

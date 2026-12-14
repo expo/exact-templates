@@ -3,6 +3,12 @@ forma chat
 theme
   nova.detail = light-dark(#565b67, #b8bfcd)
   pill.examples = light-dark(#f1edff, #211c36)
+  arcade.surface = light-dark(#191833, #12112b)
+  arcade.control = light-dark(#37365d, #302f52)
+  arcade.title = light-dark(#ffffff, #f5f5ff)
+  arcade.detail = light-dark(#e0e1ff, #d5d6f6)
+  arcade.accent = light-dark(#89f5ee, #7ff6ea)
+  arcade.label = light-dark(#141631, #0d0d21)
   pill.memory = light-dark(#ebf7f0, #14261e)
 
 icons

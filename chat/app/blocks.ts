@@ -308,7 +308,10 @@ function readCard(raw: Record<string, unknown>, id: string): RichBlock {
     }
   }
   const tone = String(card.tone ?? '');
-  return filled(block(id, 'card', { title: text(card.title, 140), tone: tone === 'tip' ? 'info' : (cardTones.has(tone) ? tone : 'neutral'), lines }));
+  const first = lines[0]?.leaves[0];
+  const recipe = lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'text' && first.name === 'novaArcade'
+    && /^(?:flight|maze)\/(?:aurora|orbit|sunset)\/\d{1,10}\/(?:easy|normal|hard)\/[LCR]{12,20}$/.test(first.sub) ? first.sub : '';
+  return filled(block(id, 'card', { text: recipe, title: text(card.title, 140), tone: tone === 'tip' ? 'info' : (cardTones.has(tone) ? tone : 'neutral'), lines }));
 }
 
 /** A part from an agent's JSON or a kept one: a bare string is text; a kind not in `leafKinds` is left out */

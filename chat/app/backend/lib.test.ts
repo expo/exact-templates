@@ -204,6 +204,43 @@ describe('the model client', () => {
     }
   });
 
+  test('Nova saves a playable course, including the requested difficulty and sky, without exposing it in the spoken reply', async (): Promise<void> => {
+    const design = { title: 'Prism Run', game: 'flight', sky: 'sunset', difficulty: 'easy', course: ['weave', 'left', 'right'] };
+    const apple = await startAppleModel({
+      port: 0,
+      generate(input: { presentation: string }, _signal: AbortSignal, send: (value: { card: string } | string) => void): void {
+        send(input.presentation === 'game' ? { card: JSON.stringify(design) } : 'Ordinary reply');
+      },
+    });
+    try {
+      const overrides = { baseUrl: apple.v1Url, model: 'apple-foundation' };
+      const reply = await ask('Make me a 3D flying game', { overrides }).turn;
+      const blocks = parseRichBlocks(reply.text);
+      expect(blocks[0]!.text).toMatch(/^flight\/sunset\/\d+\/easy\/RCLCCLLCCRRC$/);
+      expect(toPlainText(reply.text)).toBe('Prism Run\nFly through at least half the rings. Dodge the red crystals.');
+      const saved = JSON.parse(JSON.stringify(buildFormattingPayload({ blocks })));
+      expect(readBlock(saved.blocks[0], 0)).toEqual(blocks[0]!);
+      saved.blocks[0].lines[0][0].sub += '/other';
+      expect(readBlock(saved.blocks[0], 0).text).toBe('');
+      const maze = await ask('Give me a hard marble maze in space', { overrides }).turn;
+      expect(parseRichBlocks(maze.text)[0]!.text).toMatch(/^maze\/orbit\/\d+\/hard\//);
+      const remix = await generateTurn({
+        config: config(overrides), ctx: {}, systemPrompt: 'You are Nova.', toolResults: [],
+        messages: [
+          { role: 'assistant', content: toPlainText(maze.text) },
+          { role: 'user', content: 'Sam: Make it easier' },
+        ],
+        signal: new AbortController().signal,
+      });
+      expect(parseRichBlocks(remix.text)[0]!.text).toMatch(/^maze\/sunset\/\d+\/easy\//);
+      for (const prompt of ['What is a 3D game?', '[voice] Make a 3D game', 'Show me code for a marble maze', 'Give me a checklist for a 3D game', 'I like the game', 'Make it easier']) {
+        expect((await ask(prompt, { overrides }).turn).text).toBe('Ordinary reply');
+      }
+    } finally {
+      await apple.close();
+    }
+  });
+
   test('the Mac sends a complete interactive card with a follow-up based on the reader’s selection', async (): Promise<void> => {
     const checklist = { title: 'Picnic', tasks: ['Chill drinks', 'Pack fruit'] };
     const options = { title: 'Lunch', options: [{ label: 'Tacos', reason: 'Easy to share' }, { label: 'Soup', reason: 'Warming' }] };
@@ -274,9 +311,15 @@ describe('the model client', () => {
       const tapped = buttons[0]!.send;
       expect(tapped).toBe('Nova, How do I plan a picnic?');
       expect((await ask(tapped, { overrides }).turn).text).toBe('Ordinary reply');
+      const sampler = await ask('Show me generative UI', { overrides }).turn;
+      const games = parseRichBlocks(sampler.text)[0]!.lines.at(-1)!.leaves;
+      expect(games.map((part): string => part.text)).toEqual(['Fly in 3D', 'Marble maze']);
+      for (const button of games) {
+        await ask(button.send, { overrides }).turn;
+        expect(modes.at(-1)).toBe('game');
+      }
       for (const [prompt, mode] of [
         ['Can you give me a UI with buttons I can tap?', 'questions'],
-        ['Show me generative UI', 'questions'],
         ['Can I see a UI for me to interact with?', 'questions'],
         ['Make a UI to help me pick a hike', 'card'],
         ['Show a packing list with generative UI', 'card'],
