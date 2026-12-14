@@ -2,7 +2,7 @@
 // (`agentContext`), runs the model's turns and tools, and streams its thinking and reply to the conversation's
 // members under the run's key. Its reply's op (`agentReply`) acks the effect and hands the stream over to the
 // message in the same commit, so members never see the draft and the message together. It also sends the messages
-// it held (`agent.scheduled`). It talks to its model as OpenAI's chat completions (`lib/providers.mjs`).
+// it held (`agent.scheduled`). It talks to its model through `lib/providers.mjs`.
 //
 //   SNAPBACK6_URL=http://127.0.0.1:4400 SNAPBACK6_SERVICE_TOKEN=… bun workers/agent.mjs
 

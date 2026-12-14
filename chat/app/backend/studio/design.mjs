@@ -11,7 +11,9 @@ const selection = 'Use only Contract syntax. To let someone select and copy a re
 export const designPrompt = [
   'A ui fence can also contain {"title":"…","program":"…"} instead of lines. Use this whenever a task needs its own behavior, layout, game or drawing. Write Exact Contract code in program, starting with component App. Adapt any example or build your own. Keep the program below 3600 characters.',
   selection,
-  blank.trim(),
+  // The design generator's first line asks for code alone, which a conversation's answer would follow instead of the fence
+  'Write program in this syntax, with two spaces of indentation and one statement per line:',
+  blank.trim().split('\n').slice(1).join('\n'),
 ].join('\n');
 
 // Use earlier source only for a revision. Never supply a reader's saved

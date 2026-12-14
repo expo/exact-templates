@@ -34,6 +34,16 @@ Typing uses presence. Nova streams a draft under the run key. Saving the reply a
 
 Development personas and the notification log are for local testing. A hosted deployment needs authentication and a push provider.
 
+## Use OpenAI
+
+Nova answers with an OpenAI model when `data/agent-provider.json` names one and the login keychain item that holds the API key:
+
+```json
+{ "keychain": "OPENAI_API_KEY", "model": "gpt-6.2-sol" }
+```
+
+To add the keychain item, run `security add-generic-password -s OPENAI_API_KEY -a "$USER" -l "OpenAI API Key" -w` and paste the key at the prompt. The worker reads the file before each run and the key before each turn. It calls OpenAI’s [Responses API](https://platform.openai.com/docs/api-reference/responses), which takes function tools together with a reasoning model’s reasoning, and shows the model’s reasoning summary as Nova’s thinking. Other servers get chat completions; `api` chooses `responses` or `chat` for a server that offers both.
+
 ## Use Apple Intelligence on a Mac
 
 On an Apple silicon Mac with Apple Intelligence enabled, macOS 26.4 or later and the matching SDK or newer, run `bun dev.mjs --memory --apple`. The launcher compiles `apple-model/Reply.swift` and checks [model availability](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel).
@@ -44,7 +54,7 @@ To connect an existing development server, run `bun apple-model/server.mjs` on t
 { "baseUrl": "http://127.0.0.1:4412/v1", "model": "apple-foundation" }
 ```
 
-The worker reads the file before each run. `AGENT_BASE_URL`, `AGENT_MODEL` and `AGENT_API_KEY` override its settings for a compatible chat completions provider. Restore the previous settings before stopping the local model.
+The worker reads the file before each run. `AGENT_BASE_URL`, `AGENT_API`, `AGENT_MODEL`, `AGENT_API_KEY` and `AGENT_KEYCHAIN` override its settings. Restore the previous settings before stopping the local model.
 
 Try “Split a $120 bill between four people with a 20% tip.” The model chooses the fields and starting values. The app updates the total as you change the inputs. Check the numbers and rules yourself.
 

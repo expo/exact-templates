@@ -1,11 +1,10 @@
 // A paired development device exchanges an SDP offer here. The microphone
 // and speaker tracks run directly between WebRTC and OpenAI.
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { promisify } from 'node:util';
 import { lineGame } from './arcade.mjs';
 import { preview } from './studio/design.mjs';
+import { keychainPassword } from './workers/lib/keychain.mjs';
 import { buildFormattingPayload, parseRichBlocks, toPlainText } from './workers/lib/rich.mjs';
 
 const tools = [
@@ -127,8 +126,7 @@ export function voiceKey({ file, keychain }) {
     return async () => (await readFile(file, 'utf8')).trim();
   }
   if (keychain) {
-    // Time out instead of waiting on a keychain prompt that nobody sees
-    return async () => (await promisify(execFile)('security', ['find-generic-password', '-s', keychain, '-w'], { timeout: 10000 })).stdout.trim();
+    return () => keychainPassword(keychain);
   }
 }
 

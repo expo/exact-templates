@@ -1,23 +1,27 @@
-// The agent's model client: OpenAI's `/v1/chat/completions`, streamed, from OpenAI or any server that speaks it
-// (Mock GPT in development, `mock-openai/server.mjs`). It streams the model's reasoning, text and tool calls, retries a
-// server that fails for a moment, and gives up on one that stops sending.
+// The agent's model client: OpenAI's Responses API (`/v1/responses`), or `/v1/chat/completions` from any server that
+// speaks it (Mock GPT in development, `mock-openai/server.mjs`), streamed. It streams the model's reasoning, text and
+// tool calls, retries a server that fails for a moment, and gives up on one that stops sending.
 
 import { designPrompt } from '../../studio/design.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import process from 'node:process';
 import { leafKinds } from '../../../blocks.ts';
+import { keychainPassword } from './keychain.mjs';
 import { TOOL_DEFS } from './tools.mjs';
 
 // Mock GPT on its default port (`bun run mock-openai`), and its model
 const MOCK_GPT = 'http://127.0.0.1:4410/v1';
 const MOCK_MODEL = 'mock-gpt-5-thinking';
+const OPENAI = 'https://api.openai.com/v1';
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 
 /**
- * The model to call: `data/agent-provider.json` in `projectDir` (`apiKey`, `baseUrl`, `model`, `retryDelayMs`,
- * `idleTimeoutMs`), under the environment's `AGENT_API_KEY`, `AGENT_BASE_URL` and `AGENT_MODEL`. With no key and no
- * base URL it is Mock GPT on its default port; with a key alone, OpenAI.
+ * The model to call: `data/agent-provider.json` in `projectDir` (`apiKey`, `keychain`, `baseUrl`, `api`, `model`,
+ * `retryDelayMs`, `idleTimeoutMs`), under the environment's `AGENT_API_KEY`, `AGENT_KEYCHAIN`, `AGENT_BASE_URL`,
+ * `AGENT_API` and `AGENT_MODEL`. `keychain` names the login keychain item that holds the key by its service, which
+ * each turn reads when there is no `apiKey`. With no key and no base URL it is Mock GPT on its default port; with a key
+ * alone, OpenAI. `api` is `responses` for OpenAI and `chat` (chat completions) for other servers.
  */
 export async function loadProviderConfig(projectDir) {
   let file = {};
@@ -27,10 +31,14 @@ export async function loadProviderConfig(projectDir) {
     // The file is optional
   }
   const apiKey = process.env.AGENT_API_KEY ?? file.apiKey ?? '';
+  const keychain = process.env.AGENT_KEYCHAIN ?? file.keychain ?? '';
+  const baseUrl = process.env.AGENT_BASE_URL ?? file.baseUrl ?? (apiKey || keychain ? OPENAI : MOCK_GPT);
   return {
     apiKey,
-    baseUrl: process.env.AGENT_BASE_URL ?? file.baseUrl ?? (apiKey ? 'https://api.openai.com/v1' : MOCK_GPT),
-    model: process.env.AGENT_MODEL ?? file.model ?? (apiKey ? 'gpt-4.1-mini' : MOCK_MODEL),
+    keychain,
+    baseUrl,
+    api: process.env.AGENT_API ?? file.api ?? (baseUrl.replace(/\/$/, '') === OPENAI ? 'responses' : 'chat'),
+    model: process.env.AGENT_MODEL ?? file.model ?? (apiKey || keychain ? 'gpt-4.1-mini' : MOCK_MODEL),
     // The wait before the first retry, which doubles for each one after
     retryDelayMs: file.retryDelayMs ?? 150,
     // How long a stream may send nothing before the turn fails
@@ -80,72 +88,136 @@ export function buildSystemPrompt(ctx) {
  * and token counts.
  */
 export async function generateTurn({ config, systemPrompt, messages, toolResults, ctx, signal, onThinking, onChunk }) {
-  const chatMessages = [{ role: 'system', content: systemPrompt }, ...messages];
+  const history = [...messages];
   if (toolResults.length > 0) {
-    chatMessages.push({
+    history.push({
       role: 'user',
       content: `Tool execution results:\n${JSON.stringify(toolResults.map(t => ({ tool: t.name, output: t.output, error: t.error, denied: t.denied, reason: t.reason })))}`,
     });
   }
-  const response = await fetchWithRetry(`${config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+  const api = config.api === 'responses' ? RESPONSES : CHAT_COMPLETIONS;
+  const apiKey = config.apiKey || (config.keychain ? await keychainPassword(config.keychain) : '');
+  const response = await fetchWithRetry(`${config.baseUrl.replace(/\/$/, '')}/${api.path}`, {
     method: 'POST',
     signal,
-    headers: { 'content-type': 'application/json', ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}) },
-    body: JSON.stringify({
-      model: resolveEffectiveModel(config, ctx),
-      stream: true,
-      stream_options: { include_usage: true },
-      messages: chatMessages,
-      tools: TOOL_DEFS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
-    }),
+    headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+    body: JSON.stringify(api.request({ model: resolveEffectiveModel(config, ctx), systemPrompt, history })),
   }, { signal, delayMs: config.retryDelayMs });
   if (!response.ok) {
     throw new Error(`The model's server answered HTTP ${response.status}: ${await response.text()}`);
   }
 
-  let text = '';
-  let reasoning = '';
-  const calls = new Map();
-  const tokens = { promptTokens: null, completionTokens: null, reasoningTokens: null };
+  const turn = { text: '', reasoning: '', calls: new Map(), tokens: { promptTokens: null, completionTokens: null, reasoningTokens: null } };
   for await (const data of readSSE(response.body, { signal, idleTimeoutMs: config.idleTimeoutMs })) {
     if (data === '[DONE]') {
       break;
     }
-    const json = parsed(data);
+    api.read(parsed(data), turn, {
+      thinking(delta) {
+        turn.reasoning += delta;
+        onThinking?.(delta);
+      },
+      chunk(delta) {
+        turn.text += delta;
+        onChunk?.(delta);
+      },
+    });
+  }
+  const toolCalls = [...turn.calls.values()].map(call => ({ name: call.name, args: parsed(call.args) ?? {} }));
+  return {
+    reasoning: turn.reasoning || undefined,
+    thought: turn.reasoning ? turn.reasoning.slice(0, 200) : undefined,
+    text: turn.text || undefined,
+    toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
+    ...turn.tokens,
+  };
+}
+
+// How a turn is asked for and read: the request's body from the model, system prompt and history, and what each
+// event of its stream adds to the turn
+const CHAT_COMPLETIONS = {
+  path: 'chat/completions',
+  request: ({ model, systemPrompt, history }) => ({
+    model,
+    stream: true,
+    stream_options: { include_usage: true },
+    messages: [{ role: 'system', content: systemPrompt }, ...history],
+    tools: TOOL_DEFS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
+  }),
+  read(json, turn, emit) {
     if (json?.usage) {
-      tokens.promptTokens = json.usage.prompt_tokens ?? tokens.promptTokens;
-      tokens.completionTokens = json.usage.completion_tokens ?? tokens.completionTokens;
-      tokens.reasoningTokens = json.usage.completion_tokens_details?.reasoning_tokens ?? tokens.reasoningTokens;
+      turn.tokens.promptTokens = json.usage.prompt_tokens ?? turn.tokens.promptTokens;
+      turn.tokens.completionTokens = json.usage.completion_tokens ?? turn.tokens.completionTokens;
+      turn.tokens.reasoningTokens = json.usage.completion_tokens_details?.reasoning_tokens ?? turn.tokens.reasoningTokens;
     }
     const delta = json?.choices?.[0]?.delta;
     if (!delta) {
-      continue;
+      return;
     }
     const think = delta.reasoning_content ?? delta.reasoning;
     if (think) {
-      reasoning += think;
-      onThinking?.(think);
+      emit.thinking(think);
     }
     if (delta.content) {
-      text += delta.content;
-      onChunk?.(delta.content);
+      emit.chunk(delta.content);
     }
     for (const call of delta.tool_calls ?? []) {
-      const slot = calls.get(call.index) ?? { name: '', args: '' };
+      const slot = turn.calls.get(call.index) ?? { name: '', args: '' };
       slot.name += call.function?.name ?? '';
       slot.args += call.function?.arguments ?? '';
-      calls.set(call.index, slot);
+      turn.calls.set(call.index, slot);
     }
-  }
-  const toolCalls = [...calls.values()].map(call => ({ name: call.name, args: parsed(call.args) ?? {} }));
-  return {
-    reasoning: reasoning || undefined,
-    thought: reasoning ? reasoning.slice(0, 200) : undefined,
-    text: text || undefined,
-    toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
-    ...tokens,
-  };
-}
+  },
+};
+
+// OpenAI's reasoning models take function tools with their reasoning only here. The server keeps nothing (`store`),
+// and streams a summary of the reasoning, which reads as the agent's thinking
+// (https://platform.openai.com/docs/api-reference/responses-streaming)
+const RESPONSES = {
+  path: 'responses',
+  request: ({ model, systemPrompt, history }) => ({
+    model,
+    stream: true,
+    store: false,
+    instructions: systemPrompt,
+    input: history,
+    reasoning: { summary: 'auto' },
+    tools: TOOL_DEFS.map(t => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false })),
+  }),
+  read(json, turn, emit) {
+    switch (json?.type) {
+      case 'response.reasoning_summary_part.added':
+        // Separate the summary's paragraphs, each of which starts with its own heading
+        if (json.summary_index > 0) {
+          emit.thinking('\n\n');
+        }
+        break;
+      case 'response.reasoning_summary_text.delta':
+        emit.thinking(json.delta);
+        break;
+      case 'response.output_text.delta':
+        emit.chunk(json.delta);
+        break;
+      case 'response.output_item.done':
+        if (json.item?.type === 'function_call') {
+          turn.calls.set(json.output_index, { name: json.item.name, args: json.item.arguments });
+        }
+        break;
+      case 'response.completed':
+      case 'response.incomplete': {
+        const usage = json.response?.usage;
+        turn.tokens.promptTokens = usage?.input_tokens ?? null;
+        turn.tokens.completionTokens = usage?.output_tokens ?? null;
+        turn.tokens.reasoningTokens = usage?.output_tokens_details?.reasoning_tokens ?? null;
+        break;
+      }
+      case 'response.failed':
+        throw new Error(`The model failed: ${json.response?.error?.message ?? 'no reason given'}`);
+      case 'error':
+        throw new Error(`The model's stream failed: ${json.message ?? json.error?.message ?? 'no reason given'}`);
+    }
+  },
+};
 
 // Retries a status that says the server failed for a moment, and a request that did not reach it, twice, waiting
 // `delayMs` and then twice that (or the server's `retry-after`, up to 2 s), with a little jitter

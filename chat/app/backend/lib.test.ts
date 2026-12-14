@@ -750,6 +750,50 @@ describe('the model client', () => {
     expect([declined.toolCalls, declined.text]).toEqual([undefined, expect.stringContaining('I won’t make a poll (Not now)')]);
   });
 
+  test('OpenAI’s Responses API streams the reasoning summary, text, tool calls and token counts, and says why a response failed', async (): Promise<void> => {
+    const bodies: Record<string, unknown>[] = [];
+    let events: Record<string, unknown>[] = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request: Request): Promise<Response> {
+        bodies.push({ path: new URL(request.url).pathname, authorization: request.headers.get('authorization'), ...(await request.json()) });
+        return new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+      },
+    });
+    try {
+      events = [
+        { type: 'response.created' },
+        { type: 'response.reasoning_summary_part.added', summary_index: 0 },
+        { type: 'response.reasoning_summary_text.delta', summary_index: 0, delta: '**Planning** ' },
+        { type: 'response.reasoning_summary_text.delta', summary_index: 0, delta: 'Search first.' },
+        { type: 'response.reasoning_summary_part.added', summary_index: 1 },
+        { type: 'response.reasoning_summary_text.delta', summary_index: 1, delta: '**Answering**' },
+        { type: 'response.output_text.delta', delta: 'Let me ' },
+        { type: 'response.output_text.delta', delta: 'look.' },
+        { type: 'response.output_item.done', output_index: 2, item: { type: 'function_call', name: 'search_messages', arguments: '{"query":"pastries"}' } },
+        { type: 'response.completed', response: { usage: { input_tokens: 60, output_tokens: 17, output_tokens_details: { reasoning_tokens: 9 } } } },
+      ];
+      const overrides = { baseUrl: `${server.url.origin}/v1`, api: 'responses', apiKey: 'sk-test', model: 'gpt-6.2-sol' };
+      const asked = ask('search for pastries', { overrides, toolResults: [{ name: 'remember', output: { saved: true } }] });
+      const turn = await asked.turn;
+      expect([asked.thinking.join(''), asked.chunks, turn.text, turn.toolCalls, turn.promptTokens, turn.completionTokens, turn.reasoningTokens]).toEqual([
+        '**Planning** Search first.\n\n**Answering**', ['Let me ', 'look.'], 'Let me look.', [{ name: 'search_messages', args: { query: 'pastries' } }], 60, 17, 9,
+      ]);
+      const tool = TOOL_DEFS[0]!;
+      expect(bodies).toEqual([expect.objectContaining({
+        path: '/v1/responses', authorization: 'Bearer sk-test', model: 'gpt-6.2-sol', stream: true, store: false, instructions: 'You are Nova.', reasoning: { summary: 'auto' },
+        input: [{ role: 'user', content: 'Sam: search for pastries' }, { role: 'user', content: expect.stringContaining('"tool":"remember"') }],
+        tools: expect.arrayContaining([{ type: 'function', name: tool.name, description: tool.description, parameters: tool.parameters, strict: false }]),
+      })]);
+      expect((bodies[0]!.tools as { name: string }[]).length).toBe(TOOL_DEFS.length);
+
+      events = [{ type: 'response.failed', response: { error: { code: 'server_error', message: 'The model had an error.' } } }];
+      await expect(ask('Hello', { overrides }).turn).rejects.toThrow('The model failed: The model had an error.');
+    } finally {
+      await server.stop(true);
+    }
+  });
+
   test('retries a server that fails for a moment, gives up on one that keeps failing, and does not retry a refusal', async () => {
     await debug('fail-next', { count: 2, status: 503 });
     expect((await ask('Hello').turn).text!.length).toBeGreaterThan(0);
@@ -785,29 +829,35 @@ describe('the model client', () => {
     await expect(slow.turn).rejects.toThrow();
   });
 
-  test('a configuration file and the environment choose the model, its server and its key, and a conversation may ask for another model', async () => {
+  test('a configuration file and the environment choose the model, its server, its API and its key, and a conversation may ask for another model', async () => {
     const projectDir = mkdtempSync(join(tmpdir(), 'providers-test-'));
-    const saved = { key: process.env.AGENT_API_KEY, url: process.env.AGENT_BASE_URL, model: process.env.AGENT_MODEL };
+    const names = ['AGENT_API_KEY', 'AGENT_KEYCHAIN', 'AGENT_BASE_URL', 'AGENT_API', 'AGENT_MODEL'] as const;
+    const saved = names.map(name => process.env[name]);
+    const file = (settings: Record<string, unknown>): void => writeFileSync(join(projectDir, 'data', 'agent-provider.json'), JSON.stringify(settings));
     try {
-      delete process.env.AGENT_API_KEY;
-      delete process.env.AGENT_BASE_URL;
-      delete process.env.AGENT_MODEL;
-      expect(await loadProviderConfig(projectDir)).toEqual({ apiKey: '', baseUrl: 'http://127.0.0.1:4410/v1', model: 'mock-gpt-5-thinking', retryDelayMs: 150, idleTimeoutMs: 45_000 });
+      for (const name of names) {
+        delete process.env[name];
+      }
+      expect(await loadProviderConfig(projectDir)).toEqual({ apiKey: '', keychain: '', baseUrl: 'http://127.0.0.1:4410/v1', api: 'chat', model: 'mock-gpt-5-thinking', retryDelayMs: 150, idleTimeoutMs: 45_000 });
       mkdirSync(join(projectDir, 'data'));
-      writeFileSync(join(projectDir, 'data', 'agent-provider.json'), JSON.stringify({ apiKey: 'file-key', model: 'from-file', retryDelayMs: 5 }));
-      expect(await loadProviderConfig(projectDir)).toMatchObject({ apiKey: 'file-key', baseUrl: 'https://api.openai.com/v1', model: 'from-file', retryDelayMs: 5 });
+      file({ keychain: 'OPENAI_API_KEY', model: 'gpt-6.2-sol' });
+      expect(await loadProviderConfig(projectDir)).toMatchObject({ apiKey: '', keychain: 'OPENAI_API_KEY', baseUrl: 'https://api.openai.com/v1', api: 'responses', model: 'gpt-6.2-sol' });
+      file({ apiKey: 'file-key', model: 'from-file', retryDelayMs: 5 });
+      expect(await loadProviderConfig(projectDir)).toMatchObject({ apiKey: 'file-key', baseUrl: 'https://api.openai.com/v1', api: 'responses', model: 'from-file', retryDelayMs: 5 });
       process.env.AGENT_API_KEY = 'env-key';
       process.env.AGENT_BASE_URL = 'https://models.example/v1';
       process.env.AGENT_MODEL = 'from-env';
-      expect(await loadProviderConfig(projectDir)).toMatchObject({ apiKey: 'env-key', baseUrl: 'https://models.example/v1', model: 'from-env' });
+      expect(await loadProviderConfig(projectDir)).toMatchObject({ apiKey: 'env-key', baseUrl: 'https://models.example/v1', api: 'chat', model: 'from-env' });
+      process.env.AGENT_API = 'responses';
+      expect(await loadProviderConfig(projectDir)).toMatchObject({ baseUrl: 'https://models.example/v1', api: 'responses' });
     } finally {
-      for (const [name, value] of [['AGENT_API_KEY', saved.key], ['AGENT_BASE_URL', saved.url], ['AGENT_MODEL', saved.model]] as const) {
-        if (value === undefined) {
+      names.forEach((name, index) => {
+        if (saved[index] === undefined) {
           delete process.env[name];
         } else {
-          process.env[name] = value;
+          process.env[name] = saved[index];
         }
-      }
+      });
     }
     const asking = { config: { instructions: 'Be brief. [model:mock-gpt-5-mini]' } };
     expect([resolveEffectiveModel({ model: 'x' }, asking), resolveEffectiveModel({ model: 'x' }, {})]).toEqual(['mock-gpt-5-mini', 'x']);
