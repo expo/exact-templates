@@ -358,6 +358,7 @@ component AgentMessageRow
     disclosed: action
   state showThinking = false
   derive isSpeaking = speakingId == message.id
+  derive hasAnswer = message.blocks.length > 0 or message.body != ""
   derive hasWork = message.thinking != "" or message.steps.length > 0
   derive workLabel = live ? "Thinking" : (message.thinking != "" ? thoughtFor(message.thinkingMs) : (message.steps.length == 1 ? "1 step" : `${message.steps.length} steps`))
   action toggleThinking
@@ -404,41 +405,38 @@ component AgentMessageRow
               // Move the fade with the clip. A mask on the resizing column
               // keeps its collapsed height until the spring finishes.
               box position="absolute" bottom=-10 left=0 right=0 height=20 pointer-events="none" aria-hidden=true background-image="linear-gradient(to bottom, transparent, -exact-background 10px)" -exact-layout-transition=(reduced ? "none" : "-exact-spring(438.65, 41.888, 1)")
-        if message.blocks.length > 0 or message.body != ""
-          // It and the parts below slide on the disclosure's spring as the
-          // disclosure opens above them, and it grows on the same spring
-          // as the answer comes in, its content clipped to it as it grows, as
-          // UIKit reveals a growing cell in a batch update
-          column testId=`agent-card-${message.id}` padding="12px 14px" border-radius=18 background-color="light-dark(#f2f3f7, #1f2229)" border="1px solid -exact-separator" gap=8 overflow="hidden" -exact-layout-transition=(reduced ? "none" : "-exact-spring(438.65, 41.888, 1)")
-            if message.blocks.length > 0
-              RichContent(messageId=(live ? "" : message.id), blocks=message.blocks, copyCode=copyCode, copied=copied, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
-            else
-              text message.body testId=`incoming-text-bubble-${message.id}` font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
-        // One line of fixed height: while Nova answers, its dots (and the step
-        // it is on), then the controls, so finishing moves nothing below it
-        row testId=(live ? "agent-live-status" : `agent-actions-${message.id}`) align-items="center" gap=6 padding-left=5 height="1.75rem" flex-wrap="nowrap" -exact-layout-transition=(reduced ? "none" : "-exact-spring(438.65, 41.888, 1)")
-          if live
-            row align-items="center" gap=6 min-width=0 padding-left=6
-              row gap=3 align-items="center" aria-hidden=true flex-shrink=0
-                box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out infinite alternate")
-                box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out 0.2s infinite alternate")
-                box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out 0.4s infinite alternate")
-              if status != ""
-                text status font="-exact-caption1" class=AgentDetail min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-          else
-            button appearance="none" press=copyAnswer testId=`copy-agent-${message.id}` aria-label="Copy response" class=AgentAction min-width=(iconsOnly ? 44 : 0) justify-content="center"
-              box font-size="0.764706rem"
-                SymbolSwap(on=copiedAll, onSymbol="symbol:checkmark", offSymbol="symbol:copy", onColor="-exact-system-green", offColor="nova.detail")
-              if not iconsOnly
-                Swap(on=copiedAll, onText="Copied", offText="Copy", onColor="nova.detail", offColor="nova.detail", font="-exact-caption1", weight=500)
-            button appearance="none" press=speakMessage(message.id, message.body) testId=`speak-agent-${message.id}` aria-label=(isSpeaking ? "Stop reading aloud" : "Read aloud") class=AgentAction min-width=(iconsOnly ? 44 : 0) justify-content="center"
-              box font-size="0.764706rem"
-                SymbolSwap(on=isSpeaking, onSymbol="symbol:stop-fill", offSymbol="symbol:speaker", onColor="-exact-system-blue", offColor="nova.detail")
-              if not iconsOnly
-                Swap(on=isSpeaking, onText="Stop", offText="Read", onColor="-exact-system-blue", offColor="nova.detail", font="-exact-caption1", weight=500)
-            button appearance="none" press=likeMessage(message.id, message.liked) testId=`like-agent-${message.id}` aria-label=(message.liked ? "Unlike" : "Like") class=AgentAction min-width=(iconsOnly ? 44 : 0) justify-content="center" -exact-hit-slop="12px 18px 12px 3px"
-              box font-size="0.764706rem"
-                SymbolSwap(on=message.liked, onSymbol="symbol:heart-fill", offSymbol="symbol:heart", onColor="-exact-system-red", offColor="nova.detail")
+        // Reveal the answer and controls through one clip. The controls
+        // always follow the last line, even when a whole card arrives at once.
+        column gap=6 overflow="clip" -exact-layout-transition=(reduced ? "none" : "-exact-spring(438.65, 41.888, 1)")
+          if hasAnswer
+            column testId=`agent-card-${message.id}` padding="12px 14px" border-radius=18 background-color="light-dark(#f2f3f7, #1f2229)" border="1px solid -exact-separator" gap=8 flex-shrink=0
+              if message.blocks.length > 0
+                RichContent(messageId=(live ? "" : message.id), blocks=message.blocks, copyCode=copyCode, copied=copied, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
+              else
+                text message.body testId=`incoming-text-bubble-${message.id}` font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+          row testId=(live ? "agent-live-status" : `agent-actions-${message.id}`) align-items="center" gap=6 padding-left=5 height="1.75rem" flex-wrap="nowrap" flex-shrink=0
+            if live and not hasAnswer
+              row align-items="center" gap=6 min-width=0 padding-left=6
+                row gap=3 align-items="center" aria-hidden=true flex-shrink=0
+                  box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out infinite alternate")
+                  box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out 0.2s infinite alternate")
+                  box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out 0.4s infinite alternate")
+                if status != ""
+                  text status font="-exact-caption1" class=AgentDetail min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+            else if not live
+              button appearance="none" press=copyAnswer testId=`copy-agent-${message.id}` aria-label="Copy response" class=AgentAction min-width=(iconsOnly ? 44 : 0) justify-content="center"
+                box font-size="0.764706rem"
+                  SymbolSwap(on=copiedAll, onSymbol="symbol:checkmark", offSymbol="symbol:copy", onColor="-exact-system-green", offColor="nova.detail")
+                if not iconsOnly
+                  Swap(on=copiedAll, onText="Copied", offText="Copy", onColor="nova.detail", offColor="nova.detail", font="-exact-caption1", weight=500)
+              button appearance="none" press=speakMessage(message.id, message.body) testId=`speak-agent-${message.id}` aria-label=(isSpeaking ? "Stop reading aloud" : "Read aloud") class=AgentAction min-width=(iconsOnly ? 44 : 0) justify-content="center"
+                box font-size="0.764706rem"
+                  SymbolSwap(on=isSpeaking, onSymbol="symbol:stop-fill", offSymbol="symbol:speaker", onColor="-exact-system-blue", offColor="nova.detail")
+                if not iconsOnly
+                  Swap(on=isSpeaking, onText="Stop", offText="Read", onColor="-exact-system-blue", offColor="nova.detail", font="-exact-caption1", weight=500)
+              button appearance="none" press=likeMessage(message.id, message.liked) testId=`like-agent-${message.id}` aria-label=(message.liked ? "Unlike" : "Like") class=AgentAction min-width=(iconsOnly ? 44 : 0) justify-content="center" -exact-hit-slop="12px 18px 12px 3px"
+                box font-size="0.764706rem"
+                  SymbolSwap(on=message.liked, onSymbol="symbol:heart-fill", offSymbol="symbol:heart", onColor="-exact-system-red", offColor="nova.detail")
         // The suggestions stay with the newest answer. They open on the
         // disclosure's spring as the answer ends, and go in the frame the
         // message after it comes in, which takes about their room, so the
