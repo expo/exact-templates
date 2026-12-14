@@ -3,6 +3,25 @@ import { card } from './mock-openai/catalog.mjs';
 const flightGoal = 'Fly through at least half the rings. Dodge the red crystals.';
 const mazeGoal = 'Roll the marble to all three gems.';
 
+// Put the rules in the message, never the board position or executable code.
+export function lineGame(prompt, design = {}) {
+  const named = /\b(?:ti[ck][\s‐‑–-]*ta[ck][\s‐‑–-]*toe|noughts? (?:and|&) crosses|[345][ -]in[ -]a[ -]row)\b/i.exec(prompt);
+  if (!named && !design.size) {
+    return null;
+  }
+  if (/^\[voice\]|^(?:what|why|how|explain|describe|tell me about)\b|\b(?:code|rules|strategy|tutorial|swiftui|python|javascript|html|markdown|json|plain text|no (?:ui|games?))\b/i.test(prompt)) {
+    return null;
+  }
+  const dimensions = /\b([3-5])\s*[x×]\s*\1\b/i.exec(prompt);
+  const requested = /\b([3-5])[ -]in[ -]a[ -]row\b/i.exec(prompt);
+  const size = Number(dimensions?.[1] ?? requested?.[1] ?? design.size ?? 3);
+  const goal = Math.min(size, Number(requested?.[1] ?? design.goal ?? (size === 5 ? 4 : size)));
+  const mode = /\b(?:(?:two|2)[ -]players?|pass and play|with (?:a |my )?friend)\b/i.test(prompt) ? 'pair' : 'solo';
+  const title = size === 3 ? 'Tic-tac-toe' : `${goal} in a row`;
+  return card(title, 'info', [[{ kind: 'text', name: 'novaBoard', sub: `${size}/${goal}/${mode}`,
+    text: `Line up ${goal} marks on a ${size} × ${size} board. Play Nova or pass the phone.` }]]);
+}
+
 export function gamePrompt(prompt, messages) {
   if (/^\[voice\]|^(?:what|why|how|explain|describe|tell me about|recommend)\b|\b(?:plain text|no (?:cards?|ui|games?)|markdown|json|code|swiftui|typescript|javascript|html|tutorial|ideas?|rules|instructions|review|poll|checklist)\b/i.test(prompt)) {
     return null;

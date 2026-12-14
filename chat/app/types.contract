@@ -57,7 +57,24 @@ shape PollChoiceInfo
 // One block of an answer: Markdown's (heading, paragraph, code, callout,
 // checklist, list, ordered, table), its sources (citations), or a card an
 // agent composes from parts (card)
+shape BoardCell
+  id: string
+  mark: string
+  won: bool
+
+shape BoardRow
+  id: number
+  cells: BoardCell[]
+
+shape Board
+  solo: bool
+  moves: string
+  status: string
+  done: bool
+  rows: BoardRow[]
+
 shape RichBlock
+  board: Board
   id: string
   kind: string
   language: string

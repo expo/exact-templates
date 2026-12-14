@@ -273,6 +273,78 @@ describe('the model client', () => {
     }
   });
 
+  test('a typed request to play gives a board and a programming question stays with the model', async (): Promise<void> => {
+    const apple = await startAppleModel({
+      port: 0,
+      generate(_input: unknown, _signal: AbortSignal, send: (value: string) => void): void {
+        send('Model reply');
+      },
+    });
+    try {
+      const overrides = { baseUrl: apple.v1Url, model: 'apple-foundation' };
+      for (const prompt of ['Make tic tac toe', 'Let’s play tic-tac-toe', 'Can we play tictactoe together?', 'Noughts and crosses']) {
+        const turn = await ask(prompt, { overrides }).turn;
+        const board = parseRichBlocks(turn.text)[0]!.board;
+        expect(board.rows).toHaveLength(3);
+        expect(board.solo).toBe(true);
+      }
+      const pair = await ask('Build a 4x4 tic tac toe game for two players', { overrides }).turn;
+      const board = parseRichBlocks(pair.text)[0]!.board;
+      expect(board.rows).toHaveLength(4);
+      expect(board.solo).toBe(false);
+      for (const prompt of ['How do I make tic tac toe?', 'Explain tic-tac-toe strategy', 'Write tic tac toe in Python', '[voice] Make tic tac toe']) {
+        expect((await ask(prompt, { overrides }).turn).text).toBe('Model reply');
+      }
+    } finally {
+      await apple.close();
+    }
+  });
+
+  test('generated controls recalculate results and check answers after a saved reply is read back', async (): Promise<void> => {
+    const examples = {
+      calculator: { title: 'Dinner', operation: 'split', first: 100, second: 3, tip: 24, unit: 'dollars' },
+      goal: { title: 'Reading', current: 14, target: 40, unit: 'books' },
+      quiz: { question: 'The red planet?', correct: 'Mars', alternatives: ['Jupiter', 'Mercury'], explanation: 'Iron oxide gives Mars its color.' },
+      form: { title: 'Garden', quantity: 'Beds', amount: 2, options: [{ label: 'Herbs', reason: 'Small pots' }, { label: 'Trees', reason: 'Provide shade' }], action: 'Plan my garden' },
+    };
+    const apple = await startAppleModel({
+      port: 0,
+      generate(input: { presentation: keyof typeof examples }, _signal: AbortSignal, send: (value: { card: string }) => void): void {
+        send({ card: JSON.stringify(examples[input.presentation]) });
+      },
+    });
+    try {
+      const saved = async (prompt: string): Promise<ReturnType<typeof readBlock>> => {
+        const { text } = await ask(prompt, { overrides: { baseUrl: apple.v1Url, model: 'apple-foundation' } }).turn;
+        if (prompt.startsWith('Split')) {
+          expect(text).toContain('"value":"$36.00"');
+        }
+        const payload = buildFormattingPayload({ blocks: parseRichBlocks(text) });
+        return readBlock(JSON.parse(JSON.stringify(payload)).blocks[0], 0);
+      };
+      const update = (card: ReturnType<typeof readBlock>, key: string, value: string): UiLeaf[] =>
+        applyCardState([card], 'm', new Map([[`ui:m:b-0.${key}`, value]]))[0]!.lines.flatMap(line => line.leaves);
+      const bill = await saved('Split our $120 dinner bill between 4 people with a 20% tip');
+      expect(bill.lines[0]!.leaves[0]!.value).toBe('$36.00');
+      expect(update(bill, '2.0', '5')[0]!.value).toBe('$28.80');
+      const goal = await saved('Show my reading progress, 14 books out of 40');
+      expect(goal.lines[0]!.leaves[0]!.percent).toBe(35);
+      expect(update(goal, '1.0', '20')[0]!.percent).toBe(50);
+      const quiz = await saved('Quiz me about space');
+      const choices = quiz.lines.flatMap(line => line.leaves).filter(part => part.kind === 'choice');
+      expect(choices.map(part => part.text).sort()).toEqual(['Jupiter', 'Mars', 'Mercury']);
+      for (const choice of choices) {
+        const feedback = update(quiz, 'answer', choice.id).find(part => part.name === 'novaQuiz')!;
+        expect(feedback.text.startsWith(choice.text === 'Mars' ? 'Correct!' : 'The answer is Mars.')).toBe(true);
+      }
+      const form = await saved('Build me an app for my garden');
+      expect(form.lines.at(-1)!.leaves[0]!.ready).toBe(false);
+      expect(update(form, 'pick', 'b-0.1.0').at(-1)!.send).toContain('Herbs. Beds: 2');
+    } finally {
+      await apple.close();
+    }
+  });
+
   test('the Mac sends a complete interactive card with a follow-up based on the reader’s selection', async (): Promise<void> => {
     const checklist = { title: 'Picnic', tasks: ['Chill drinks', 'Pack fruit'] };
     const options = { title: 'Lunch', options: [{ label: 'Tacos', reason: 'Easy to share' }, { label: 'Soup', reason: 'Warming' }] };

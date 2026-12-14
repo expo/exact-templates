@@ -100,6 +100,44 @@ style AgentSecondaryBtn
 style CardSurface
   border-radius=12 background-color="light-dark(#ffffff, #171920)" border="1px solid -exact-separator"
 
+// A move writes the reader's own card state. The local rules supply the
+// opponent's reply in the same update, without another message to Nova.
+component LineGame
+  props
+    block: RichBlock
+    messageId: string
+    widgetUpdate: action
+  derive board = block.board
+  derive side = board.rows.length
+  derive key = `board:${messageId}:${block.id}`
+  derive writable = messageId != ""
+  derive start = board.solo ? "s" : "p"
+  derive played = board.moves.length > 1
+  action save(moves: string)
+    if writable
+      widgetUpdate(key, moves)
+  view
+    column testId="line-game" gap=10 min-width=0
+      row align-items="center" gap=6
+        text block.title font="-exact-headline" font-weight=700 class=Ink flex=1 min-width=0 overflow-wrap="break-word"
+        button appearance="none" press=save(start) disabled=(not writable or not played) testId="board-restart" -exact-hit-slop="10px 4px"
+          text (board.done ? "Play again" : "Restart") font="-exact-footnote" color="-exact-system-blue" opacity=(played ? 1 : 0.45)
+      row gap=4 padding=3 background-color="light-dark(#edeef3, #292931)" border-radius=12
+        for solo in [true, false] key=(solo ? "s" : "p")
+          button appearance="none" press=save(solo ? "s" : "p") aria-pressed=(board.solo == solo) disabled=(not writable or board.solo == solo) testId=(solo ? "board-solo" : "board-pair") flex=1 min-width=0 padding="7px 2px" border-radius=9 background-color=(board.solo == solo ? "light-dark(#ffffff, #48484e)" : "transparent") -exact-hit-slop="5px 0px"
+            text (solo ? "Play Nova" : "Two players") font="-exact-footnote" font-weight=(board.solo == solo ? 600 : 400) text-align="center" class=Ink
+      column width="100%" max-width=266 align-self="center" gap=5
+        for line in board.rows key=line.id
+          row gap=5
+            for cell, i in line.cells key=cell.id
+              button appearance="none" press=save(`${board.moves}${cell.id}`) disabled=(not writable or board.done or cell.mark != "") aria-label=`Row ${line.id + 1}, column ${i + 1}, ${cell.mark == "" ? "empty" : cell.mark}` testId=`square-${cell.id}` flex=1 min-width=0 aspect-ratio="1" border="1px solid light-dark(#ccd3e1, #454551)" border-radius=(side == 3 ? 14 : 10) display="flex" align-items="center" justify-content="center" background-color=(cell.won ? "light-dark(#c4f4df, #125740)" : (cell.mark == "X" ? "light-dark(#e3efff, #123560)" : (cell.mark == "O" ? "light-dark(#ffe8d9, #51291a)" : "light-dark(#ffffff, #34343d)")))
+                if cell.mark != ""
+                  text (cell.mark == "X" ? "×" : "○") font-size=(side == 3 ? 46 : 30) line-height=(side == 3 ? "50px" : "32px") font-weight=700 color=(cell.won ? "light-dark(#087052, #83ffd3)" : (cell.mark == "X" ? "light-dark(#0965df, #80bcff)" : "light-dark(#c64b06, #ffae74)")) aria-hidden=true
+      row align-items="center" gap=8
+        text board.status testId="board-status" font="-exact-subheadline" font-weight=600 class=Ink flex=1 min-width=0
+        button appearance="none" press=save(board.moves.slice(0, -1)) disabled=(not writable or not played) testId="board-undo" -exact-hit-slop="12px 4px"
+          text "Undo" font="-exact-footnote" color="-exact-system-blue" opacity=(played ? 1 : 0.45)
+
 // Keep the exchange inside the card. Only the reader's own card state
 // changes, even if one of the messages looks like a command for Nova.
 component ChatPreview
@@ -297,6 +335,8 @@ component RichContent
                 text block.title font="-exact-footnote" font-weight=600 class=Ink
               if block.text != ""
                 text block.text font="-exact-footnote" class=AgentDetail white-space="pre-wrap" overflow-wrap="break-word"
+        else if block.kind == "card" and block.text == "board"
+          LineGame(block=block, messageId=messageId, widgetUpdate=widgetUpdate)
         else if block.kind == "card" and block.text == "chat"
           ChatPreview(block=block, messageId=messageId, widgetUpdate=widgetUpdate)
         else if block.kind == "card" and block.text != ""

@@ -1,3 +1,4 @@
+import type { Board } from './board';
 import { parseBlocks } from './blocks';
 
 export interface RichItem {
@@ -52,6 +53,7 @@ export interface PollChoiceInfo {
 }
 
 export interface RichBlock {
+  board: Board;
   id: string;
   kind: string;
   language: string;
