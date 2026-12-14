@@ -588,7 +588,6 @@ component RichContent
                 text r.key font="-exact-caption1" font-weight=600 class=Ink
                 text r.value font="-exact-caption1" class=AgentDetail line-clamp=2
 
-// Interactive live Poll Card rendered in the transcript (for polls created by Nova or members).
 component AgentPollRow
   props
     message: Message
@@ -596,31 +595,38 @@ component AgentPollRow
     utcOffset: number
     votePoll: action
   view
-    column testId=`poll-card-${message.id}` position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=6 padding-bottom=8 box-sizing="border-box"
+    column position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=6 padding-bottom=8 box-sizing="border-box"
       if message.stamped
         text testId=`stamp-${message.id}` class=Secondary text-align="center" font-size="0.647059rem" line-height="0.764706rem" margin-bottom=9
           text stampDay(message.at, now, utcOffset) font-weight=600
           text ` ${formatTime(message.at, utcOffset, "short")}`
       if message.author != ""
         text message.author testId=`author-${message.id}` class=Secondary font="-exact-caption1" margin-bottom=3 margin-left=13
-      column max-width="92%" gap=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f4f6fc, #1c202a)" border="1px solid light-dark(#d2dff7, #2b354b)"
-        row align-items="center" justify-content="space-between" gap=8
-          row align-items="center" gap=6
-            image "symbol:chart" aria-hidden=true font-size="0.882353rem" color="-exact-system-blue"
-            text (message.pollClosed ? "Poll Closed" : "Poll") font="-exact-caption1" font-weight=600 color="-exact-system-blue"
-          text (message.pollTotalVotes == 0 ? "No votes yet" : `${message.pollTotalVotes} ${message.pollTotalVotes == 1 ? "vote" : "votes"}`) testId=`poll-total-${message.id}` font="-exact-caption1" font-variant-numeric="tabular-nums" class=AgentDetail
-        text message.pollQuestion font="-exact-headline" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
-        column gap=6
-          for choice in message.pollChoices key=choice.position
-            button appearance="none" disabled=message.pollClosed press=votePoll(message.id, choice.position, choice.voted) testId=`poll-choice-${message.id}-${choice.position}` aria-pressed=choice.voted aria-label=`${choice.text}, ${choice.votes} ${choice.votes == 1 ? "vote" : "votes"}` display="flex" flex-direction="column" justify-content="center" min-height=44 box-sizing="border-box" gap=5 padding="8px 10px" border-radius=12 background-color=(choice.voted ? "light-dark(#e3efff, #1a2d4c)" : "light-dark(#ffffff, #14171f)") border=(choice.voted ? "1px solid -exact-system-blue" : "1px solid -exact-separator") text-align="left"
-              row align-items="center" justify-content="space-between" gap=8
-                row align-items="center" gap=8 flex=1 min-width=0
-                  image (choice.voted ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
-                  text choice.text font="-exact-subheadline" class=Ink flex=1 min-width=0
-                // The count keeps its place before the first vote, so the first moves no text
-                text (message.pollTotalVotes > 0 ? `${choice.votes}` : "") font="-exact-caption1" font-weight=600 font-variant-numeric="tabular-nums" text-align="right" min-width="1.5rem" flex-shrink=0 color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
-              row height=4 border-radius=2 overflow="hidden" background-color="light-dark(#e5e8f0, #252936)"
-                box height=4 border-radius=2 width=`${votePercent(choice.votes, message.pollTotalVotes)}%` background-color=(choice.voted ? "-exact-system-blue" : "light-dark(#8fa4c8, #4d5f80)") -exact-layout-transition="-exact-spring(157.914, 25.1327, 1)"
+      PollCard(message=message, votePoll=votePoll)
+
+component PollCard
+  props
+    message: Message
+    votePoll: action
+  view
+    column testId=`poll-card-${message.id}` max-width="92%" gap=8 padding="12px 14px" border-radius=18 background-color="light-dark(#f4f6fc, #1c202a)" border="1px solid light-dark(#d2dff7, #2b354b)"
+      row align-items="center" justify-content="space-between" gap=8
+        row align-items="center" gap=6
+          image "symbol:chart" aria-hidden=true font-size="0.882353rem" color="-exact-system-blue"
+          text (message.pollClosed ? "Poll Closed" : "Poll") font="-exact-caption1" font-weight=600 color="-exact-system-blue"
+        text (message.pollTotalVotes == 0 ? "No votes yet" : `${message.pollTotalVotes} ${message.pollTotalVotes == 1 ? "vote" : "votes"}`) testId=`poll-total-${message.id}` font="-exact-caption1" font-variant-numeric="tabular-nums" class=AgentDetail
+      text message.pollQuestion font="-exact-headline" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+      column gap=6
+        for choice in message.pollChoices key=choice.position
+          button appearance="none" disabled=message.pollClosed press=votePoll(message.id, choice.position, choice.voted) testId=`poll-choice-${message.id}-${choice.position}` aria-pressed=choice.voted aria-label=`${choice.text}, ${choice.votes} ${choice.votes == 1 ? "vote" : "votes"}` display="flex" flex-direction="column" justify-content="center" min-height=44 box-sizing="border-box" gap=5 padding="8px 10px" border-radius=12 background-color=(choice.voted ? "light-dark(#e3efff, #1a2d4c)" : "light-dark(#ffffff, #14171f)") border=(choice.voted ? "1px solid -exact-system-blue" : "1px solid -exact-separator") text-align="left"
+            row align-items="center" justify-content="space-between" gap=8
+              row align-items="center" gap=8 flex=1 min-width=0
+                image (choice.voted ? "symbol:select-fill" : "symbol:circle") aria-hidden=true font-size="0.941176rem" color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
+                text choice.text font="-exact-subheadline" class=Ink flex=1 min-width=0
+              // The count keeps its place before the first vote, so the first moves no text
+              text (message.pollTotalVotes > 0 ? `${choice.votes}` : "") font="-exact-caption1" font-weight=600 font-variant-numeric="tabular-nums" text-align="right" min-width="1.5rem" flex-shrink=0 color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
+            row height=4 border-radius=2 overflow="hidden" background-color="light-dark(#e5e8f0, #252936)"
+              box height=4 border-radius=2 width=`${votePercent(choice.votes, message.pollTotalVotes)}%` background-color=(choice.voted ? "-exact-system-blue" : "light-dark(#8fa4c8, #4d5f80)") -exact-layout-transition="-exact-spring(157.914, 25.1327, 1)"
 
 // Nova's answer, the same row from its first frame of thinking to the saved
 // message. The transcript owns the motion of the row as it grows.
@@ -634,6 +640,8 @@ component AgentMessageRow
     utcOffset: number
     reduced: bool
     arriving: bool
+    polls: Message[]
+    votePoll: action
     runs: StreamRun[]
     // Nova is still answering, and what it is doing when that is more than
     // thinking or writing (a step, such as making a poll)
@@ -650,6 +658,7 @@ component AgentMessageRow
     // the row where they tapped it
     disclosed: action
   state showThinking = false
+  derive header = match polls.at(0) { case some(p) => p, case none => message }
   derive isSpeaking = speakingId == message.id
   // A standalone card arrives in a single chunk. Keep the dots until
   // the card has a saved ID for its controls and can dismiss the keyboard.
@@ -669,13 +678,13 @@ component AgentMessageRow
   action copyAnswer
     copyCode(`answer:${message.id}`, message.body)
   view
-    column testId=`agent-row-${message.id}` position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=(message.stamped ? 0 : 4) padding-bottom=(message.endsRun and not message.last ? 10 : 6) box-sizing="border-box"
-      if message.stamped
+    column testId=`agent-row-${message.id}` position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=(header.stamped ? 0 : 4) padding-bottom=(message.endsRun and not message.last ? 10 : 6) box-sizing="border-box"
+      if header.stamped
         text testId=`stamp-${message.id}` class=Secondary text-align="center" font-size="0.647059rem" line-height="0.764706rem" margin-bottom=9
-          text stampDay(message.at, now, utcOffset) font-weight=600
-          text ` ${formatTime(message.at, utcOffset, "short")}`
-      if message.author != ""
-        text message.author testId=`author-${message.id}` class=Secondary font="-exact-caption1" margin-bottom=3 margin-left=13
+          text stampDay(header.at, now, utcOffset) font-weight=600
+          text ` ${formatTime(header.at, utcOffset, "short")}`
+      if header.author != ""
+        text header.author testId=`author-${message.id}` class=Secondary font="-exact-caption1" margin-bottom=3 margin-left=13
       if message.quoted != ""
         row justify-content="flex-start" margin-bottom=6
           text message.quoted class=AgentDetail border-left="2px solid -exact-separator" padding-left=8 max-width="85%" font-size="0.764706rem" line-clamp=2
@@ -710,6 +719,8 @@ component AgentMessageRow
               RichContent(messageId=(live ? "" : message.id), blocks=message.blocks, runs=runs, copyCode=copyCode, copied=copied, sendPrompt=sendPrompt, widgetUpdate=widgetUpdate)
             else
               text message.body testId=`incoming-text-bubble-${message.id}` font="-exact-body" class=Ink white-space="pre-wrap" overflow-wrap="break-word"
+        for poll in polls key=poll.id
+          PollCard(message=poll, votePoll=votePoll)
         column testId=`agent-footer-${message.id}` gap=6 flex-shrink=0 animation=(arriving and not live and not reduced and not standaloneCard ? "appear 150ms ease-out" : "none")
           row testId=(live ? "agent-live-status" : `agent-actions-${message.id}`) align-items="center" gap=6 height="1.75rem" flex-wrap="nowrap" flex-shrink=0
             if live and not hasAnswer

@@ -110,6 +110,24 @@ try {
   await typing(sam).waitFor({ timeout: 5000 });
   await alex.goBack();
   await typing(sam).waitFor({ state: 'detached', timeout: 5000 });
+  step('Nova keeps the live poll below the explanation, including after a vote');
+  await sam.goBack();
+  await sam.getByTestId('conversation-nova').click();
+  await sam.getByTestId('chip-poll').click();
+  const answer = sam.locator('[data-testid^="agent-row-sent-"]');
+  const card = answer.locator('[data-testid^="poll-card-"]');
+  await card.waitFor({ timeout: 10000 });
+  await answer.locator('[data-testid^="agent-actions-"]').waitFor();
+  const checkPoll = async () => {
+    const [text, poll, footer] = await answer.evaluate((row) =>
+      ['agent-body-', 'poll-card-', 'agent-footer-'].map((prefix) =>
+        row.querySelector(`[data-testid^="${prefix}"]`).getBoundingClientRect().toJSON()));
+    assert.ok(text.height > 0 && text.bottom <= poll.top && poll.bottom <= footer.top);
+  };
+  await checkPoll();
+  await card.getByText('Ridge Trail', { exact: true }).click();
+  await card.getByText('1 vote', { exact: true }).waitFor();
+  await checkPoll();
   console.log('ok: two people chatted through the backend');
 } finally {
   await browser?.close();

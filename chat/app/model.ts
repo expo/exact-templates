@@ -245,6 +245,7 @@ export interface AgentState {
   streamBody: string;
   /** The key Nova's answer will be saved under, which its live row takes from its first frame */
   streamKey: string;
+  streamRunId: string;
   streamBlocks: RichBlock[];
   streamRuns: StreamRun[];
   activeRunId: string;
@@ -272,7 +273,7 @@ export function emptyThread(id = ''): Thread {
 export function emptyAgentState(contact = ''): AgentState {
   return {
     contact, streaming: false, streamStatus: '', streamLabel: '', streamThinking: '', streamBody: '',
-    streamBlocks: [], streamRuns: [], streamKey: '',
+    streamBlocks: [], streamRuns: [], streamKey: '', streamRunId: '',
     activeRunId: '', activeStatus: '', triggerMessage: '',
     pendingStepId: '', pendingLabel: '',
     enabled: true, mode: 'mention', requireApproval: false, canAdd: false,

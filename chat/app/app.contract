@@ -30,6 +30,15 @@ routes nav launch=(leftOpen and selected != "" ? path("thread", selected) : "")
 // reaches its end: more than a screen holds
 fn inboxPage(): number = 50
 
+shape TranscriptRow
+  message: Message
+  polls: Message[]
+
+fn pairsWith(poll: Message, answer: Message): bool = poll.pollQuestion != "" and poll.agentRun != "" and poll.agentRun == answer.agentRun and answer.pollQuestion == ""
+
+// A search for either message should land on the same list row
+fn attachedReply(rows: TranscriptRow[], index: number): string = match rows.at(index + 1) { case some(next) => next.polls.length > 0 ? next.message.id : "", case none => "" }
+
 component ExactChat
   // The draft of `editing`, the conversation being written in; another's is
   // the one saved with it
@@ -254,7 +263,7 @@ component ExactChat
   derive answering = liveKey != "" and not loaded.map(m => m.id).includes(liveKey)
   derive streamShown = answering and atEnd and flying == ""
   derive streamRuns = streamShown and not viewport.prefersReducedMotion ? agentState.streamRuns : []
-  derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, author=(conversation.members.length > 0 ? "Nova" : ""), at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.activeRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
+  derive streamRow = streamShown ? [Message(id=liveKey, body=agentState.streamBody, mine=false, author=(conversation.members.length > 0 ? "Nova" : ""), at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun=agentState.streamRunId, blocks=agentState.streamBlocks, thinking=agentState.streamThinking, thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
   derive typingRow = typing and streamRow.length == 0 ? [Message(id="typing", body="", mine=false, author="", at=0, reply="", quoted="", stamped=false, endsRun=true, last=true, receipt="", readAt=0, agentRun="", blocks=[], thinking="", thinkingMs=0, model="", steps=[], followups=[], liked=false, pollQuestion="", pollClosed=false, pollMultiple=false, pollTotalVotes=0, pollChoices=[])] : []
   // While a send flies, what came after it waits until the flight ends, its
   // copy gone, so the flight lands on a row that holds still and the copy is
@@ -264,7 +273,10 @@ component ExactChat
   derive replyWaiting = answering or (flyingAt >= 0 and flyingAt < loaded.length - 1)
   derive visibleMessages = flyingAt < 0 ? loaded : loaded.slice(0, flyingAt + 1)
   derive transcript = visibleMessages.concat(streamRow).concat(typingRow)
-  derive rowsShown = awaitingHandoff and flying != "" ? transcript.filter(m => m.id != flying) : transcript
+  // A poll can sync after its explanation starts streaming. Keep the reply's
+  // row and put the poll inside it, without moving it past anyone else's turn.
+  derive grouped = transcript.map((m, i) => TranscriptRow(message=m, polls=(i > 0 and m.agentRun != "" ? transcript.slice(i - 1, i).filter(p => pairsWith(p, m)) : [])))
+  derive rowsShown = grouped.filter((row, i) => not (awaitingHandoff and row.message.id == flying) and (row.message.pollQuestion == "" or attachedReply(grouped, i) == ""))
   // A reply waiting behind a flight cannot move its landing point.
   // A typing indicator leaves the last message and its status in place.
   derive lastMessageId = atEnd and not streamShown ? match visibleMessages.at(-1) { case some(m) => m.id, case none => "" } : ""
@@ -348,8 +360,10 @@ component ExactChat
   // The message found shows in the middle of the transcript in the frame its
   // window lands in
   action revealFound
-    if loaded.map(m => m.id).includes(foundMessage)
-      scrollIntoView("transcript", foundMessage, block="center", behavior="instant")
+    let index = loaded.map(m => m.id).indexOf(foundMessage)
+    if index >= 0
+      let reply = attachedReply(grouped, index)
+      scrollIntoView("transcript", reply == "" ? foundMessage : reply, block="center", behavior="instant")
   task found when foundReady key=foundPress
     change(revealFound)
   action send
@@ -970,33 +984,33 @@ component ExactChat
                     // A row that leaves (a deleted message, the typing
                     // indicator) fades; on iOS it and the rows the removal moves
                     // ride to their places (LLP 1010 §6.12)
-                    for message in rowsShown key=message.id
-                      column id=`transcript-row-${message.id}` -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
-                        if message.id == "typing"
+                    for item in rowsShown key=item.message.id
+                      column id=`transcript-row-${item.message.id}` -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
+                        if item.message.id == "typing"
                           Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
-                        else if message.pollQuestion != ""
-                          AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
+                        else if item.message.pollQuestion != ""
+                          AgentPollRow(message=item.message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
                         // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
-                        else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, runs=(message.id == liveKey ? streamRuns : []), arriving=(message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
+                        else if (streamShown and item.message.id == liveKey) or item.message.blocks.length > 0 or item.message.thinking != "" or item.message.agentRun != ""
+                          AgentMessageRow(message=item.message, polls=item.polls, votePoll=votePoll, runs=(item.message.id == liveKey ? streamRuns : []), arriving=(item.message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and item.message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
-                          MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx)
+                          MessageRow(message=item.message, lastMessage=(item.message.id == lastMessageId), preceding=(item.message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == item.message.id), arriving=(item.message.id == arrivedId), holdsTail=(item.message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(item.message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx)
                 else
                   list id="transcript" testId="transcript" inert=(threadRoot != "") appearance="none" virtualized=true estimated-item-height=(min(48, bodySize * 1.193359 + 24)) scroll-start="end" scrollFollowEnd=following reachstart=older reachend=newer reach-margin="5000px 100%" keyboardDismissMode="interactive" -exact-keyboard-dismiss-padding=(composerFocused ? barContent + 15.6667 : 0) -exact-scroll-edge-effect-style="bottom soft" pan=drag panrelease=release touch-action=(choosing ? "pan-x pan-y" : "pan-left pan-y") overflow-x="hidden" flex=1 min-height=0 padding-top=15.667 padding-bottom=14 scroll-padding-top=15.667 scroll-padding-bottom=14
                     // A row that leaves (a deleted message, the typing
                     // indicator) fades; on iOS it and the rows the removal moves
                     // ride to their places (LLP 1010 §6.12)
-                    for message in rowsShown key=message.id
-                      column id=`transcript-row-${message.id}` -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
-                        if message.id == "typing"
+                    for item in rowsShown key=item.message.id
+                      column id=`transcript-row-${item.message.id}` -exact-exit-animation="fade 350ms cubic-bezier(0.2, 0.1, 0.1, 1) both"
+                        if item.message.id == "typing"
                           Typing(name=conversation.short, reduced=viewport.prefersReducedMotion)
-                        else if message.pollQuestion != ""
-                          AgentPollRow(message=message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
+                        else if item.message.pollQuestion != ""
+                          AgentPollRow(message=item.message, now=now, utcOffset=wall.utcOffset, votePoll=votePoll)
                         // Nova's answer, live or saved: one arm, so the row keeps its view as the answer is saved
-                        else if (streamShown and message.id == liveKey) or message.blocks.length > 0 or message.thinking != "" or message.agentRun != ""
-                          AgentMessageRow(message=message, runs=(message.id == liveKey ? streamRuns : []), arriving=(message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
+                        else if (streamShown and item.message.id == liveKey) or item.message.blocks.length > 0 or item.message.thinking != "" or item.message.agentRun != ""
+                          AgentMessageRow(message=item.message, polls=item.polls, votePoll=votePoll, runs=(item.message.id == liveKey ? streamRuns : []), arriving=(item.message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and item.message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
-                          MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx)
+                          MessageRow(message=item.message, lastMessage=(item.message.id == lastMessageId), preceding=(item.message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == item.message.id), arriving=(item.message.id == arrivedId), holdsTail=(item.message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(item.message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx)
               // Keep the transcript in place while the first page loads
               if not hasRecent and pending(recent)
                 column position="absolute" inset=0 align-items="center" justify-content="center" pointer-events="none"

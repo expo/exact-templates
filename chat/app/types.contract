@@ -249,6 +249,7 @@ shape AgentState
   // The key Nova's answer will be saved under, which its live row takes from
   // its first frame, so the saved message takes the same row
   streamKey: string
+  streamRunId: string
   streamBlocks: RichBlock[]
   streamRuns: StreamRun[]
   activeRunId: string

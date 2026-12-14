@@ -340,7 +340,7 @@ describe('the agent', () => {
       // Let the stream clear and the store sync before the transcript gets
       // the saved reply. The same row survives both events.
       const pending = await ask('loadAgentState', ['sam', 'nova', 0, 0, 'seed-1']);
-      expect([pending.streamKey, pending.streaming]).toEqual([reply.id, false]);
+      expect([pending.streamKey, pending.streamRunId, pending.streaming]).toEqual([reply.id, reply.agentRun, false]);
       const state = await ask('loadAgentState', ['sam', 'nova', 0, 0, reply.id]);
       expect(state.streamKey).toBe('');
       expect([state.streaming, state.activeRunId, state.activeStatus, state.mode]).toEqual([false, 'ask-1.run', 'completed', 'always']);

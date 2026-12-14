@@ -182,6 +182,7 @@ const sources: Sources = {
       streamThinking: draft?.thinking ?? '',
       streamBody: draft?.body ?? '',
       streamKey: entry?.messageKey ?? '',
+      streamRunId: entry?.key ?? '',
       streamBlocks: live.text?.blocks ?? [],
       streamRuns: live.text?.runs ?? [],
       activeRunId: active?._key ?? '',
