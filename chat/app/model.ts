@@ -1,3 +1,75 @@
+export interface RichItem {
+  id: string;
+  text: string;
+  checked: boolean;
+}
+
+export interface RichRow {
+  id: string;
+  key: string;
+  value: string;
+}
+
+/** One part of a card's line (`blocks.ts` says what each kind reads) */
+export interface UiLeaf {
+  id: string;
+  kind: string;
+  name: string;
+  text: string;
+  sub: string;
+  value: string;
+  delta: string;
+  tone: string;
+  style: string;
+  align: string;
+  status: string;
+  percent: number;
+  num: number;
+  min: number;
+  max: number;
+  step: number;
+  unit: string;
+  checked: boolean;
+  language: string;
+  template: string;
+  send: string;
+  ready: boolean;
+  copy: string;
+}
+
+export interface UiLine {
+  id: string;
+  leaves: UiLeaf[];
+}
+
+export interface PollChoiceInfo {
+  position: number;
+  text: string;
+  votes: number;
+  voted: boolean;
+}
+
+export interface RichBlock {
+  id: string;
+  kind: string;
+  language: string;
+  title: string;
+  tone: string;
+  text: string;
+  items: RichItem[];
+  rows: RichRow[];
+  lines: UiLine[];
+}
+
+export interface CatalogItem {
+  id: string;
+  domain: string;
+  title: string;
+  summary: string;
+  prompt: string;
+  primitives: string;
+}
+
 export interface Message {
   id: string;
   body: string;
