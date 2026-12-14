@@ -116,25 +116,28 @@ component Balloon
   derive endaH = rH * (0.6299341 + uH * 0.0015598)
   derive midpH = rH * (0.1726399 + uH * -0.0035798)
   derive midaH = rH * (0.3747661 + uH * -0.0019421)
-  derive topLeft = `M ${point(left, width, 0, eV)} C ${point(left, width, 0, c1V)} ${point(left, width, c2pV, c2aV)} ${point(left, width, endpV, endaV)} C ${point(left, width, midpV, midaV)} ${point(left, width, midaH, midpV)} ${point(left, width, endaH, endpH)} C ${point(left, width, c2aH, c2pH)} ${point(left, width, c1H, 0)} ${point(left, width, eH, 0)}`
-  derive topRight = `L ${point(left, width, width - eH, 0)} C ${point(left, width, width - c1H, 0)} ${point(left, width, width - c2aH, c2pH)} ${point(left, width, width - endaH, endpH)} C ${point(left, width, width - midaH, midpH)} ${point(left, width, width - midpH, midaV)} ${point(left, width, width - endpV, endaV)} C ${point(left, width, width - c2pV, c2aV)} ${point(left, width, width, c1V)} ${point(left, width, width, eV)} L ${point(left, width, width, height - eV)}`
-  derive tailCorner = `C ${point(left, width, width, height - kt * 15.80647)} ${point(left, width, width - kt * 1.42506, height - kt * 11.58438)} ${point(left, width, width - kt * 4.05681, height - kt * 8.13379)} C ${point(left, width, width - kt * 5.12321, height - kt * 6.73577)} ${point(left, width, width - kt * 6.35449, height - kt * 5.50354)} ${point(left, width, width - kt * 7.71498, height - kt * 4.45517)} C ${point(left, width, width - kt * 9.65380, height - kt * 2.94340)} ${point(left, width, width - kt * 10.49278, height - kt * 1.36616)} ${point(left, width, width - kt * 10.49278, height + kt * 0.40647)} C ${point(left, width, width - kt * 10.49278, height + kt * 1.59796)} ${point(left, width, width - kt * 10.28228, height + kt * 2.77536)} ${point(left, width, width - kt * 8.57108, height + kt * 5.02338)} C ${point(left, width, width - kt * 7.75023, height + kt * 6.10106)} ${point(left, width, width - kt * 8.57410, height + kt * 7.20089)} ${point(left, width, width - kt * 9.85725, height + kt * 6.71342)} C ${point(left, width, width - kt * 12.49605, height + kt * 5.71128)} ${point(left, width, width - kt * 15.50147, height + kt * 3.88728)} ${point(left, width, width - kt * 18.13424, height + kt * 1.94041)} C ${point(left, width, width - kt * 20.49305, height + kt * 0.19597)} ${point(left, width, width - kt * 21.12152, height + kt * 0.01972)} ${point(left, width, width - kt * 22.22841, height + kt * 0.01267)} L ${point(left, width, width - eH, height)}`
-  derive bottomLeft = `L ${point(left, width, eH, height)} C ${point(left, width, c1H, height)} ${point(left, width, c2aH, height - c2pH)} ${point(left, width, endaH, height - endpH)} C ${point(left, width, midaH, height - midpH)} ${point(left, width, midpH, height - midaV)} ${point(left, width, endpV, height - endaV)} C ${point(left, width, c2pV, height - c2aV)} ${point(left, width, 0, height - c1V)} ${point(left, width, 0, height - eV)}${measuredOdd ? ` L ${point(left, width, 0, height - eV)}` : ""} Z`
+  // A native balloon in the middle of a run may never need a path. Format
+  // only the curves the measured balloon draws.
+  derive holdForGrow = plain and tailGrowing and (width == 0 or measuredGen == deleteGen)
+  derive showTailCorner = tail and (not holdForGrow or tailMotion == "none")
+  derive roundCorner = width > 0 and not showTailCorner
+  derive topLeft = width > 0 ? `M ${point(left, width, 0, eV)} C ${point(left, width, 0, c1V)} ${point(left, width, c2pV, c2aV)} ${point(left, width, endpV, endaV)} C ${point(left, width, midpV, midaV)} ${point(left, width, midaH, midpV)} ${point(left, width, endaH, endpH)} C ${point(left, width, c2aH, c2pH)} ${point(left, width, c1H, 0)} ${point(left, width, eH, 0)}` : ""
+  derive topRight = width > 0 ? `L ${point(left, width, width - eH, 0)} C ${point(left, width, width - c1H, 0)} ${point(left, width, width - c2aH, c2pH)} ${point(left, width, width - endaH, endpH)} C ${point(left, width, width - midaH, midpH)} ${point(left, width, width - midpH, midaV)} ${point(left, width, width - endpV, endaV)} C ${point(left, width, width - c2pV, c2aV)} ${point(left, width, width, c1V)} ${point(left, width, width, eV)} L ${point(left, width, width, height - eV)}` : ""
+  derive tailCorner = width > 0 and showTailCorner ? `C ${point(left, width, width, height - kt * 15.80647)} ${point(left, width, width - kt * 1.42506, height - kt * 11.58438)} ${point(left, width, width - kt * 4.05681, height - kt * 8.13379)} C ${point(left, width, width - kt * 5.12321, height - kt * 6.73577)} ${point(left, width, width - kt * 6.35449, height - kt * 5.50354)} ${point(left, width, width - kt * 7.71498, height - kt * 4.45517)} C ${point(left, width, width - kt * 9.65380, height - kt * 2.94340)} ${point(left, width, width - kt * 10.49278, height - kt * 1.36616)} ${point(left, width, width - kt * 10.49278, height + kt * 0.40647)} C ${point(left, width, width - kt * 10.49278, height + kt * 1.59796)} ${point(left, width, width - kt * 10.28228, height + kt * 2.77536)} ${point(left, width, width - kt * 8.57108, height + kt * 5.02338)} C ${point(left, width, width - kt * 7.75023, height + kt * 6.10106)} ${point(left, width, width - kt * 8.57410, height + kt * 7.20089)} ${point(left, width, width - kt * 9.85725, height + kt * 6.71342)} C ${point(left, width, width - kt * 12.49605, height + kt * 5.71128)} ${point(left, width, width - kt * 15.50147, height + kt * 3.88728)} ${point(left, width, width - kt * 18.13424, height + kt * 1.94041)} C ${point(left, width, width - kt * 20.49305, height + kt * 0.19597)} ${point(left, width, width - kt * 21.12152, height + kt * 0.01972)} ${point(left, width, width - kt * 22.22841, height + kt * 0.01267)} L ${point(left, width, width - eH, height)}` : ""
+  derive bottomLeft = width > 0 ? `L ${point(left, width, eH, height)} C ${point(left, width, c1H, height)} ${point(left, width, c2aH, height - c2pH)} ${point(left, width, endaH, height - endpH)} C ${point(left, width, midaH, height - midpH)} ${point(left, width, midpH, height - midaV)} ${point(left, width, endpV, height - endaV)} C ${point(left, width, c2pV, height - c2aV)} ${point(left, width, 0, height - c1V)} ${point(left, width, 0, height - eV)}${measuredOdd ? ` L ${point(left, width, 0, height - eV)}` : ""} Z` : ""
   // The corner without the tail, drawn as the tail is, so the tail's
   // transition moves the one into the other: the tail's point and the curves
   // either side of it shrink to the middle of the tail's place on the corner
   // (where the corner's second curve ends), so the tail draws up into the
   // body about its own middle, and its underside folds onto the corner's last
   // curve, cut in two at its middle (de Casteljau)
-  derive cornerEnd = point(left, width, width - eH, height)
-  derive tailCentre = point(left, width, width - endaH, height - endpH)
-  derive held = `C ${tailCentre} ${tailCentre} ${tailCentre}`
-  derive lastA = `C ${point(left, width, width - (endaH + c2aH) / 2, height - (endpH + c2pH) / 2)} ${point(left, width, width - (endaH + 2 * c2aH + c1H) / 4, height - (endpH + 2 * c2pH) / 4)} ${point(left, width, width - (endaH + 3 * c2aH + 3 * c1H + eH) / 8, height - (endpH + 3 * c2pH) / 8)}`
-  derive lastB = `C ${point(left, width, width - (c2aH + 2 * c1H + eH) / 4, height - c2pH / 4)} ${point(left, width, width - (c1H + eH) / 2, height)} ${cornerEnd}`
-  derive roundAsTail = `C ${point(left, width, width, height - c1V)} ${point(left, width, width - c2pV, height - c2aV)} ${point(left, width, width - endpV, height - endaV)} C ${point(left, width, width - midpH, height - midaV)} ${point(left, width, width - midaH, height - midpH)} ${tailCentre} ${held} ${held} ${held} ${lastA} ${lastB} L ${cornerEnd}`
-  derive holdForGrow = plain and tailGrowing and (width == 0 or measuredGen == deleteGen)
-  derive showTailCorner = tail and (not holdForGrow or tailMotion == "none")
-  derive outline = `${topLeft} ${topRight} ${showTailCorner ? tailCorner : roundAsTail} ${bottomLeft}`
+  derive cornerEnd = roundCorner ? point(left, width, width - eH, height) : ""
+  derive tailCentre = roundCorner ? point(left, width, width - endaH, height - endpH) : ""
+  derive held = roundCorner ? `C ${tailCentre} ${tailCentre} ${tailCentre}` : ""
+  derive lastA = roundCorner ? `C ${point(left, width, width - (endaH + c2aH) / 2, height - (endpH + c2pH) / 2)} ${point(left, width, width - (endaH + 2 * c2aH + c1H) / 4, height - (endpH + 2 * c2pH) / 4)} ${point(left, width, width - (endaH + 3 * c2aH + 3 * c1H + eH) / 8, height - (endpH + 3 * c2pH) / 8)}` : ""
+  derive lastB = roundCorner ? `C ${point(left, width, width - (c2aH + 2 * c1H + eH) / 4, height - c2pH / 4)} ${point(left, width, width - (c1H + eH) / 2, height)} ${cornerEnd}` : ""
+  derive roundAsTail = roundCorner ? `C ${point(left, width, width, height - c1V)} ${point(left, width, width - c2pV, height - c2aV)} ${point(left, width, width - endpV, height - endaV)} C ${point(left, width, width - midpH, height - midaV)} ${point(left, width, width - midaH, height - midpH)} ${tailCentre} ${held} ${held} ${held} ${lastA} ${lastB} L ${cornerEnd}` : ""
+  derive outline = width > 0 ? `${topLeft} ${topRight} ${showTailCorner ? tailCorner : roundAsTail} ${bottomLeft}` : ""
   // Non-tailed native balloons that have never needed a tail render with native
   // continuous rounded corners and skip measurement and clip-path masks; on the
   // web (where dynamic `border-radius` does not get the static `superellipse`
@@ -211,11 +214,9 @@ component MessageRow
     tailGrowing: bool
   derive hasReceipt = message.id == receiptId
   derive tail = message.endsRun or holdsTail
-  // The receipt's room is its offset, its line and 1 point: 19.333 at the
-  // default text size. The last row's tail paints into the transcript's foot.
-  // The room follows the run, not a tail held while a send flies, so the
-  // rows move once, with the send.
-  derive room = hasReceipt ? 6.3333 + bodySize * 0.764706 : (message.endsRun and not message.last ? 6.65 : 0)
+  // At a run's end, add 6.65 points for the tail unless the receipt already
+  // leaves room for it. The last tail paints into the transcript's foot.
+  derive bottom = message.endsRun and not message.last ? (hasReceipt ? 8 : 14.65) : 2
   // Choosing begins and ends in 0.3 s on the default curve, as the platform's does
   derive chooseMotion = reduced ? "none" : "300ms ease-in-out"
   // The time column (`types.contract`): how much of it shows, its width, and
@@ -244,7 +245,7 @@ component MessageRow
     // a sent one stays; the row's receipt hides, and a tap anywhere on the
     // row chooses it (the platform's selection mode), the row's one element
     // for VoiceOver then
-    column testId=`row-${message.id}` position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=(message.stamped ? 0 : 2) padding-bottom=(message.endsRun and not message.last ? 8 : 2) box-sizing="border-box"
+    column testId=`row-${message.id}` position="relative" padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=(message.stamped ? 0 : 2) padding-bottom=bottom box-sizing="border-box"
       // The day bold and the time regular: "Today 9:41 AM", "Monday 6:12 PM".
       // A sent row's comes in where it is as its balloon flies there.
       if message.stamped
@@ -269,11 +270,9 @@ component MessageRow
           // order, its time after it in words, drawn nowhere (WCAG technique C7)
           if platform == "web"
             text formatTime(message.at, utcOffset, "short") position="absolute" width=1 height=1 overflow="hidden" clip-path="inset(50%)" white-space="nowrap" pointer-events="none"
-        column position="absolute" top=0 bottom=0 right=timeTrailing() width=column justify-content="center" pointer-events="none" aria-hidden=true opacity=(shown * shown) translate=`${timeOffset(shown, column)}px 0px` -exact-translate-velocity=(released ? timeVelocity : none) transition=(dragging or reduced ? "none" : "translate -exact-spring(322.27, 35.9, 1), opacity 220ms ease-out")
-          text formatTime(message.at, utcOffset, "short") id=`time-text-${message.id}` testId=`time-${message.id}` class=Secondary font-size="0.647059rem" line-height="0.764706rem" text-align="right" white-space="nowrap" font-variant-numeric="tabular-nums"
-      column height=room flex-shrink=0 pointer-events="none" opacity=(choosing ? 0 : 1)
-        if message.mine and hasReceipt
-          text (message.receipt == "Read" and message.readAt > 0 ? `Read ${formatDay(message.readAt, now, utcOffset, "list")}` : (message.receipt != "" ? message.receipt : "Delivered")) testId=`receipt-${message.id}` class=Secondary align-self="flex-end" font-size="0.647059rem" line-height="0.764706rem" font-weight=600 margin-top=5.3333 margin-right=19.667 translate=`${0 - balloonTravel(travel, true, column)}px 0px` -exact-translate-velocity=(released ? sentVelocity : none) transition=release animation=(hasReceipt and message.receipt == "" and now - message.at < 1900 and not reduced ? "receipt 610ms cubic-bezier(0.25, 1, 0.5, 1) 100ms backwards" : "none") -exact-exit-animation="fade 100ms ease-out both"
+        text formatTime(message.at, utcOffset, "short") id=`time-text-${message.id}` testId=`time-${message.id}` class=Secondary font-size="0.647059rem" line-height="0.764706rem" text-align="right" white-space="nowrap" font-variant-numeric="tabular-nums" position="absolute" top="50%" right=timeTrailing() width=column pointer-events="none" aria-hidden=true opacity=(shown * shown) translate=`${timeOffset(shown, column)}px -50%` -exact-translate-velocity=(released ? timeVelocity : none) transition=(dragging or reduced ? "none" : "translate -exact-spring(322.27, 35.9, 1), opacity 220ms ease-out")
+      if message.mine and hasReceipt
+        text (message.receipt == "Read" and message.readAt > 0 ? `Read ${formatDay(message.readAt, now, utcOffset, "list")}` : (message.receipt != "" ? message.receipt : "Delivered")) testId=`receipt-${message.id}` class=Secondary align-self="flex-end" font-size="0.647059rem" line-height="0.764706rem" font-weight=600 pointer-events="none" opacity=(choosing ? 0 : 1) margin-top=5.3333 margin-bottom=1 margin-right=19.667 translate=`${0 - balloonTravel(travel, true, column)}px 0px` -exact-translate-velocity=(released ? sentVelocity : none) transition=release animation=(hasReceipt and message.receipt == "" and now - message.at < 1900 and not reduced ? "receipt 610ms cubic-bezier(0.25, 1, 0.5, 1) 100ms backwards" : "none") -exact-exit-animation="fade 100ms ease-out both"
       if choosing
         row position="absolute" top=0 bottom=0 left="calc(11px + var(--route-safe-left))" align-items="center" pointer-events="none" animation=(reduced ? "none" : "markIn 300ms ease-in-out both") -exact-exit-animation="markOut 300ms ease-in-out both" aria-hidden=true
           image (chosen ? "symbol:select-fill" : "symbol:circle") font-size=22 testId=`mark-${message.id}` color=(chosen ? "-exact-system-blue" : "-exact-tertiary-label") -exact-symbol-rendering="palette" -exact-symbol-palette=(chosen ? "#ffffff -exact-system-blue" : "-exact-tertiary-label")
