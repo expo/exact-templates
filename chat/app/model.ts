@@ -79,6 +79,8 @@ export interface Message {
   id: string;
   body: string;
   mine: boolean;
+  /** The name above the first incoming bubble in a group run */
+  author: string;
   at: number;
   /** The id of the message whose thread it replies in, the thread's first message; empty for none */
   reply: string;
@@ -117,7 +119,9 @@ export interface Message {
 }
 
 /** A message as the server holds it, read for one person: where its run ends and its stamp are derived when it is shown (`present`). */
-export type SavedMessage = Omit<Message, 'stamped' | 'endsRun' | 'last' | 'quoted'> & {
+export type SavedMessage = Omit<Message, 'stamped' | 'endsRun' | 'last' | 'quoted' | 'author'> & {
+  sender?: string;
+  author?: string;
   /** Its place in its conversation, which windows and read markers count by */
   ordinal: number;
   /** The text of the first message of the thread it replies in */
@@ -414,10 +418,9 @@ export function matched(body: string, query: string): { before: string; match: s
 /** Messages `from` to `to` (exclusive) as the view reads them, each stamped, quoting and ending its run as its neighbours say, those outside the range included. */
 export function present(messages: SavedMessage[], from = 0, to = messages.length): Message[] {
   const stamped = (index: number): boolean => index === 0 || messages[index]!.at - messages[index - 1]!.at >= stampGap;
-  // A run ends where the balloon below is from the other side or under a stamp: a balloon keeps its tail unless one from its side lies right below it
   const endsRun = (index: number): boolean => {
     const next = messages[index + 1];
-    return next === undefined || next.mine !== messages[index]!.mine || stamped(index + 1);
+    return next === undefined || next.mine !== messages[index]!.mine || next.sender !== messages[index]!.sender || stamped(index + 1);
   };
   // Quote the message a reply answers unless the row above is in its thread, as its first message or another reply
   const quotes = (index: number): boolean => {
@@ -429,6 +432,7 @@ export function present(messages: SavedMessage[], from = 0, to = messages.length
     const index = from + offset;
     return {
       id, body, mine, at, reply, receipt, readAt,
+      author: !mine && (index === 0 || endsRun(index - 1)) ? messages[index]!.author ?? '' : '',
       quoted: quotes(index) ? quoted ?? '' : '',
       agentRun: agentRun ?? '',
       blocks: blocks ?? [],

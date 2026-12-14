@@ -803,6 +803,8 @@ function historyOf(session: Session, room: string): RoomHistory {
 function messagesOf(session: Session, room: string, history: RoomHistory, rows: MessageRow[]): SavedMessage[] {
   const { read } = session.api;
   const accounts = session.members.get(room)?.accounts ?? [];
+  const group = read.chats(room)[0]?.kind === 'group';
+  const authors = group ? new Map(read.profiles().map((profile): [string, string] => [profile._key, profile.name])) : undefined;
   const { polls } = history;
   // The agent is not a member, but keeps receipts where its runs read
   const others = read.memberStates(room).filter((state): boolean => state._key !== session.me && (accounts.includes(state._key) || state._key === AGENT));
@@ -827,6 +829,8 @@ function messagesOf(session: Session, room: string, history: RoomHistory, rows: 
       }));
     return {
       id: row._key, ordinal: row.ordinal, body: poll?.question ?? textOf(session, row), mine, at: row.at,
+      sender: row.sender,
+      author: authors && !mine && row.kind !== 'event' ? authors.get(row.sender) ?? (row.sender === AGENT ? 'Nova' : 'Group member') : '',
       reply: row.thread ?? '', quoted: row.thread ? bodies?.get(row.thread) ?? '' : '',
       receipt: mine ? (readers.length > 0 ? 'Read' : delivered ? 'Delivered' : '') : '',
       readAt: mine ? Math.max(0, ...readers.map((state): number => state.seen_at ?? 0)) : 0,
@@ -913,8 +917,8 @@ async function acknowledgeDeliveries(session: Session): Promise<void> {
 
 /** Sends a text: it mentions the members whose handles it names, and asks the agent when it names `@nova` */
 function send(session: Session, room: string, key: string, body: string, replyKey: string, askAgent: boolean): Promise<ActionOutcome> {
-  const handles = new Set([...body.matchAll(/@([a-z0-9_]+)/giu)].map((found): string => found[1]!.toLowerCase()));
-  const mentions = (session.members.get(room)?.accounts ?? []).filter((account): boolean => account !== AGENT && handles.has(contactName(session, account).toLowerCase()));
+  const handles = new Set([...body.matchAll(/(?:^|[\s([{"“])@([a-z0-9_]+)(?![\p{L}\p{N}_@])/giu)].map((found): string => found[1]!.toLowerCase()));
+  const mentions = (session.members.get(room)?.accounts ?? []).filter((account): boolean => account !== session.me && account !== AGENT && handles.has(contactName(session, account).toLowerCase()));
   return session.api.ops.send(room, {
     key, body, formatting: null, replyTo: replyKey === '' ? null : replyKey, thread: replyKey === '' ? null : replyKey,
     mentions: mentions.length > 0 ? mentions : null, askAgent: askAgent || handles.has('nova'), hasLink: /https?:\/\//iu.test(body),

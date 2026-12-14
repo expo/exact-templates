@@ -51,6 +51,11 @@ describe('runs and stamps', () => {
     expect(rows.map((row) => [row.endsRun, row.stamped, row.last])).toEqual([[false, true, false], [true, false, false], [true, false, false], [false, true, false], [true, false, true]]);
   });
 
+  test('a new group speaker gets a name and the previous balloon gets its tail', (): void => {
+    const rows = present(['alex', 'alex', 'priya', 'priya'].map((sender, i): SavedMessage => ({ ...at(i, false), sender, author: sender })));
+    expect(rows.map((row): [string, boolean] => [row.author, row.endsRun])).toEqual([['alex', false], ['', true], ['priya', false], ['', true]]);
+  });
+
   test('a range of messages reads its neighbours outside it', () => {
     const rows = present([at(0, true), at(1, true), at(2, true)], 1, 2);
     expect(rows.map((row) => [row.id, row.stamped, row.endsRun, row.last])).toEqual([['m1', false, false, false]]);

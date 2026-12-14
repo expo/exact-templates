@@ -133,6 +133,17 @@ describe('a transcript', () => {
 });
 
 describe('sending', () => {
+  test('a group names each speaker and sends only room members as mentions', async (): Promise<void> => {
+    const { ask } = await launch();
+    const timeline: Window = await ask('loadTranscript', ['sam', 'weekend', '', '', '', 0]);
+    expect(timeline.rows.map((m): string => m.author)).toEqual(['Priya Shah', 'Alex Morgan', '', 'Priya Shah']);
+    const body = 'Hi @Priya, @priya! @jordan @sam person@alex.example';
+    expect(await ask('command', ['sam', 'send', 'weekend', body, '', 'seed-1', 1, 'hi'])).toEqual({ id: 'hi', error: '' });
+    const alex = await dev.api('alex', createTypedApi);
+    await alex.client.sync();
+    expect(alex.read.messages('weekend').find(m => m._key === 'hi')?.mentions).toEqual(['priya']);
+  });
+
   test('a send is saved under its key, Delivered once the other person\'s app has it, and Read once they have read it', async () => {
     const { ask } = await launch();
     expect(await ask('command', ['sam', 'send', 'alex', 'On my way', '', '', 1, 'sent-1'])).toEqual({ id: 'sent-1', error: '' });
