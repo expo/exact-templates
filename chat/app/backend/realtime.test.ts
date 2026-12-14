@@ -1,8 +1,5 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { startVoice, voiceConversation } from '../assets/voice.js';
 import { parseFormatting } from '../formatting';
 import { orThrow } from './generated';
@@ -14,13 +11,11 @@ const harness = useDev();
 test('a paired device negotiates audio and saves only transcripts and validated cards in its own chat', async (): Promise<void> => {
   const [sam] = await people(harness, 'sam');
   orThrow(await sam!.ops.openAgentChat({ rootId: 'nova-sam' }));
-  using directory = mkdtempDisposableSync(join(tmpdir(), 'chat-call-'));
-  const apiKeyFile = join(directory.path, 'test');
-  writeFileSync(apiKeyFile, 'fixture');
   const proof = 'a'.repeat(64);
   const requests: FormData[] = [];
+  const logged: string[] = [];
   const handle = voiceServer({
-    apiKeyFile, device: createHash('sha256').update(proof).digest('hex').slice(0, 32), ops: harness.service.ops,
+    apiKey: async (): Promise<string> => 'fixture', device: createHash('sha256').update(proof).digest('hex').slice(0, 32), ops: harness.service.ops, log: (line: string): number => logged.push(line),
     async request(_url: string, init: { body: FormData }): Promise<Response> {
       requests.push(init.body);
       return new Response('v=0\r\nm=audio 1');
@@ -35,6 +30,8 @@ test('a paired device negotiates audio and saves only transcripts and validated 
   }
   const sdp = 'v=0\r\nm=audio 9';
   expect((await post('call', { sdp }, 'b'.repeat(64))).status).toBe(403);
+  expect((await post('call', { sdp }, 'b'.repeat(64))).status).toBe(403);
+  expect(logged).toEqual([expect.stringContaining('CHAT_VOICE_DEVICE=' + createHash('sha256').update('b'.repeat(64)).digest('hex').slice(0, 32))]);
   expect((await post('call', { sdp, persona: 'alex' })).status).toBe(403);
   expect((await post('call', { sdp: sdp + '\r\nm=video 9' })).status).toBe(400);
   expect(requests).toHaveLength(0);

@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { ServiceClient, SnapbackClient } from '@expo/snapback6';
 import { COMPILED_MANIFEST, createServiceApi, createTypedApi } from './generated.ts';
 import { startMockOpenAI } from './mock-openai/server.mjs';
-import { voiceServer } from './realtime.mjs';
+import { voiceKey, voiceServer } from './realtime.mjs';
 import { seed } from './seed.mjs';
 import { startAgent } from './workers/agent.mjs';
 import { startNotify } from './workers/notify.mjs';
@@ -77,7 +77,7 @@ if (!(await service.queryFn('messageText', { partition: 'root:chats:sam-alex', k
 }
 
 const voice = voiceServer({
-  apiKeyFile: process.env.CHAT_VOICE_KEY_FILE,
+  apiKey: voiceKey({ file: process.env.CHAT_VOICE_KEY_FILE, keychain: process.env.CHAT_VOICE_KEYCHAIN }),
   device: process.env.CHAT_VOICE_DEVICE,
   persona: process.env.CHAT_VOICE_PERSONA,
   model: process.env.CHAT_VOICE_MODEL,

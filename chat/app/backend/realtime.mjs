@@ -1,7 +1,9 @@
 // A paired development device exchanges an SDP offer here. The microphone
 // and speaker tracks run directly between WebRTC and OpenAI.
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { lineGame } from './arcade.mjs';
 import { preview } from './studio/design.mjs';
 import { buildFormattingPayload, parseRichBlocks, toPlainText } from './workers/lib/rich.mjs';
@@ -24,24 +26,30 @@ const tools = [
   },
 ];
 
-export function voiceServer({ apiKeyFile, device, persona = 'sam', model = 'gpt-realtime-2.1', ops, request = fetch }) {
-  const configured = !!apiKeyFile && /^[a-f0-9]{32}$/.test(device ?? '');
+export function voiceServer({ apiKey, device, persona = 'sam', model = 'gpt-realtime-2.1', ops, request = fetch, log = console.log }) {
   let session;
+  let asked = '';
   let connecting = false;
   const reply = (status, body = {}) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
   return async (req) => {
     if (req.method === 'GET' && new URL(req.url).pathname === '/voice/available') {
-      return reply(200, { available: !!apiKeyFile });
+      return reply(200, { available: !!apiKey });
     }
-    if (!configured) {
-      return reply(apiKeyFile ? 403 : 503);
+    if (!apiKey) {
+      return reply(503);
     }
     const path = new URL(req.url).pathname;
     if (req.method !== 'POST' || req.headers.get('origin') || req.headers.get('content-type') !== 'application/json') {
       return reply(403);
     }
     const token = req.headers.get('authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    if (!token || createHash('sha256').update(token).digest('hex').slice(0, 32) !== device) {
+    const fingerprint = token ? createHash('sha256').update(token).digest('hex').slice(0, 32) : '';
+    if (!fingerprint || fingerprint !== device) {
+      // Log a refused device's fingerprint, once in a row, so it can be paired from the log
+      if (fingerprint && fingerprint !== asked) {
+        asked = fingerprint;
+        log(`Voice: device ${fingerprint} asked to talk. Restart with CHAT_VOICE_DEVICE=${fingerprint} to pair it.`);
+      }
       return reply(403);
     }
     const size = Number(req.headers.get('content-length'));
@@ -76,7 +84,7 @@ export function voiceServer({ apiKeyFile, device, persona = 'sam', model = 'gpt-
             output: { voice: 'marin' },
           },
         }));
-        const key = (await readFile(apiKeyFile, 'utf8')).trim();
+        const key = await apiKey();
         const answer = await request('https://api.openai.com/v1/realtime/calls', {
           method: 'POST', body: form, redirect: 'error', signal: AbortSignal.timeout(15000),
           headers: { authorization: 'Bearer ' + key },
@@ -110,6 +118,18 @@ export function voiceServer({ apiKeyFile, device, persona = 'sam', model = 'gpt-
       return reply(422);
     }
   };
+}
+
+// Read the Realtime key as each call starts: from a file, or from the Mac's
+// login keychain item that `keychain` names by its service. Neither: no voice
+export function voiceKey({ file, keychain }) {
+  if (file) {
+    return async () => (await readFile(file, 'utf8')).trim();
+  }
+  if (keychain) {
+    // Time out instead of waiting on a keychain prompt that nobody sees
+    return async () => (await promisify(execFile)('security', ['find-generic-password', '-s', keychain, '-w'], { timeout: 10000 })).stdout.trim();
+  }
 }
 
 async function message(data, persona) {
