@@ -53,6 +53,7 @@ export interface PollChoiceInfo {
 }
 
 export interface RichBlock {
+  design: string;
   board: Board;
   id: string;
   kind: string;

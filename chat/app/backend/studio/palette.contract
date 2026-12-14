@@ -1,0 +1,22 @@
+component App
+  state r = 218
+  state g = 72
+  state b = 134
+  derive ink = `rgb(${r},${g},${b})`
+  action red(v: number)
+    r = v
+  action green(v: number)
+    g = v
+  action blue(v: number)
+    b = v
+  view
+    column gap=8
+      text "Studio ink" font-size=22 font-weight=700
+      box height=110 border-radius=18 background-color=ink
+      text ink
+      text `Red · ${r}`
+      input type="range" min=0 max=255 step=1 value=r input=red aria-label="Red"
+      text `Green · ${g}`
+      input type="range" min=0 max=255 step=1 value=g input=green aria-label="Green"
+      text `Blue · ${b}`
+      input type="range" min=0 max=255 step=1 value=b input=blue aria-label="Blue"

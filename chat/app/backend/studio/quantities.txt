@@ -1,0 +1,17 @@
+Generate an Exact Contract calculator. Write only the code beginning with component App. Match this syntax exactly. Create one state, one action and one labeled range input for EVERY requested input. Use a different name for each input. Replace the example formula with the correct formula. Use each input. The view updates automatically.
+component App
+  state a = 4
+  state b = 12
+  derive total = a * b
+  action setA(value: number)
+    a = value
+  action setB(value: number)
+    b = value
+  view
+    column gap=10
+      text "Bundles" font-size=22 font-weight=700
+      text `${total} items` font-size=28 user-select="text"
+      text `Packs · ${a}`
+      input type="range" min=1 max=50 step=1 value=a input=setA aria-label="Packs"
+      text `Items per pack · ${b}`
+      input type="range" min=1 max=50 step=1 value=b input=setB aria-label="Items per pack"

@@ -12,11 +12,13 @@ import { gameCard, gamePrompt, lineGame } from '../arcade.mjs';
 import { chatPreview, wantsChatPreview } from '../chat-preview.mjs';
 import { button, card as uiCard, choice, matchCatalogExample, meter, metric, number } from '../mock-openai/catalog.mjs';
 import { composeToolReply, planToolCall } from '../mock-openai/planner.mjs';
+import { recordDesign } from '../studio/feedback.mjs';
+import { designRequest, generateDesign } from '../studio/design.mjs';
 
 const RESULTS = 'Tool execution results:\n';
 const TOO_BUSY = 'The model on this Mac is busy. Try sending your message again in a moment.';
 
-export function startAppleModel({ port = 4412, generate } = {}) {
+export function startAppleModel({ port = 4412, generate, feedbackDir } = {}) {
   const directory = generate ? undefined : mkdtempDisposableSync(join(tmpdir(), 'chat-apple-'));
   if (directory) {
     try {
@@ -34,6 +36,7 @@ export function startAppleModel({ port = 4412, generate } = {}) {
       return;
     }
     let turn;
+    let prompt;
     try {
       const chunks = [];
       let size = 0;
@@ -45,7 +48,10 @@ export function startAppleModel({ port = 4412, generate } = {}) {
         }
         chunks.push(chunk);
       }
-      turn = prepare(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      turn = prepare(data);
+      const last = data.messages.at(-1).content;
+      prompt = last.startsWith(RESULTS) ? '' : promptOf(last);
     } catch {
       response.writeHead(400).end('Expected a Chat request with a user message.');
       return;
@@ -57,26 +63,47 @@ export function startAppleModel({ port = 4412, generate } = {}) {
     const controller = new AbortController();
     response.once('close', () => controller.abort());
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-    const emit = delta => response.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`);
+    let answer = '';
+    let failed = false;
+    let requested = Boolean(turn.design);
+    const rejected = [];
+    const emit = delta => {
+      answer += delta.content ?? '';
+      response.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`);
+    };
     if (turn.call) {
       emit({ tool_calls: [{ index: 0, function: { name: turn.call.name, arguments: JSON.stringify(turn.call.arguments) } }] });
     } else if (turn.content) {
       emit({ content: turn.content });
     } else if (active.size >= 2) {
+      failed = true;
       emit({ content: TOO_BUSY });
     } else {
       active.add(controller);
       const timer = setTimeout(() => controller.abort(), 40_000);
       let started = false;
       try {
-        await generate(turn, controller.signal, content => {
+        let design = turn.design;
+        if (!design) {
+          await generate(turn, controller.signal, content => {
+            if (content?.design) {
+              design = turn.prompt;
+            } else if (!controller.signal.aborted) {
+              const text = typeof content === 'string' ? content : renderCard(JSON.parse(content.card), turn);
+              emit({ content: text });
+              started = true;
+            }
+          });
+        }
+        if (design && !controller.signal.aborted) {
+          requested = true;
+          const content = await generateDesign(design, generate, controller.signal, (source, problem) => rejected.push({ source, problem }));
           if (!controller.signal.aborted) {
-            const text = typeof content === 'string' ? content : renderCard(JSON.parse(content.card), turn);
-            emit({ content: text });
-            started = true;
+            emit({ content });
           }
-        });
+        }
       } catch {
+        failed = true;
         if (!response.destroyed) {
           const message = controller.signal.aborted ? TOO_BUSY : 'The model on this Mac couldn’t finish the reply. Try a shorter or differently worded message.';
           emit({ content: started ? `\n\n${message}` : message });
@@ -85,6 +112,9 @@ export function startAppleModel({ port = 4412, generate } = {}) {
         clearTimeout(timer);
         active.delete(controller);
       }
+    }
+    if (!turn.call) {
+      recordDesign(feedbackDir, { prompt, model: 'apple-foundation', response: answer, requested, failed: failed || controller.signal.aborted, rejected });
     }
     if (!response.destroyed) {
       response.end('data: [DONE]\n\n');
@@ -112,6 +142,10 @@ export function startAppleModel({ port = 4412, generate } = {}) {
   });
 }
 
+function promptOf(content) {
+  return content.replace(/^[^:\n]{1,32}:\s+/, '').replace(/^@nova\b[:,]?\s*/i, '').trim();
+}
+
 // The worker prefixes each user's message with their name. It sends tool
 // results as a separate, unprefixed message after execution or refusal.
 function prepare({ messages, model, tools = [] }) {
@@ -123,7 +157,7 @@ function prepare({ messages, model, tools = [] }) {
     return { content: composeToolReply(JSON.parse(last.content.slice(RESULTS.length))) };
   }
   const speaker = /^([^:\n]{1,32}):\s+/.exec(last.content);
-  const prompt = last.content.slice(speaker?.[0].length ?? 0).replace(/^@nova\b[:,]?\s*/i, '').trim();
+  const prompt = promptOf(last.content);
   const example = matchCatalogExample(prompt, { exactOnly: true });
   if (example && !/^(?:make a )?poll:/i.test(example.prompt)) {
     return { content: example.build(speaker?.[1] ?? 'there') };
@@ -149,6 +183,14 @@ function prepare({ messages, model, tools = [] }) {
     .replace(/\[model:[^\]]+\]/g, '');
   const short = model === 'mock-gpt-5-mini' || /\[voice\]/i.test(prompt);
   const selected = prompt.startsWith('How can I do these tasks? ');
+  const design = designRequest(prompt, messages);
+  if (design) {
+    return { design };
+  }
+  // Outside an edit the readable summary is enough. The source can use
+  // most of the on-device model's context on its own.
+  messages = messages.map(message => message.role === 'assistant' && typeof message.content === 'string'
+    ? { ...message, content: message.content.split('\n```ui\n')[0] } : message);
   if (wantsChatPreview(prompt)) {
     return {
       instructions: 'Design a working two-person chat preview. Match the requested names, topic, language and color. Write a short opening exchange between the two people, like real text messages. Use a concrete plan or question and a natural reply. Omit labels, instructions, features and checklists.',
@@ -296,9 +338,6 @@ function renderCard(card, turn) {
     }
     return uiCard('Ask Nova', 'neutral', lines);
   }
-  if (card.size) {
-    return lineGame('', card);
-  }
   if (card.question) {
     const answers = card.alternatives.map(value => choice('answer', clean(value, 72)));
     answers.splice(crypto.getRandomValues(new Uint8Array(1))[0] % (answers.length + 1), 0,
@@ -387,7 +426,7 @@ function compileModel(directory) {
 }
 
 if (import.meta.main) {
-  const model = await startAppleModel();
+  const model = await startAppleModel({ feedbackDir: join(import.meta.dirname, '..') });
   console.log(`Chat’s on-device model is listening at ${model.v1Url}`);
   await new Promise(resolve => {
     process.once('SIGINT', resolve);

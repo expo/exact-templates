@@ -246,6 +246,10 @@ export function applyCardState(blocks: RichBlock[], message: string, cards: Map<
     if (b.kind !== 'card') {
       return b;
     }
+    if (b.design) {
+      const saved = cards.get(`design:${message}:${b.id}`);
+      return saved === undefined ? b : { ...b, design: JSON.stringify({ source: b.lines[0]!.leaves[0]!.copy, state: saved }) };
+    }
     if (b.text === 'board') {
       const saved = cards.get(`board:${message}:${b.id}`);
       return saved === undefined ? b : { ...b, board: playBoard(b.lines[0]!.leaves[0]!.sub, saved) };
@@ -319,6 +323,9 @@ export function blocksText(blocks: RichBlock[]): string {
 function readCard(raw: Record<string, unknown>, id: string): RichBlock {
   const card = raw.card !== null && typeof raw.card === 'object' ? raw.card as Record<string, unknown> : raw;
   let parts = 0;
+  if (typeof card.program === 'string' && card.program.trim() && card.program.length <= 4000) {
+    return readCard({ title: card.title, lines: [[{ kind: 'text', name: 'novaDesign', text: 'Interactive design', copy: card.program }]] }, id);
+  }
   const lines: UiLine[] = [];
   for (const line of Array.isArray(card.lines) ? card.lines.slice(0, limits.lines) : []) {
     const at = `${id}.${lines.length}`;
@@ -340,6 +347,10 @@ function readCard(raw: Record<string, unknown>, id: string): RichBlock {
       && first.value.trim() && second.value.trim() && first.value !== second.value && first.text && second.text) {
     const rows = [first, second].map((part, i): RichRow => ({ id: i ? 'b1' : 'a0', key: part.value, value: part.text }));
     return block(id, 'card', { text: 'chat', title: text(card.title, 60) || 'Chat', tone: cardTones.has(tone) ? tone : 'info', lines, rows });
+  }
+  if (lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'text' && first.name === 'novaDesign' && first.copy) {
+    const design = JSON.stringify({ source: first.copy, state: '{}' });
+    return block(id, 'card', { text: 'design', title: text(card.title, 60) || 'Interactive', design, lines });
   }
   if (lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'text' && first.name === 'novaBoard') {
     const board = playBoard(first.sub);
@@ -499,7 +510,7 @@ function partText(part: UiLeaf): string {
 }
 
 function block(id: string, kind: string, fields: Partial<RichBlock>): RichBlock {
-  return { id, kind, board: emptyBoard, language: '', title: '', tone: '', text: '', items: [], rows: [], lines: [], ...fields };
+  return { id, kind, design: '', board: emptyBoard, language: '', title: '', tone: '', text: '', items: [], rows: [], lines: [], ...fields };
 }
 
 function leaf(id: string, kind: string): UiLeaf {

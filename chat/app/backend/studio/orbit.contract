@@ -1,0 +1,18 @@
+component App
+  state distance = 86
+  state radius = 12
+  action move(v: number)
+    distance = v
+  action resize(v: number)
+    radius = v
+  view
+    column gap=8
+      text "Orbit" font-size=22 font-weight=700
+      svg width="100%" viewBox="0 0 300 160" background-color="#131736" border-radius=18
+        circle cx=150 cy=80 r=17 fill="#ffba43"
+        ellipse cx=150 cy=80 rx=distance ry=(distance / 2) stroke="#646888" fill="none"
+        circle cx=(150 + distance) cy=80 r=radius fill="#68c9ff"
+      text `Distance · ${distance}`
+      input type="range" min=40 max=120 step=1 value=distance input=move aria-label="Distance"
+      text `Size · ${radius}`
+      input type="range" min=3 max=20 step=1 value=radius input=resize aria-label="Size"

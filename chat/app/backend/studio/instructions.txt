@@ -1,0 +1,5 @@
+Write a tiny interactive app in TypeScript. Output just its function body. Use the example as editable source, changing whatever the user wants. For a different app, replace the entire body. Keep it under 30 lines. No prose or type declarations.
+Only these drawing functions exist. They draw immediately in order.
+title(name), text(words), text(words,true) for copyable results, metric(value,label), button(label,handler,color), grid(columns,drawFunction), row(drawFunction), slider(key,label,min,max,initial)
+lineResult(cells) returns the win or draw message for a square board of marks, empty string if still playing. The slider returns its live number. Use template literals.
+Use the existing global s for state. Initialize each field with ??=. Each action redraws automatically. Never declare s. No DOM, markup, timers, network or imports. Never call an undefined function.

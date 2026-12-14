@@ -1,0 +1,24 @@
+component App
+  state a = 0
+  state b = 0
+  action red
+    a = a + 1
+  action blue
+    b = b + 1
+  action reset
+    a = 0
+    b = 0
+  view
+    column gap=10
+      text "Match day" font-size=22 font-weight=700
+      row gap=8
+        button appearance="none" press=red flex=1 background-color="#dc3344"
+          column gap=4
+            text "Red"
+            text `${a}` font-size=34
+        button appearance="none" press=blue flex=1 background-color="#1757cc"
+          column gap=4
+            text "Blue"
+            text `${b}` font-size=34
+      button press=reset
+        text "Reset"

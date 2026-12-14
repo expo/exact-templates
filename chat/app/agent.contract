@@ -100,6 +100,44 @@ style AgentSecondaryBtn
 style CardSurface
   border-radius=12 background-color="light-dark(#ffffff, #171920)" border="1px solid -exact-separator"
 
+// The app owns the frame, its size and the reader's save slot. A design
+// cannot choose a chat action or write another card's state.
+component Design
+  inject
+    savingCard: bool
+  props
+    block: RichBlock
+    messageId: string
+    widgetUpdate: action
+  state height = 210
+  state revision = 0
+  state edited = false
+  derive key = `design:${messageId}:${block.id}`
+  derive target = `${key}:${revision}`
+  action restart
+    edited = true
+    widgetUpdate(key, "{}")
+    revision = revision + 1
+  action report(value: string)
+    if value == "ready"
+      postMessage(`open:${block.design}`, target)
+    else if value.startsWith("height:")
+      let h = match parseNumber(value.slice(7)) { case some(n) => n, case none => 210 }
+      height = h > 520 ? 520 : (h < 50 ? 50 : h)
+    else if value.startsWith("state:{") and value.length <= 3506
+      edited = true
+      widgetUpdate(key, value.slice(6))
+  view
+    column testId="nova-design" aria-busy=(edited and savingCard) gap=8 min-width=0
+      row align-items="center" gap=6
+        text block.title font="-exact-headline" class=Ink min-width=0 flex=1
+        if messageId != ""
+          button appearance="none" press=restart testId="design-reset" -exact-hit-slop="10px 4px"
+            text "Reset" font="-exact-footnote" color="-exact-system-blue"
+      if messageId != ""
+        for version in [revision] key=version
+          iframe src="assets/nova.html" id=target sandbox="allow-scripts" message=report width="100%" height=height testId="design-view" aria-label=block.title
+
 // A move writes the reader's own card state. The local rules supply the
 // opponent's reply in the same update, without another message to Nova.
 component LineGame
@@ -335,6 +373,8 @@ component RichContent
                 text block.title font="-exact-footnote" font-weight=600 class=Ink
               if block.text != ""
                 text block.text font="-exact-footnote" class=AgentDetail white-space="pre-wrap" overflow-wrap="break-word"
+        else if block.kind == "card" and block.design != ""
+          Design(block=block, messageId=messageId, widgetUpdate=widgetUpdate)
         else if block.kind == "card" and block.text == "board"
           LineGame(block=block, messageId=messageId, widgetUpdate=widgetUpdate)
         else if block.kind == "card" and block.text == "chat"

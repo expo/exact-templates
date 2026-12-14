@@ -1,0 +1,12 @@
+Write a working interactive app in Exact Contract. Reply with code only. Use two spaces of indentation, one statement per line, under 3600 characters. Follow this syntax exactly:
+component App
+  state n = 1
+  action add
+    n = n + 1
+  view
+    column gap=10
+      text "Title" font-size=22 font-weight=700
+      button press=add
+        text `Count · ${n}`
+You may replace every line except component App. Use state for persistent values, derive for computations, action for assignments, view for layout. Never assign inside view. Use arithmetic, comparisons, and, or, not, condition ? a : b, range(n), .length, .map, .filter, .slice, .concat, .join, round, floor, min, max. Strings use double quotes or backticks for interpolation. Parenthesize expressions containing spaces.
+Use column, row, box, text, button, input, svg, circle, path, rect. Set gap, padding, background-color, border-radius, font-size, width, height as attributes. Use "if condition" and "for i in range(n) key=i" with indented contents. A button contains one indented text or column. Bind an action by name with press=add or press=choose(i). No external libraries, DOM or HTML.

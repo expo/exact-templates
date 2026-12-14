@@ -1,0 +1,56 @@
+import scores from './scores.contract' with { type: 'text' };
+import color from './palette.contract' with { type: 'text' };
+import shapes from './orbit.contract' with { type: 'text' };
+
+// These examples are ordinary editable programs in the same language as a
+// blank design. Pass just one to the small model to avoid mixing examples.
+const tiles = `title("Color garden");
+s.cells ??= Array(16).fill(0);
+const palette=["#dee7f5","#ed522c","#a94bcc","#246aff"];
+grid(4,()=>{
+  for(let i=0;i<16;i++){
+    button(" ",()=>{s.cells[i]=(s.cells[i]+1)%palette.length},palette[s.cells[i]]);
+  }
+});`;
+
+const marks = `title("Three in a row");
+const size=3;
+s.cells ??= Array(size*size).fill("");
+s.turn ??= 0;
+const symbols=["X","O"];
+const result=lineResult(s.cells);
+grid(size,()=>{
+  for(let i=0;i<s.cells.length;i++){
+    button(s.cells[i]||" ",()=>{if(!result&&!s.cells[i])s.cells[i]=symbols[s.turn++%2]},"#126ae2");
+  }
+});
+text(result||symbols[s.turn%2]+" to play");`;
+
+const quantity = `title("Scale a recipe");
+const guests=slider("guests","Guests",1,12,4);
+metric(guests*80,"Grams of rice");
+s.extra ??= false;
+button(s.extra?"No extra portion":"Add one portion",()=>{s.extra=!s.extra});
+text("Total: "+((guests+(s.extra?1:0))*80)+" g");`;
+
+export function starter(prompt) {
+  if (/from scratch|no templates?|without (?:a )?templates?/i.test(prompt)) {
+    return '';
+  }
+  if (/tic[ -]?tac[ -]?toe|noughts and crosses/i.test(prompt)) {
+    return marks;
+  }
+  if (/\b(?:scores?|scoreboard|teams?|points?|tally|counters?)\b/i.test(prompt)) {
+    return scores;
+  }
+  if (/\b(?:pixels?|grid|tiles?|draw(?:ing)? pad|squares?|dots?)\b/i.test(prompt)) {
+    return tiles;
+  }
+  if (/\b(?:colou?rs?|rgb|swatch|palette|hue|blend)\b/i.test(prompt)) {
+    return color;
+  }
+  if (/\b(?:svg|space|planets?|sun|shapes?|circles?|radius|visualization|orbits?|graphic|drawing|visual|illustration|diagram)\b/i.test(prompt)) {
+    return shapes;
+  }
+  return /\b(?:recipe|guest|serving|portions?|food|kitchen)\b/i.test(prompt) ? quantity : '';
+}

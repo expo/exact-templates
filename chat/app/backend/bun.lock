@@ -6,6 +6,8 @@
       "name": "chat-backend",
       "dependencies": {
         "@expo/snapback6": "file:.snapback6/checkout/packages/snapback6",
+        "@jitl/quickjs-singlefile-mjs-release-sync": "0.32.0",
+        "quickjs-emscripten-core": "0.32.0",
       },
     },
   },
@@ -13,6 +15,12 @@
     "@expo/snapback6": ["@expo/snapback6@file:.snapback6/checkout/packages/snapback6", { "devDependencies": { "typescript": "^5.8.3" }, "optionalDependencies": { "@expo/snapback6-darwin-arm64": "0.2.5", "@expo/snapback6-darwin-x64": "0.2.5", "@expo/snapback6-linux-arm64-gnu": "0.2.5", "@expo/snapback6-linux-arm64-musl": "0.2.5", "@expo/snapback6-linux-x64-gnu": "0.2.5", "@expo/snapback6-linux-x64-musl": "0.2.5", "@expo/snapback6-win32-x64": "0.2.5" }, "peerDependencies": { "react": ">=18.0.0" }, "optionalPeers": ["react"], "bin": { "snapback6": "bin/snapback6.js" } }],
 
     "@expo/snapback6-darwin-arm64": ["@expo/snapback6-darwin-arm64@0.2.5", "", { "os": "darwin", "cpu": "arm64" }, "sha512-zT+O0mxdyW8G7Ksh3iNiLUY7mYuBBd7BlYe+LDo+jRxQ3DVtkeptCwaZhoHaXrmWpsIB/bdL5OlLopcQC8fNiQ=="],
+
+    "@jitl/quickjs-ffi-types": ["@jitl/quickjs-ffi-types@0.32.0", "", {}, "sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg=="],
+
+    "@jitl/quickjs-singlefile-mjs-release-sync": ["@jitl/quickjs-singlefile-mjs-release-sync@0.32.0", "", { "dependencies": { "@jitl/quickjs-ffi-types": "0.32.0" } }, "sha512-h9g2Dri6WxKNjX6a1+sFAafOVxj1n5YIA1GAzMoSdIqK1M8cG07tz3GxKVC3Gbdutz14uQ3oc3Q2lll8otInhA=="],
+
+    "quickjs-emscripten-core": ["quickjs-emscripten-core@0.32.0", "", { "dependencies": { "@jitl/quickjs-ffi-types": "0.32.0" } }, "sha512-QFnPfjFey8EqknSrSxe1hZrf1/8z7/6s1QzGOmKo6++02r7QRRX7ZoyNaZh7JuVjWsVW87KnQrbZqnHkOAzUyg=="],
 
     "typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
   }
