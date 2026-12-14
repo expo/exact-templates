@@ -187,6 +187,8 @@ const sources: Sources = {
     const paused = runs.find((run): boolean => run.status === 'awaiting_approval');
     const waiting = paused && read.agentSteps(room).find((step): boolean =>
       step.run === paused._key && step.kind === 'approval' && step.status === 'waiting');
+    const call = read.voiceCalls(room).filter((row): boolean => row.started_by === session.me)
+      .sort((a, b): number => b.started_at - a.started_at)[0];
     return {
       contact,
       streaming: current !== undefined,
@@ -208,6 +210,10 @@ const sources: Sources = {
       requireApproval: config?.require_approval ?? false,
       canAdd: config === undefined && read.chats(room)[0]?.kind === 'group',
       memory,
+      callKey: call?._key ?? '',
+      callStatus: call?.status ?? '',
+      callAnswer: call?.answer ?? '',
+      callError: call?.error ?? '',
     };
   },
 
@@ -359,6 +365,17 @@ async function perform([persona, operation, contact, body, reply, replyKey, at, 
         case 'cancelAgent':
           settle(await ops.cancelAgentRun(room, { run: body }), 'stop Nova');
           return { id: body, error: '' };
+        case 'callNova':
+          settle(await ops.callNova(room, { key, offer: body }), 'call Nova');
+          return { id: key, error: '' };
+        case 'endCall': {
+          // A call the server already ended needs nothing more
+          const ended = await ops.endNovaCall(room, { key });
+          if (ended.code !== 'ENDED' && ended.code !== 'NOT_FOUND') {
+            settle(ended, 'end the call');
+          }
+          return { id: key, error: '' };
+        }
         case 'configureAgent': {
           const asked = JSON.parse(body) as { enabled?: boolean; mode?: 'mention' | 'always' | 'off'; instructions?: string | null; requireApproval?: boolean };
           settle(await ops.configureAgent(room, { enabled: asked.enabled ?? true, mode: asked.mode ?? 'mention', instructions: asked.instructions ?? null, requireApproval: asked.requireApproval ?? false }), 'change Nova\'s settings');

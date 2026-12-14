@@ -263,6 +263,13 @@ shape AgentState
   // A group Nova is not in yet, which its options can add Nova to
   canAdd: bool
   memory: AgentMemoryInfo[]
+  // The person's latest voice call with Nova: its key, `connecting`, `live`,
+  // `ended` or `failed`, OpenAI's answer to the device's offer while live,
+  // and why it ended
+  callKey: string
+  callStatus: string
+  callAnswer: string
+  callError: string
 
 // A message chosen to share, its text kept as it is chosen
 shape ChosenMessage

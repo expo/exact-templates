@@ -28,6 +28,7 @@ export const app = defineSchema({
     ReactionKind: defineEnum(['love', 'like', 'dislike', 'laugh', 'emphasize', 'question', 'emoji']),
     AgentMode: defineEnum(['mention', 'always', 'off']),
     RunStatus: defineEnum(['queued', 'thinking', 'tool_use', 'awaiting_approval', 'responding', 'completed', 'cancelled', 'failed']),
+    VoiceCallStatus: defineEnum(['connecting', 'live', 'ended', 'failed']),
     StepKind: defineEnum(['thought', 'tool_call', 'tool_result', 'approval', 'citation']),
     StepStatus: defineEnum(['running', 'waiting', 'approved', 'denied', 'succeeded', 'failed']),
   },
@@ -207,6 +208,19 @@ export const app = defineSchema({
             send_at: f.int({ required: true }),
           },
         }),
+        // Live voice calls with Nova in its conversation, under the key the caller's app gave each. The app's WebRTC
+        // offer waits here for the voice worker, which writes OpenAI's answer; both go when the call ends
+        voiceCalls: collection({
+          fields: {
+            started_by: f.account({ required: true }),
+            status: f.enum('VoiceCallStatus', { required: true }),
+            offer: f.text({ maxChars: 20000 }),
+            answer: f.text({ maxChars: 20000 }),
+            error: f.text({ maxChars: 400 }),
+            started_at: f.int({ required: true, default: 'nowMs' }),
+            ended_at: f.int({ min: 0 }),
+          },
+        }),
       },
     }),
 
@@ -267,6 +281,13 @@ export const app = defineSchema({
       readsGroups: ['chats'],
       params: { key: 'Text' },
       plan: { collection: 'messages', keyParam: 'key', single: true, selectFields: ['sender', 'body', 'mentions'] },
+    }),
+    // A voice call's offer and caller, which the voice worker sends to OpenAI
+    voiceCall: defineQuery({
+      audience: 'Service',
+      readsGroups: ['chats'],
+      params: { key: 'Text' },
+      plan: { collection: 'voiceCalls', keyParam: 'key', single: true, selectFields: ['started_by', 'status', 'offer'] },
     }),
     // A run's status, which the agent checks while it streams to stop when someone cancels
     runStatus: defineQuery({
@@ -953,6 +974,64 @@ app.op('attachPreview', { partitions: 1, caller: 'ServiceOnly', params: { key: '
   .writes((w, { params }) => [w.set('message', { link: params.preview })])
   .build();
 
+// Voice --------------------------------------------------------------------------------------------------------------------
+//
+// A call's audio runs between the caller's device and OpenAI. Snapback carries only its setup: the app's WebRTC offer
+// and OpenAI's answer. The voice worker (`workers/voice.mjs`) holds the API key, joins each call from the server to
+// write its transcript, and ends it.
+
+// Calls Nova in the caller's own Nova conversation with the app's WebRTC offer, under the key the app gave the call
+app.op('callNova', { partitions: 1, caller: 'Readers', params: { key: 'Text', offer: 'Text' } })
+  .reads((r, p) => [r.row('call', { collection: 'voiceCalls', key: p.key, mustBeAbsent: 'KEY_TAKEN' })])
+  .guards((ex, { actor, params }) => [
+    [ex.eq(ex.partitionRootId(0), ex.concat('nova-', actor)), 'NOT_YOUR_AGENT_CHAT'],
+    [ex.between(ex.charLen(params.offer), 1, 20000), 'OFFER_SIZE'],
+  ])
+  .writes((w, { params, actor, nowMs }) => [w.put('call', { started_by: actor, status: 'connecting', offer: params.offer, started_at: nowMs })])
+  .effects((ef, { params, ex }) => [
+    ef.emit('voice.call', { dedupeKey: ex.concat(ex.partitionRootId(0), '/', params.key), payload: { chat: ex.partitionRootId(0), key: params.key } }),
+  ])
+  .build();
+
+// Hangs up the caller's own call: it ends here at once, and the voice worker ends it at OpenAI
+app.op('endNovaCall', { partitions: 1, caller: 'Readers', params: { key: 'Text' } })
+  .reads((r, p) => [r.row('call', { collection: 'voiceCalls', key: p.key, mustExist: 'NOT_FOUND' })])
+  .guards((ex, { actor, rows }) => [
+    [ex.eq(rows.call.started_by, actor), 'NOT_YOUR_CALL'],
+    [ex.ne(rows.call.status, ex.enum('VoiceCallStatus', 'ended')), 'ENDED'],
+    [ex.ne(rows.call.status, ex.enum('VoiceCallStatus', 'failed')), 'ENDED'],
+  ])
+  .writes((w, { nowMs }) => [w.set('call', { status: 'ended', offer: null, answer: null, ended_at: nowMs })])
+  .effects((ef, { params, ex }) => [
+    ef.emit('voice.end', { dedupeKey: ex.concat(ex.partitionRootId(0), '/', params.key, '/end'), payload: { chat: ex.partitionRootId(0), key: params.key } }),
+  ])
+  .build();
+
+// OpenAI's answer to a connecting call
+app.op('voiceAnswered', { partitions: 1, caller: 'ServiceOnly', params: { key: 'Text', answer: 'Text' } })
+  .reads((r, p) => [r.row('call', { collection: 'voiceCalls', key: p.key, mustExist: 'NOT_FOUND' })])
+  .guards((ex, { rows }) => [[ex.eq(rows.call.status, ex.enum('VoiceCallStatus', 'connecting')), 'NOT_CONNECTING']])
+  .writes((w, { params }) => [w.set('call', { status: 'live', answer: params.answer, offer: null })])
+  .build();
+
+// A call that ended, or never connected, with the reason a person reads
+app.op('voiceEnded', { partitions: 1, caller: 'ServiceOnly', params: { key: 'Text', failed: 'Bool', error: 'Text?' } })
+  .reads((r, p) => [r.row('call', { collection: 'voiceCalls', key: p.key, mustExist: 'NOT_FOUND' })])
+  .guards((ex, { rows }) => [
+    [ex.ne(rows.call.status, ex.enum('VoiceCallStatus', 'ended')), 'ENDED'],
+    [ex.ne(rows.call.status, ex.enum('VoiceCallStatus', 'failed')), 'ENDED'],
+  ])
+  .writes((w, { params, ex, nowMs }) => [
+    w.set('call', {
+      status: ex.if(params.failed, ex.enum('VoiceCallStatus', 'failed'), ex.enum('VoiceCallStatus', 'ended')),
+      error: params.error,
+      offer: null,
+      answer: null,
+      ended_at: nowMs,
+    }),
+  ])
+  .build();
+
 // Effects ----------------------------------------------------------------------------------------------------------------
 //
 // Each effect's payload names its conversation (`chat`) and the keys its worker's ops take, so the worker calls
@@ -975,6 +1054,19 @@ app.effectContract('chat.unfurl', {
   callbacks: ['attachPreview'],
   description: 'workers/unfurl.mjs fetches a link\'s preview and attaches it',
 });
+// A call's offer goes to OpenAI again only while the call is still connecting
+app.effectContract('voice.call', {
+  callbacks: ['voiceAnswered', 'voiceEnded'],
+  idempotentCallbacks: false,
+  maxAttempts: 2,
+  leaseMs: 10_000,
+  description: 'workers/voice.mjs sends the offer to OpenAI, answers with its answer and joins the call to write its transcript',
+});
+app.effectContract('voice.end', {
+  callbacks: ['voiceEnded'],
+  leaseMs: 5_000,
+  description: 'workers/voice.mjs hangs up a call',
+});
 app.effectContract('chat.notify', {
   fireAndForget: true,
   description: 'workers/notify.mjs notifies the conversation\'s other members',
@@ -991,6 +1083,10 @@ app.suppressAudit({ code: 'SB6-A027', target: 'awaitApproval', reason: 'adds the
 // `schema.test.ts` drives these with what the simulator cannot make up: a room named for the caller, a step that
 // waits for a person, and a held message's delay
 app.expectUnreachableInSim('openAgentChat', 'its room id must be nova-<caller>; schema.test.ts covers it');
+app.expectUnreachableInSim('callNova', 'its conversation must be nova-<caller>; schema.test.ts covers it');
+for (const op of ['endNovaCall', 'voiceAnswered', 'voiceEnded']) {
+  app.expectUnreachableInSim(op, 'needs a call, which only callNova starts; schema.test.ts covers it');
+}
 app.expectUnreachableInSim('decideAgentStep', 'needs a step the agent left waiting for approval; schema.test.ts covers it');
 app.expectUnreachableInSim('agentSchedule', 'its effect comes due only after a delay of at least a second; schema.test.ts covers it');
 app.expectUnreachableInSim('sendScheduled', 'comes due only after its delay of at least a second; schema.test.ts covers it');

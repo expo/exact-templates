@@ -1,17 +1,17 @@
 #if os(iOS)
-import CryptoKit
-import Security
 import UIKit
 import WebKit
 
 // The peer lives in a private web view. A generated interface never shares
-// its script environment, device credential, or microphone permission.
+// its script environment or microphone permission. The app sends the peer's
+// offer through its own server, which answers with OpenAI's answer (`answer`):
+// the API key never reaches the device, and audio runs directly to OpenAI.
 final class LiveVoice: ExactNativeInstance {
     private let call: VoiceCall
     override var view: UIView { call.web }
 
     init(props: [String: String], events: ExactNativeEvents) {
-        call = VoiceCall(persona: props["persona"] ?? "", events: events)
+        call = VoiceCall(events: events)
         super.init(events: events)
         call.start()
     }
@@ -22,20 +22,19 @@ final class LiveVoice: ExactNativeInstance {
 
 private final class VoiceCall: NSObject, WKScriptMessageHandlerWithReply, WKUIDelegate, WKNavigationDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     let web: WKWebView
-    private let persona: String
     private let events: ExactNativeEvents
-    private var session = ""
+    // The script's wait for the answer to its offer
+    private var answering: ((Any?, String?) -> Void)?
+    private var offered = false
     private var muted = false
     private var camera = ""
     private var revision = ""
     private var ended = false
     private var ready = false
     private var cameraOffered = false
-    private let http = URLSession(configuration: .ephemeral)
     private let origin = URL(string: "https://voice.invalid/")!
 
-    init(persona: String, events: ExactNativeEvents) {
-        self.persona = persona
+    init(events: ExactNativeEvents) {
         self.events = events
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -65,6 +64,10 @@ private final class VoiceCall: NSObject, WKScriptMessageHandlerWithReply, WKUIDe
 
     func update(_ props: [String: String]) {
         guard !ended else { return }
+        if let answer = props["answer"], !answer.isEmpty, let reply = answering {
+            answering = nil
+            reply(answer, nil)
+        }
         let mute = props["silenced"] == "yes"
         if mute != muted {
             muted = mute
@@ -90,7 +93,8 @@ private final class VoiceCall: NSObject, WKScriptMessageHandlerWithReply, WKUIDe
         web.evaluateJavaScript("window.voice?.end()")
         web.setMicrophoneCaptureState(.none)
         web.stopLoading()
-        http.finishTasksAndInvalidate()
+        answering?(nil, "Closed")
+        answering = nil
     }
 
     @objc private func background() { fail("ended") }
@@ -119,72 +123,13 @@ private final class VoiceCall: NSObject, WKScriptMessageHandlerWithReply, WKUIDe
             events.message(state)
             return
         }
-        Task { @MainActor in
-            do {
-                if let offer = body["offer"] as? String, session.isEmpty {
-                    let response = try await post("call", ["sdp": offer])
-                    guard let id = response["session"] as? String, let answer = response["sdp"] as? String, !ended else {
-                        throw URLError(.badServerResponse)
-                    }
-                    session = id
-                    replyHandler(answer, nil)
-                } else if let item = body["item"] as? [String: Any], !session.isEmpty {
-                    _ = try await post("item", item)
-                    replyHandler(true, nil)
-                } else {
-                    replyHandler(nil, "Unsupported event")
-                }
-            } catch {
-                replyHandler(nil, "Voice request failed")
-            }
+        if let offer = body["offer"] as? String, !offered {
+            offered = true
+            answering = replyHandler
+            events.message("offer:" + offer)
+        } else {
+            replyHandler(nil, "Unsupported event")
         }
-    }
-
-    // Only the bundled app can choose where the proof of pairing goes.
-    private func post(_ path: String, _ fields: [String: Any]) async throws -> [String: Any] {
-        struct Receipt: Decodable { let backendOrigin: URL }
-        let url = Bundle.main.bundleURL.appendingPathComponent("typescript/app.module.json")
-        let base = try JSONDecoder().decode(Receipt.self, from: Data(contentsOf: url)).backendOrigin
-        guard base.scheme == "https" || base.host == "127.0.0.1" else { throw URLError(.badURL) }
-        let proof = try Self.credential()
-        var request = URLRequest(url: base.appendingPathComponent("voice/" + path))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 20
-        request.setValue("Bearer " + proof, forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body = fields
-        body["persona"] = persona
-        body["session"] = session
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await http.data(for: request)
-        guard let status = (response as? HTTPURLResponse)?.statusCode, status == 200 else {
-            if (response as? HTTPURLResponse)?.statusCode == 403 {
-                let fingerprint = SHA256.hash(data: Data(proof.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
-                fail("pair:" + fingerprint)
-            }
-            throw URLError(.badServerResponse)
-        }
-        return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-    }
-
-    private static func credential() throws -> String {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "Chat.LiveVoice",
-                                    kSecAttrAccount as String: "device"]
-        var found: CFTypeRef?
-        let result = SecItemCopyMatching(query.merging([kSecReturnData as String: true]) { _, value in value } as CFDictionary, &found)
-        if let data = found as? Data, result == errSecSuccess {
-            return String(decoding: data, as: UTF8.self)
-        }
-        guard result == errSecItemNotFound else { throw URLError(.userAuthenticationRequired) }
-        var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw URLError(.unknown) }
-        let proof = bytes.map { String(format: "%02x", $0) }.joined()
-        var record = query
-        record[kSecValueData as String] = Data(proof.utf8)
-        record[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        guard SecItemAdd(record as CFDictionary, nil) == errSecSuccess else { throw URLError(.userAuthenticationRequired) }
-        return proof
     }
 
     // Only a tap on the app's camera control reaches the picker. UIKit

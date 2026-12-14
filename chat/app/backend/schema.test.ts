@@ -438,6 +438,40 @@ async function codeOf(api: Api, op: Op, partition: unknown): Promise<string | un
   return outcome.accepted ? 'ACCEPTED' : outcome.code;
 }
 
+describe('voice calls', () => {
+  test('a person calls Nova only in their own conversation, and the voice worker answers and ends the call, which leaves no offer or answer', async () => {
+    const [sam, alex] = await people(harness, 'sam', 'alex');
+    orThrow(await sam.ops.openAgentChat({ rootId: 'nova-sam' }));
+    await chat(harness, 'room', 'group', 'sam', 'alex');
+    const offer = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
+    expect((await sam.tryOps.callNova('room', { key: 'c0', offer })).code).toBe('NOT_YOUR_AGENT_CHAT');
+    expect((await alex.tryOps.callNova('nova-sam', { key: 'c0', offer })).ok).toBe(false);
+    expect((await sam.tryOps.callNova('nova-sam', { key: 'c0', offer: 'x'.repeat(20001) })).code).toBe('OFFER_SIZE');
+    orThrow(await sam.ops.callNova('nova-sam', { key: 'c1', offer }));
+    expect((await sam.tryOps.callNova('nova-sam', { key: 'c1', offer })).code).toBe('KEY_TAKEN');
+    expect(await effects(EFFECTS.VOICE_CALL)).toEqual([{ chat: 'nova-sam', key: 'c1' }]);
+    expect((await harness.service.queries.voiceCall({ partition: partitions.chats('nova-sam'), key: 'c1' })).data?.row).toMatchObject({ started_by: 'sam', status: 'connecting', offer });
+
+    orThrow(await harness.service.ops.voiceAnswered('nova-sam', { key: 'c1', answer: 'v=0' }));
+    expect((await harness.service.ops.voiceAnswered('nova-sam', { key: 'c1', answer: 'v=0' })).code).toBe('NOT_CONNECTING');
+    await synced(sam, 'nova-sam');
+    expect(sam.read.voiceCalls('nova-sam').map(c => [c._key, c.status, c.offer ?? null, c.answer])).toEqual([['c1', 'live', null, 'v=0']]);
+
+    orThrow(await sam.ops.endNovaCall('nova-sam', { key: 'c1' }));
+    expect((await sam.tryOps.endNovaCall('nova-sam', { key: 'c1' })).code).toBe('ENDED');
+    expect(await effects(EFFECTS.VOICE_END)).toEqual([{ chat: 'nova-sam', key: 'c1' }]);
+    expect((await harness.service.ops.voiceEnded('nova-sam', { key: 'c1', failed: false, error: null })).code).toBe('ENDED');
+    await synced(sam, 'nova-sam');
+    expect(sam.read.voiceCalls('nova-sam').map(c => [c.status, c.offer ?? null, c.answer ?? null, c.ended_at! > 0])).toEqual([['ended', null, null, true]]);
+
+    orThrow(await sam.ops.callNova('nova-sam', { key: 'c2', offer }));
+    orThrow(await harness.service.ops.voiceEnded('nova-sam', { key: 'c2', failed: true, error: 'OpenAI is busy.' }));
+    expect((await harness.service.ops.voiceAnswered('nova-sam', { key: 'c2', answer: 'v=0' })).code).toBe('NOT_CONNECTING');
+    await synced(sam, 'nova-sam');
+    expect(sam.read.voiceCalls('nova-sam').filter(c => c._key === 'c2').map(c => [c.status, c.error, c.offer ?? null])).toEqual([['failed', 'OpenAI is busy.', null]]);
+  });
+});
+
 // The payloads of the effects of a type the server holds, in the order they were emitted
 async function effects(type: string): Promise<unknown[]> {
   return (await harness.dev.service.listEffects({ opTags: [type], state: 'all' })).map(e => e.payload);

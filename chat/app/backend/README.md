@@ -64,13 +64,20 @@ After a text answer, the Mac model can suggest one action toward an unfinished g
 
 Live Voice is optional. Without a Realtime key, Voice uses the device’s speech recognizer. Hands-Free takes turns with Nova and works with the local Mac model.
 
-The iOS app connects to [OpenAI Realtime over WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=realtime). The development server authorizes one device for one demo persona. A production service needs authenticated accounts, usage limits and device revocation.
+The iOS app connects to [OpenAI Realtime over WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=realtime). Snapback carries only the call’s setup. A signed-in person calls Nova with `callNova` in their own Nova conversation, which holds the device’s offer. The voice worker (`workers/voice.mjs`) sends the offer to OpenAI with the API key and writes OpenAI’s answer to the call’s row in `voiceCalls`. Microphone and speaker audio then travels directly between the device and OpenAI. The API key never leaves the server.
 
-1. Start the development server with `CHAT_VOICE_KEYCHAIN` set to the service of a login keychain item that holds the API key, or with `CHAT_VOICE_KEY_FILE` pointing to a private file outside the project. The server reads the key as each call starts. To add the keychain item, run `security add-generic-password -s OPENAI_API_KEY -a "$USER" -l "OpenAI API Key" -w` and paste the key at the prompt. Use HTTPS for the app’s backend origin on a phone. The server defaults to the Sam persona and `gpt-realtime-2.1`. Set `CHAT_VOICE_PERSONA` and `CHAT_VOICE_MODEL` on the server to change them.
-2. Open Nova’s conversation on the iPhone, tap the waveform and choose **Start**. The first attempt displays the device’s public fingerprint, and the server logs it. The private pairing credential stays in the iOS Keychain.
-3. Set `CHAT_VOICE_DEVICE` to that fingerprint on the server, restart it and tap **Retry**. Remove the fingerprint and restart the server to prevent new calls from that device.
+The worker also joins each call from the server ([server-side controls](https://developers.openai.com/api/docs/guides/realtime-server-controls)). It saves both sides’ words and Nova’s cards in the caller’s Nova conversation in the order they were said, and it answers Nova’s tools. It never writes audio or photos. OpenAI’s [data controls](https://developers.openai.com/api/docs/guides/your-data) apply to the provider.
 
-Microphone and speaker audio travels directly between the device and OpenAI. Chat saves completed transcripts and cards in the paired persona’s Nova conversation. The server exchanges connection descriptions and never writes audio or photos. OpenAI’s [data controls](https://developers.openai.com/api/docs/guides/your-data) apply to the provider.
+The worker enforces limits for each person and for the server:
+
+- One call at a time per person.
+- At most 30 calls a day per person, with 5 seconds between calls.
+- At most 3 calls at once on the server.
+- Each call ends after 15 minutes.
+
+The worker also hangs up a call whose session someone else changes. When the worker starts, it hangs up any call a previous worker left live (`data/voice-calls.json`). `LIMITS` in `workers/voice.mjs` holds these numbers. The daily count restarts with the worker. A production service would keep it in its store.
+
+To turn on live voice, start the development server with `CHAT_VOICE_KEYCHAIN` set to the service of a login keychain item that holds the API key. Alternatively, set `CHAT_VOICE_KEY_FILE` to a private file outside the project. The worker reads the key as each call starts. To add the keychain item, run `security add-generic-password -s OPENAI_API_KEY -a "$USER" -l "OpenAI API Key" -w` and paste the key at the prompt. The worker uses `gpt-realtime-2.1`; set `CHAT_VOICE_MODEL` to change it. Use HTTPS for the app’s backend origin on a phone. Then open Nova’s conversation on the iPhone, tap the waveform and choose **Start**.
 
 During a call, Nova can offer a camera button. Tapping it opens the camera. Confirming a photo sends that image to the active session. Board moves, selected options and numeric or Boolean state from custom cards update the call’s context. The app omits free-form text in custom card state. Closing the call or leaving the conversation releases the microphone.
 

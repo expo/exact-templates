@@ -1,6 +1,9 @@
 // Only the app's own voice view loads this file. Generated cards are sandboxed
-// separately and have no access to the peer connection or the camera.
-export function voiceConversation({ send, save, status, camera, schedule = setTimeout, cancel = clearTimeout }) {
+// separately and have no access to the peer connection or the camera. The
+// server joins the call too: it saves the transcript and cards and answers
+// Nova's tools, so this side only plays, listens and reports what the person
+// does with a card.
+export function voiceConversation({ send, status, camera, schedule = setTimeout, cancel = clearTimeout }) {
   let speaking = false;
   let responding = false;
   let playing = false;
@@ -9,36 +12,10 @@ export function voiceConversation({ send, save, status, camera, schedule = setTi
   let timer;
   let closed = false;
   let lastComment = -Infinity;
-  const calls = new Set();
-  const turns = new Map();
-  const waiting = new Map();
-  let writes = Promise.resolve();
 
   function post(type, fields = {}) {
     if (!closed) {
       send({ type, ...fields });
-    }
-  }
-
-  function enqueue(item) {
-    const saved = writes.then(() => save(item));
-    writes = saved.catch(() => status('unsaved'));
-    return saved;
-  }
-
-  // Transcription can complete after the answer. Reserve each person's
-  // place at speech start and flush completed items in conversation order.
-  function flush() {
-    for (const [id, item] of turns) {
-      if (item === undefined) {
-        break;
-      }
-      turns.delete(id);
-      if (item?.kind === 'card') {
-        enqueue({ id, kind: 'card', card: item.card }).then(item.resolve, item.reject);
-      } else if (item) {
-        enqueue({ id, kind: 'transcript', ...item });
-      }
     }
   }
 
@@ -69,30 +46,6 @@ export function voiceConversation({ send, save, status, camera, schedule = setTi
     }, resume ? 0 : 650);
   }
 
-  async function tool(item) {
-    if (calls.has(item.call_id)) {
-      return;
-    }
-    calls.add(item.call_id);
-    let output = { error: 'Unsupported action' };
-    try {
-      if (item.name === 'show_ui') {
-        const card = JSON.parse(item.arguments);
-        await new Promise((resolve, reject) => {
-          turns.set(item.call_id, { kind: 'card', card, resolve, reject });
-          flush();
-        });
-        output = { displayed: true };
-      } else if (item.name === 'offer_camera') {
-        camera();
-        output = { offered: true, shared: false };
-      }
-    } catch {
-      output = { error: 'Could not display this card. Try a simpler interface.' };
-    }
-    post('conversation.item.create', { item: { type: 'function_call_output', call_id: item.call_id, output: JSON.stringify(output) } });
-  }
-
   async function event(e) {
     if (closed) {
       return;
@@ -101,31 +54,11 @@ export function voiceConversation({ send, save, status, camera, schedule = setTi
       case 'session.created': status('listening'); break;
       case 'input_audio_buffer.speech_started':
         speaking = true;
-        turns.set(e.item_id, undefined);
         status('hearing');
         break;
       case 'input_audio_buffer.speech_stopped':
         speaking = false;
-        // Release later turns if the provider loses a transcription event
-        if (turns.has(e.item_id)) {
-          waiting.set(e.item_id, schedule(() => {
-            waiting.delete(e.item_id);
-            turns.delete(e.item_id);
-            status('unsaved');
-            flush();
-          }, 15000));
-        }
         status('waiting');
-        break;
-      case 'conversation.item.input_audio_transcription.completed':
-      case 'conversation.item.input_audio_transcription.failed':
-        cancel(waiting.get(e.item_id));
-        waiting.delete(e.item_id);
-        turns.set(e.item_id, e.transcript?.trim() ? { role: 'user', text: e.transcript.trim() } : null);
-        if (e.type.endsWith('.failed')) {
-          status('unsaved');
-        }
-        flush();
         break;
       case 'response.created':
         responding = true;
@@ -143,30 +76,14 @@ export function voiceConversation({ send, save, status, camera, schedule = setTi
           status('listening');
         }
         break;
-      case 'response.done': {
+      case 'response.done':
         responding = false;
-        if (e.response.status === 'completed') {
-          const tasks = [];
-          for (const item of e.response.output) {
-            if (item.type === 'function_call') {
-              tasks.push(tool(item));
-            } else if (item.type === 'message' && item.role === 'assistant') {
-              const text = item.content.filter(p => p.type === 'audio' || p.type === 'output_audio').map(p => p.transcript).join(' ').trim();
-              if (text) {
-                turns.set(item.id, { role: 'assistant', text });
-                flush();
-              }
-            }
-          }
-          if (tasks.length) {
-            await Promise.all(tasks);
-            resume = true;
-          }
+        if (e.response.status === 'completed' && e.response.output.some(item => item.type === 'function_call' && item.name === 'offer_camera')) {
+          camera();
         } else if (e.response.status === 'failed') {
           status('failed');
         }
         break;
-      }
       case 'error':
         if (e.error?.code !== 'conversation_already_has_active_response') {
           status('failed');
@@ -204,9 +121,6 @@ export function voiceConversation({ send, save, status, camera, schedule = setTi
     close() {
       closed = true;
       cancel(timer);
-      waiting.forEach(handle => cancel(handle));
-      waiting.clear();
-      turns.clear();
     },
   };
 }
@@ -224,7 +138,6 @@ export async function startVoice(host = window) {
   const session = voiceConversation({
     status, send: event => channel.send(JSON.stringify(event)),
     camera: () => status('camera'),
-    save: item => native({ item }),
   });
   function end() {
     stopped = true;

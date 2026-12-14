@@ -33,7 +33,7 @@ Keywords: chat, messaging, groups, mentions, inbox, transcript, split view, comp
 
 On iOS and macOS, the microphone uses on-device US English dictation. Download English if prompted. Tap the arrow to send, the pencil to edit your words in the composer or the trash can to discard them. Turn on **Hands-Free** before speaking to send after a pause and listen again after Nova finishes reading the reply.
 
-A paired iPhone can also [talk to Nova over WebRTC](app/backend/README.md#live-voice-on-ios). The call controls stay below the conversation so you can use a card while talking. Try asking for a game of four in a row, then make a move.
+An iPhone can also [talk to Nova over WebRTC](app/backend/README.md#live-voice-on-ios) when the server has a Realtime key. The call controls stay below the conversation so you can use a card while talking. Try asking for a game of four in a row, then make a move.
 
 ## Adapt
 
@@ -44,7 +44,7 @@ A paired iPhone can also [talk to Nova over WebRTC](app/backend/README.md#live-v
 
 ## Verified
 
-At the [pinned Exact commit](exact.json), the generated app’s Chat suite passes on web, macOS and the folded iOS 27.1 Duo simulator. The two-person test covers typing, delivery, previews and read receipts. On the unfolded simulator, the Mac model produced a bill calculator and a French grammar explanation with a suggested exercise. The suggestion survived reopening the conversation and sent its visible text. The voice tests use simulated speech and Realtime events. Live calls, interruption timing and camera capture need a paired device and API access.
+At the [pinned Exact commit](exact.json), the generated app’s Chat suite passes on web, macOS and the folded iOS 27.1 Duo simulator. The two-person test covers typing, delivery, previews and read receipts. On the unfolded simulator, the Mac model produced a bill calculator and a French grammar explanation with a suggested exercise. The suggestion survived reopening the conversation and sent its visible text. The voice tests use simulated speech and Realtime events. Live calls, interruption timing and camera capture need a device and a server with a Realtime key.
 
 ## Needs
 

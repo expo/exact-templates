@@ -133,6 +133,8 @@ component ExactChat
   // Nova's replies aloud while it is open
   state voiceOpen = false
   state calling = false
+  // The key of the call with Nova this device placed
+  state callKey = ""
   state controlKey = ""
   state controlValue = ""
   state controlRevision = 0
@@ -207,6 +209,8 @@ component ExactChat
   // What a person asks of Nova or its cards apart from a message: approve,
   // deny or stop a run, add Nova, its settings, a fact to forget, a vote
   mutation agentActed as shape Change queue refreshes inbox, recent, window, agentState
+  // A call with Nova placed or hung up: the server's answer arrives in `agentState`
+  mutation called as shape Change queue refreshes agentState
   derive openId = top(nav).name == "thread" ? top(nav).params.id : ""
   // How far the transcript's drag has moved its balloons, in the conversation it began in (`timeTravel`)
   derive times = dragThread == openId ? timeTravel(pull) : 0
@@ -627,7 +631,17 @@ component ExactChat
       calling = true
     else
       openDictation()
+  // The device's offer for a call with Nova; the server answers in `agentState`
+  action placeCall(offer: string)
+    let at = wall.epochAtZero + performanceNow()
+    callKey = `call-${floor(at)}`
+    send called = command(persona, "callNova", openId, offer, "", "", at, callKey)
+  action forgetCall
+    callKey = ""
   action hangUp
+    if callKey != ""
+      send called = command(persona, "endCall", openId, "", "", "", wall.epochAtZero + performanceNow(), callKey)
+      callKey = ""
     calling = false
     controlKey = ""
     controlValue = ""
@@ -1071,7 +1085,7 @@ component ExactChat
             SendFlight(flying=flying, body=flightBody, bodySize=bodySize, hasStatus=true, ground="flight-ground", rows="transcript", landing="bubble-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="send", handOff=handOff, ended=flightEnded, aim=aim)
             SendFlight(flying=threadFlying, body=threadFlightBody, bodySize=bodySize, hasStatus=false, ground="flight-ground", rows="thread-rows", landing="thread-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="thread", handOff=threadHandOff, ended=threadFlightEnded, aim=aim)
             if calling and conversation.isAgent
-              LiveVoiceBar(persona=persona, control=controlKey, selection=controlValue, revision=controlRevision, endCall=hangUp, barResized=barResized)
+              LiveVoiceBar(persona=persona, control=controlKey, selection=controlValue, revision=controlRevision, answer=(agentState.callKey == callKey ? agentState.callAnswer : ""), callStatus=(agentState.callKey == callKey ? agentState.callStatus : ""), callError=(agentState.callKey == callKey ? agentState.callError : ""), placeCall=placeCall, forgetCall=forgetCall, endCall=hangUp, barResized=barResized)
             else if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else

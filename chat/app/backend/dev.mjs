@@ -13,11 +13,12 @@ import { parseArgs } from 'node:util';
 import { ServiceClient, SnapbackClient } from '@expo/snapback6';
 import { COMPILED_MANIFEST, createServiceApi, createTypedApi } from './generated.ts';
 import { startMockOpenAI } from './mock-openai/server.mjs';
-import { voiceKey, voiceServer } from './realtime.mjs';
+import { voiceKey } from './realtime.mjs';
 import { seed } from './seed.mjs';
 import { startAgent } from './workers/agent.mjs';
 import { startNotify } from './workers/notify.mjs';
 import { startUnfurl } from './workers/unfurl.mjs';
+import { startVoice } from './workers/voice.mjs';
 
 const backend = import.meta.dirname;
 const { values: options } = parseArgs({ options: {
@@ -76,13 +77,8 @@ if (!(await service.queryFn('messageText', { partition: 'root:chats:sam-alex', k
   console.log('Seeded the empty store.');
 }
 
-const voice = voiceServer({
-  apiKey: voiceKey({ file: process.env.CHAT_VOICE_KEY_FILE, keychain: process.env.CHAT_VOICE_KEYCHAIN }),
-  device: process.env.CHAT_VOICE_DEVICE,
-  persona: process.env.CHAT_VOICE_PERSONA,
-  model: process.env.CHAT_VOICE_MODEL,
-  ops: createServiceApi(service).ops,
-});
+// The Realtime key, which only the voice worker reads
+const voiceApiKey = voiceKey({ file: process.env.CHAT_VOICE_KEY_FILE, keychain: process.env.CHAT_VOICE_KEYCHAIN });
 
 let generation = 0;
 const front = Bun.serve({
@@ -92,8 +88,9 @@ const front = Bun.serve({
   idleTimeout: 0,
   async fetch(request) {
     const { pathname, search } = new URL(request.url);
-    if (pathname.startsWith('/voice/')) {
-      return voice(request);
+    // Whether the app offers live voice, which only says whether the server has a key
+    if (request.method === 'GET' && pathname === '/voice/available') {
+      return Response.json({ available: !!voiceApiKey }, { headers: { 'cache-control': 'no-store' } });
     }
     if (request.method === 'GET' && pathname === '/dev/status') {
       return Response.json({ storeId: `snapback6:${store}`, generation });
@@ -117,7 +114,12 @@ if (options.memory && !apple) {
 // A worker's wait for effects holds `snapback6 dev`'s admission barrier, which a reset waits on: a second at most
 // (expo/snapback6#4)
 const waitMs = 1000;
-const workers = [startAgent({ service, projectDir, waitMs }), startNotify({ service, projectDir, waitMs }), startUnfurl({ service, waitMs })];
+const workers = [
+  startAgent({ service, projectDir, waitMs }),
+  startNotify({ service, projectDir, waitMs }),
+  startUnfurl({ service, waitMs }),
+  startVoice({ service, projectDir, waitMs, apiKey: voiceApiKey, model: process.env.CHAT_VOICE_MODEL }),
+];
 console.log(`Chat's backend: ${front.url.origin}, ${apple ? 'Apple Intelligence' : 'Mock GPT'}: ${provider.v1Url}`);
 
 const stop = async () => {

@@ -259,6 +259,11 @@ export interface AgentState {
   /** A group the agent is not in yet, which its options can add the agent to */
   canAdd: boolean;
   memory: AgentMemoryInfo[];
+  /** The person's latest voice call with Nova: its key and status, OpenAI's answer while live, and why it ended */
+  callKey: string;
+  callStatus: string;
+  callAnswer: string;
+  callError: string;
 }
 
 /** An empty Thread placeholder for an unknown or not-yet-loaded conversation. */
@@ -278,6 +283,7 @@ export function emptyAgentState(contact = ''): AgentState {
     pendingStepId: '', pendingLabel: '',
     enabled: true, mode: 'mention', requireApproval: false, canAdd: false,
     memory: [],
+    callKey: '', callStatus: '', callAnswer: '', callError: '',
   };
 }
 
