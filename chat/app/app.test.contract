@@ -289,6 +289,18 @@ test "beside the list, the conversation last opened is open at launch, else the 
   clock settle
   expect state openId == "jordan"
 
+test "the account button keeps its name while a first launch retries"
+  fail fetch "http://127.0.0.1:4400"
+  clock data
+  expect tree has "inbox-error"
+  expect state accountName == "Sam"
+  pass fetch "http://127.0.0.1:4400"
+  clock +2000
+  clock data
+  expect tree missing "inbox-error"
+  expect tree has "conversation-alex"
+  expect state accountName == "Sam"
+
 test "a phone opens at the list"
   size 402x874
   clock data

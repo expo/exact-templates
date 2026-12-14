@@ -7,6 +7,9 @@ use SendFlight from "./flight.contract"
 use EmptyState from "exact:content"
 
 
+style ChatPlaceholder
+  background-color="light-dark(#3c3c431a, #ebebf52e)"
+
 style ContactAction
   display="flex" flex-direction="column" align-items="center" justify-content="center" gap=5 flex=1 min-width="5.6rem" min-height=64 border-radius=20 padding="8px 4px" box-sizing="border-box" background-color="light-dark(#f0f0f3, #303034)" color="-exact-system-blue" font="-exact-footnote"
 
@@ -200,7 +203,10 @@ component ExactChat
   derive hasRecent = recent.contact == openId and openId != ""
   derive conversation = match threads.filter(t => t.id == openId).at(0) { case some(t) => t, case none => hasRecent ? recent.thread : Thread(id="", name="", short="", initials="", phone="", email="", bio="", isAgent=false, members=[], draft="", latestAt=0, latestBody="", latestKind="", seen=true) }
   derive mentionPeople = people.filter(p => conversation.members.length > 0 and p.id != persona and (p.isAgent ? (agentState.contact == openId and not agentState.canAdd and agentState.enabled) : conversation.members.includes(p.id)))
-  derive me = match people.filter(p => p.id == persona).at(0) { case some(p) => p, case none => Person(id=persona, name=persona, short=persona, initials="", phone="", email="", bio="", isAgent=false) }
+  // A changed bar item makes UIKit animate the adjacent glass. The sample
+  // accounts use their capitalized handles as first names.
+  derive accountName = match people.filter(p => p.id == persona).at(0) { case some(p) => p.short, case none => persona.slice(0, 1).toUpperCase() + persona.slice(1) }
+  derive loadingInbox = threads.length == 0 and not current(inbox) and not failed(inbox) and not searching
   // A message from the other person that has just arrived takes the indicator's
   // place, until the server has heard they stopped
   derive typing = current(typers) and typers.people.length > 0 and arrivedId == ""
@@ -1006,11 +1012,11 @@ component ExactChat
                           AgentMessageRow(message=message, runs=(message.id == liveKey ? streamRuns : []), arriving=(message.id == arrivedId), now=now, utcOffset=wall.utcOffset, reduced=viewport.prefersReducedMotion, live=(streamShown and message.id == liveKey), status=agentStatus, speakingId=activeSpeakingId, copyCode=copyCode, copied=copiedKey, speakMessage=speakMessage, likeMessage=likeMessage, sendPrompt=sendStarter, widgetUpdate=widgetUpdate, disclosed=holdEnd)
                         else
                           MessageRow(message=message, lastMessage=(message.id == lastMessageId), preceding=(message.id == precedingId), now=now, utcOffset=wall.utcOffset, bodySize=bodySize, reduced=viewport.prefersReducedMotion, hidden=(flying == message.id), arriving=(message.id == arrivedId), holdsTail=(message.id == heldTail), aim=aim, replyTo=replyTo, openThread=openThread, choosing=choosing, chosen=chosen.includes(message.id), choose=choose, travel=times, dragging=dragging and dragThread == openId, releaseVx=releaseVx)
-              // Nothing to show, as the server did not answer and the device
-              // keeps none of this conversation: the platform's
-              // content-unavailable view, centred over the transcript (a
-              // scroller, which UIKit insets clear of the bars)
-              if failed(recent) and loaded.length == 0
+              // Keep the transcript in place while the first page loads
+              if not hasRecent and pending(recent)
+                column position="absolute" inset=0 align-items="center" justify-content="center" pointer-events="none"
+                  progress aria-label="Loading messages" testId="loading-messages"
+              else if failed(recent) and loaded.length == 0
                 column testId="load-error" position="absolute" inset=0 display="flex" flex-direction="column"
                   EmptyState(symbol="symbol:alert", title="Can’t Load Conversation", message="The chat’s server didn’t answer. The conversation shows here once it does.")
               // Extend only the wash behind the bars and keyboard. Reply rows
@@ -1063,11 +1069,22 @@ component ExactChat
             header
               h1 "Chats"
               input type="search" value=query input=searchChats placeholder="Search" aria-label="Search conversations" testId="search"
-              button popovertarget="account-menu" aria-label=`Account: ${me.name}` testId="account"
-                text me.short
+              button popovertarget="account-menu" aria-label=`Account: ${accountName}` testId="account"
+                text accountName
+            column navigationSplit="placeholder" align-items="center" justify-content="center"
+              if loadingInbox
+                progress aria-label="Loading messages" testId="loading-detail"
             column flex=1 min-height=0 position="relative" display="flex" flex-direction="column" resize=listResized
-              list hatch="inbox-list" appearance="auto" listStyle="plain" scroll=listScrolled keyboardDismissMode="on-drag" flex=1 min-height=0
-                if not searching
+              list hatch="inbox-list" aria-busy=loadingInbox appearance="auto" listStyle="plain" scroll=listScrolled keyboardDismissMode="on-drag" flex=1 min-height=0
+                if loadingInbox
+                  section
+                    for length in [76, 90, 67, 84, 62] key=length
+                      row height=69 padding-left=26 align-items="center" gap=13 aria-hidden=true pointer-events="none"
+                        box width=45 height=45 border-radius=22.5 class=ChatPlaceholder
+                        column flex=1 gap=8
+                          box width=length height=12 border-radius=6 class=ChatPlaceholder
+                          box width=`${length}%` height=10 border-radius=5 class=ChatPlaceholder opacity=0.65
+                else if not searching
                   section
                     for person in threads key=person.id
                       ConversationRow(person=person, now=now, utcOffset=wall.utcOffset, large=(viewport.accessibilityTextSize or bodySize >= 28), peek=peek, card=card)
@@ -1100,10 +1117,11 @@ component ExactChat
                             text f.before
                             text f.match testId=`found-match-${f.thread}-${f.message}` color=(f.mine ? "light-dark(#ffffff, #ffffff)" : "-exact-label")
                             text f.after
-              // No match: the platform's empty state, centred above the keys
-              // over the empty list. The list stays, because the bar's search
-              // field belongs to it.
-              if noResults
+              // Keep the list mounted under either empty state. It owns the search field.
+              if failed(inbox) and threads.length == 0 and not searching
+                column position="absolute" inset=0 justify-content="center" testId="inbox-error"
+                  EmptyState(symbol="symbol:alert", title="Can’t Load Chats", message="Check your connection. Chat will try again.")
+              else if noResults
                 column position="absolute" top=0 left=0 right=0 bottom=0 display="flex" justify-content="center" testId="no-results"
                   EmptyState(symbol="symbol:search", title="No Results", message=`Nothing matches “${query.trim()}”.`)
       dialog id="contact-details" testId="contact-details" width="100%" max-width=(platform == "macos" ? "440px" : "100%") box-sizing="border-box"

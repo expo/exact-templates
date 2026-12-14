@@ -21,6 +21,7 @@ const streams = new Set<AbortController>();
 let dev: DevServerHandle;
 // Off: the app's requests fail as they do when its server cannot be reached
 let reachable = true;
+let requests = 0;
 let launches = 0;
 
 type App = typeof import('./app.ts');
@@ -35,6 +36,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   reachable = true;
+  requests = 0;
   await dev.restoreSnapshot('seeded');
 });
 
@@ -68,6 +70,30 @@ describe('the list', () => {
     expect(sam.find((thread: Thread): boolean => thread.isAgent)).toMatchObject({
       id: 'nova', name: 'Nova', bio: expect.stringContaining('search messages'),
     });
+  });
+
+  test('a relaunch reads both panes without a request, then the poll brings in a newer message', async (): Promise<void> => {
+    const first = await launch();
+    await first.ask('loadInbox', ['sam', 0, 50, 0]);
+    const server = dev.serviceApi(createServiceApi);
+    expect((await server.ops.importMessage('sam-alex', {
+      key: 'away', sender: 'alex', body: 'I found a table', formatting: null, mentions: null, at: Date.now(),
+    })).accepted).toBe(true);
+
+    const again = await launch(first);
+    const panes = async (position: number): Promise<string[]> => {
+      const [inbox, recent]: [Thread[], Window] = await Promise.all([
+        again.ask('loadInbox', ['sam', 0, 50, position]),
+        again.ask('loadTranscript', ['sam', 'alex', '', '', '', position]),
+      ]);
+      return [inbox[0].latestBody, recent.rows.at(-1)!.body];
+    };
+    const before = requests;
+    expect(await panes(0)).toEqual(['See you there 🙂', 'See you there 🙂']);
+    expect(requests).toBe(before);
+    const update = await again.ask('changes', ['sam', 0]);
+    expect(update.ok).toBe(true);
+    expect(await panes(update.durable)).toEqual(['I found a table', 'I found a table']);
   });
 
   test('a launch with no server answers from the device\'s store, and says the server cannot be reached', async () => {
@@ -360,6 +386,7 @@ async function routed(input: string | URL, init?: RequestInit & { exactStream?: 
   if (!url.startsWith(appOrigin)) {
     return realFetch(input, init);
   }
+  requests += 1;
   if (!reachable) {
     throw new TypeError('fetch failed');
   }
