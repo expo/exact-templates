@@ -61,7 +61,7 @@ component Balloon
     // the row so its height depends only on the text.
     box id=identifier testId=identifier position="relative" display="flex" min-width=48 max-width="100%" padding-bottom=tailDepth margin-bottom=(0 - tailDepth) pointer-events=(menu ? "auto" : "none") contextmenu=aim contextPopover="message-menu"
       box position="absolute" width=24 height=28 pointer-events="none" clip-path=tailClip() left=(mine ? "auto" : `${inset}px`) right=(mine ? `${inset}px` : "auto") bottom=(tailDepth + 6 * bodyScale - 14) class=(mine ? Sent : Received) aria-hidden=true scale=`${mine ? tailScale : 0 - tailScale} ${tailScale}` transition=tailMotion
-      box position="relative" display="flex" justify-content="center" flex-grow=1 min-width=0 box-sizing="border-box" padding="8px 14px" border-radius=radius corner-shape=(platform == "web" ? "round" : "-exact-continuous") overflow="hidden" class=(mine ? Sent : Received)
+      box position="relative" display="flex" justify-content="center" flex-grow=1 min-width=0 box-sizing="border-box" padding="8px 14px" border-radius=radius corner-shape=(platform == "web" ? "round" : "-exact-continuous") class=(mine ? Sent : Received)
         // Keep the 10-point inset while allowing ink beyond the tight line box.
         // The first line sits at the font's natural height, so the lead
         // over the line box goes half above the text and half below.
