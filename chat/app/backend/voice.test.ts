@@ -191,6 +191,23 @@ describe('the device’s voice script', () => {
     expect(JSON.stringify(sent)).toContain('input_image');
   });
 
+  test('Stop cuts Nova off only while it answers or plays, and a late Stop is no failure', async (): Promise<void> => {
+    const statuses: string[] = [];
+    const sent: unknown[] = [];
+    const call = voiceConversation({
+      send(value: unknown): void { sent.push(value); }, camera(): void {}, status(value: string): void { statuses.push(value); },
+      schedule(): void {}, cancel(): void {},
+    });
+    call.interrupt();
+    expect(sent).toEqual([]);
+    await call.event({ type: 'response.created' });
+    await call.event({ type: 'output_audio_buffer.started' });
+    call.interrupt();
+    expect(sent).toEqual([{ type: 'response.cancel' }, { type: 'output_audio_buffer.clear' }]);
+    await call.event({ type: 'error', error: { code: 'response_cancel_not_active' } });
+    expect(statuses).not.toContain('failed');
+  });
+
   test('moves update the live context without interrupting a speaker or sending private card text', async (): Promise<void> => {
     const { call, sent, tick } = connection();
     await call.event({ type: 'output_audio_buffer.started' });

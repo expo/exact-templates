@@ -1,4 +1,5 @@
 use GlassButton, Ink, Secondary, Person, Avatar, Initials from "./types.contract"
+use LiveVoiceField from "./agent.contract"
 
 decoration mention color="light-dark(#0068da, #56abff)"
 
@@ -40,6 +41,19 @@ component Composer
     // others it waits for text
     voiceable: bool
     voice: action
+    // A live call with Nova: the field holds the call's sound waves and Stop,
+    // and the + turns into the X that ends the call and goes back to text
+    live: bool
+    endVoice: action
+    control: string
+    selection: string
+    revision: number
+    answer: string
+    callStatus: string
+    callError: string
+    reduced: bool
+    placeCall: action
+    forgetCall: action
   state caret = -1
   state editing = false
   derive before = caret < 0 or members.length == 0 ? "" : words(draft.slice(0, caret))
@@ -75,7 +89,8 @@ component Composer
   // rises with the field, and the transcript scrolls under it as under the field
   slot
   action pressField
-    focus("composer")
+    if not live
+      focus("composer")
   // A flick down on the bar, or on its field while its text fits, puts the
   // keys away at once; on a field whose text overflows the flick scrolls it
   action hideKeys
@@ -128,29 +143,41 @@ component Composer
       // One glass group: a press swells either glass, and
       // within 12 points the two merge
       row align-items="flex-end" gap=12 glassGroup=12
-        button hatch="composer-add" data-menu-open=(actionsOpen ? "yes" : "no") appearance="none" press=menuOpened popovertarget=(overKeyboard ? "" : "add-menu") retainFocus=true testId="add" aria-label=(actionsOpen ? "Close menu" : "Add to conversation") class=GlassButton backgroundMaterial="glass" -exact-hit-slop="2px"
-          box width=15.3333 height=15.3333 position="relative" rotate=(actionsOpen ? "45deg" : "0deg") transition="rotate 0.2s ease"
-            box position="absolute" left=6.54165 top=0 width=2.25 height=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
-            box position="absolute" top=6.54165 left=0 height=2.25 width=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
+        // During a call the + is the X that ends it: a button of its own, so
+        // the tap that ends the call can't open the + menu, its cross turned
+        // a quarter as it appears
+        if live
+          button appearance="none" press=endVoice testId="end-voice" aria-label="Back to text" class=GlassButton backgroundMaterial="glass" -exact-hit-slop="2px"
+            box width=15.3333 height=15.3333 position="relative" rotate="45deg" animation=(reduced ? "none" : "turnToX 0.2s ease both")
+              box position="absolute" left=6.54165 top=0 width=2.25 height=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
+              box position="absolute" top=6.54165 left=0 height=2.25 width=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
+        else
+          button hatch="composer-add" data-menu-open=(actionsOpen ? "yes" : "no") appearance="none" press=menuOpened popovertarget=(overKeyboard ? "" : "add-menu") retainFocus=true testId="add" aria-label=(actionsOpen ? "Close menu" : "Add to conversation") class=GlassButton backgroundMaterial="glass" -exact-hit-slop="2px"
+            box width=15.3333 height=15.3333 position="relative" rotate=(actionsOpen ? "45deg" : "0deg") transition="rotate 0.2s ease"
+              box position="absolute" left=6.54165 top=0 width=2.25 height=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
+              box position="absolute" top=6.54165 left=0 height=2.25 width=15.3333 border-radius=1.125 background-color="light-dark(#858e99, #b0b5bd)"
         // Its field and send button in one glass pill
         row id="composer-pill" testId="composer-pill" press=pressField position="relative" flex=1 min-width=0 min-height=40.3333 border-radius=20 backgroundMaterial="glass" padding-right=6.5 align-items="flex-end" box-sizing="border-box"
-          textarea hatch="composer-editor" appearance="none" id="composer" testId="composer" aria-label=(replying ? "Reply" : "Message") value=draft decorations=marks input=changed selectionchange=moved focus=startEditing blur=finishEditing placeholder=(replying ? "Reply" : "Message") font-size="1rem" font-family="system-ui" line-height="1.193359rem" field-sizing="content" min-height=40.3333 max-height=maximumHeight flex=1 min-width=0 padding-left=16 padding-right=5 padding-top=10.0231 padding-bottom=10.0231 border-width=0 box-sizing="border-box" background-color="transparent" caret-color="light-dark(#0088ff, #0091ff)" class=Ink
-          box width=38 height=40.3333 flex-shrink=0
-          button appearance="none" position="absolute" right=0.6667 bottom=-2 press=pressed retainFocus=true disabled=(not answering and not voicing and (draft.trim() == "" or busy)) testId=(answering ? "stop-agent" : (voicing ? "open-voice" : "send")) aria-label=(answering ? "Stop" : (voicing ? "Voice" : "Send message")) width=44 height=44
-            row position="absolute" left=0 top=8 width=38 height=28 border-radius=14 background-color=(answering or draft.trim() != "" ? "light-dark(#0088ff, #0091ff)" : "transparent") align-items="center" justify-content="center"
-              if answering
-                box width=10 height=10 border-radius=2 background-color="light-dark(#ffffff, #ffffff)" aria-hidden=true
-              else if draft.trim() != ""
-                svg width=18 height=20 viewBox="0 0 18 20" aria-hidden=true
-                  path d="M 9 17 L 9 2 M 3.5 7.5 L 9 2 L 14.5 7.5" fill="none" stroke="#ffffff" stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
-              else
-                // The waveform: in the + button's grey where it opens Voice
-                row align-items="center" gap=2 margin-right=5.4 aria-hidden=true
-                  box width=2 height=4 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
-                  box width=2 height=8 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
-                  box width=2 height=16 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
-                  box width=2 height=8 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
-                  box width=2 height=4 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
+          if live
+            LiveVoiceField(control=control, selection=selection, revision=revision, answer=answer, callStatus=callStatus, callError=callError, reduced=reduced, placeCall=placeCall, forgetCall=forgetCall)
+          else
+            textarea hatch="composer-editor" appearance="none" id="composer" testId="composer" aria-label=(replying ? "Reply" : "Message") value=draft decorations=marks input=changed selectionchange=moved focus=startEditing blur=finishEditing placeholder=(replying ? "Reply" : "Message") font-size="1rem" font-family="system-ui" line-height="1.193359rem" field-sizing="content" min-height=40.3333 max-height=maximumHeight flex=1 min-width=0 padding-left=16 padding-right=5 padding-top=10.0231 padding-bottom=10.0231 border-width=0 box-sizing="border-box" background-color="transparent" caret-color="light-dark(#0088ff, #0091ff)" class=Ink
+            box width=38 height=40.3333 flex-shrink=0
+            button appearance="none" position="absolute" right=0.6667 bottom=-2 press=pressed retainFocus=true disabled=(not answering and not voicing and (draft.trim() == "" or busy)) testId=(answering ? "stop-agent" : (voicing ? "open-voice" : "send")) aria-label=(answering ? "Stop" : (voicing ? "Voice" : "Send message")) width=44 height=44
+              row position="absolute" left=0 top=8 width=38 height=28 border-radius=14 background-color=(answering or draft.trim() != "" ? "light-dark(#0088ff, #0091ff)" : "transparent") align-items="center" justify-content="center"
+                if answering
+                  box width=10 height=10 border-radius=2 background-color="light-dark(#ffffff, #ffffff)" aria-hidden=true
+                else if draft.trim() != ""
+                  svg width=18 height=20 viewBox="0 0 18 20" aria-hidden=true
+                    path d="M 9 17 L 9 2 M 3.5 7.5 L 9 2 L 14.5 7.5" fill="none" stroke="#ffffff" stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
+                else
+                  // The waveform: in the + button's grey where it opens Voice
+                  row align-items="center" gap=2 margin-right=5.4 aria-hidden=true
+                    box width=2 height=4 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
+                    box width=2 height=8 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
+                    box width=2 height=16 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
+                    box width=2 height=8 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
+                    box width=2 height=4 border-radius=1 background-color=(voicing ? "light-dark(#858e99, #b0b5bd)" : "light-dark(#b4b8bf, #4a4b4d)")
 
 // The bar that stands for the composer while messages are chosen: Delete
 // leading, which asks first (`delete-messages`), and Share trailing, each in
@@ -171,3 +198,8 @@ component ChoiceBar
         image "symbol:delete" font-size=17 color=(count == 0 ? "-exact-tertiary-label" : "-exact-system-blue")
       button appearance="none" press=share disabled=(count == 0) testId="share-chosen" aria-label="Share" class=GlassButton backgroundMaterial="glass" -exact-hit-slop="2px"
         image "symbol:share" font-size=17 color=(count == 0 ? "-exact-tertiary-label" : "-exact-system-blue")
+
+// The + turning into the X that ends a call
+keyframes turnToX
+  from rotate="0deg"
+  to rotate="45deg"

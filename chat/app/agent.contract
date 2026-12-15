@@ -870,42 +870,44 @@ keyframes listenPulse
   from opacity=0.48
   to opacity=1
 
-// A live call with Nova. The device's offer goes up through `placeCall`, and
-// the server's answer, the call's status and why it ended come back down
-component LiveVoiceBar
+// A live call with Nova, drawn in the composer's field: the call's sound
+// waves, which the call's own view draws from what the microphone hears and
+// what Nova says, and Stop, which cuts Nova off. It starts as it shows. The
+// device's offer goes up through `placeCall`, and the server's answer, the
+// call's status and why it ended come back down.
+component LiveVoiceField
   props
-    persona: string
     control: string
     selection: string
     revision: number
     answer: string
     callStatus: string
     callError: string
+    reduced: bool
     placeCall: action
     forgetCall: action
-    endCall: action
-    barResized: action
   resource page = exactPage() as shape Page
-  state status = "ready"
-  state talking = false
-  state muted = false
+  state status = "connecting"
+  state talking = true
   state offered = false
   state unsaved = false
   state shutter = 0
+  state interrupts = 0
   // The server refused or ended the call, and says why
   derive callOver = callStatus == "failed" or callStatus == "ended"
   derive inCall = talking and not callOver
-  derive connected = inCall and status != "connecting"
-  derive shortStatus = status == "noCamera" ? "Camera unavailable" : muted ? "Muted" : status == "speaking" ? "Nova is speaking" : status == "waiting" ? "Thinking…" : status == "hearing" ? "I hear you" : status == "connecting" ? "Connecting…" : "Listening"
-  action begin
+  derive novaTalking = inCall and (status == "speaking" or status == "waiting")
+  derive message = callOver ? (callError != "" ? callError : "The call ended.") : status == "denied" ? "Allow microphone access in Settings to talk." : status == "failed" ? "Couldn’t connect. Check your network and try again." : status == "noCamera" ? "Camera unavailable" : ""
+  derive spoken = status == "connecting" ? "Connecting" : status == "speaking" ? "Nova is speaking" : status == "waiting" ? "Thinking" : status == "hearing" ? "I hear you" : "Listening"
+  action retry
     forgetCall()
     unsaved = false
     shutter = 0
+    offered = false
     status = "connecting"
     talking = true
-    muted = false
-  action silence
-    muted = not muted
+  action interrupt
+    interrupts = interrupts + 1
   action photo
     shutter = shutter + 1
   action update(value: string)
@@ -920,39 +922,34 @@ component LiveVoiceBar
       status = value
     else if value == "unsaved"
       unsaved = true
-    else if value == "ended"
-      endCall()
     else
       status = value
-      if value == "failed" or value == "denied"
+      if value == "failed" or value == "denied" or value == "ended"
         talking = false
         offered = false
   view
-    column testId="live-bar" -exact-safe-area-bar="bottom edge-effect region" resize=barResized gap=5 padding-left="var(--route-margin-left)" padding-right="var(--route-margin-right)" padding-top=6
-      if page.platform == "ios"
-        if inCall
-          live-conversation answer=answer control=control selection=selection revision=`${revision}` silenced=(muted ? "yes" : "no") shutter=`${shutter}` message=update width=1 height=1 position="absolute" pointer-events="none" aria-hidden=true
+    row testId="live-field" flex=1 min-width=0 min-height=40.3333 align-items="center" padding-left=16 box-sizing="border-box"
       if offered and inCall
-        button press=photo testId="live-photo" class=AgentChip align-self="flex-start"
+        button press=photo testId="live-photo" class=AgentChip position="absolute" left=0 bottom="calc(100% + 10px)"
           image "symbol:camera"
           text "Take a photo to share with Nova" font="-exact-subheadline"
+      if inCall
+        // The call's own view, which draws its sound waves where it lies
+        if page.platform == "ios"
+          live-conversation answer=answer control=control selection=selection revision=`${revision}` interrupt=`${interrupts}` shutter=`${shutter}` motion=(reduced ? "reduce" : "full") message=update testId="live-waves" flex=1 min-width=0 height=28 pointer-events="none" aria-hidden=true
+        text spoken role="status" testId="live-status" position="absolute" width=1 height=1 overflow="hidden" opacity=0
+        // Where the send button stands in the text field, and as large
+        box width=38 height=40.3333 flex-shrink=0
+        button appearance="none" position="absolute" right=0.6667 bottom=-2 press=interrupt disabled=(not novaTalking) testId="live-stop" aria-label="Stop" width=44 height=44
+          row position="absolute" left=0 top=8 width=38 height=28 border-radius=14 background-color=(novaTalking ? "light-dark(#0088ff, #0091ff)" : "light-dark(#d9dce0, #3a3a3c)") align-items="center" justify-content="center"
+            box width=10 height=10 border-radius=2 background-color=(novaTalking ? "light-dark(#ffffff, #ffffff)" : "light-dark(#858e99, #8e8e93)") aria-hidden=true
+      else
+        text message testId="live-error" role="alert" font="-exact-footnote" class=AgentDetail flex=1 min-width=0 overflow-wrap="break-word" padding-top=6 padding-bottom=6
+        box width=38 height=40.3333 flex-shrink=0
+        button appearance="none" position="absolute" right=0.6667 bottom=-2 press=retry testId="live-retry" aria-label="Call again" width=44 height=44 display="flex" align-items="center" justify-content="center"
+          image "symbol:refresh" font-size=17 color="-exact-system-blue"
       if unsaved
-        text "Some words weren’t saved. Check your connection." role="alert" font="-exact-caption1" class=AgentDetail
-      row align-items="center" gap=10 min-height=48
-        if inCall
-          button press=silence testId="live-mute" aria-pressed=muted aria-label=(muted ? "Unmute" : "Mute") disabled=(not connected) appearance="none" display="flex" align-items="center" justify-content="center" width=40 height=40 border-radius=20 background-color=(muted ? "pill.voice" : "-exact-system-blue") -exact-hit-slop="4px"
-            image "symbol:microphone" color=(muted ? "-exact-label" : "light-dark(#ffffff, #ffffff)") font-size=19
-          text shortStatus role="status" font="-exact-subheadline" font-weight=600 class=Ink flex=1
-        else
-          text (callOver ? (callError != "" ? callError : "The call ended.") : status == "denied" ? "Allow microphone access in Settings to talk." : status == "failed" ? "Couldn’t connect. Check your network and try again." : "OpenAI receives audio and card actions. Chat saves the transcript and cards.") font="-exact-footnote" class=AgentDetail flex=1 min-width=0 overflow-wrap="break-word"
-          button press=begin buttonStyle="filled" testId="live-start"
-            text (status == "ready" ? "Start" : "Retry")
-        button press=endCall appearance="none" aria-label="End voice chat" testId="live-end" display="flex" align-items="center" justify-content="center" width=40 height=40 border-radius=20 background-color=(talking ? "-exact-system-red" : "light-dark(#ececf1, #303036)") -exact-hit-slop="4px"
-          if inCall
-            svg width=24 height=24 viewBox="0 0 24 24" aria-hidden=true
-              path d="M 1 13 C 2 5 22 5 23 13 L 23 15 Q 23 16 21.5 16 L 17.5 15 Q 16 14.7 16 13.5 L 16 11.5 Q 12 10 8 11.5 L 8 13.5 Q 8 14.7 6.5 15 L 2.5 16 Q 1 16 1 15 Z" fill="#ffffff"
-          else
-            image "symbol:close" font-size=16 class=Ink
+        text "Some words weren’t saved." role="alert" font="-exact-caption1" class=AgentDetail position="absolute" right=0 bottom="calc(100% + 10px)"
 
 // Check the English speech model before opening the microphone. On Apple
 // devices a recognizer can start successfully and immediately end if its

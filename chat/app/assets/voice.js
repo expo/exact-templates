@@ -85,7 +85,8 @@ export function voiceConversation({ send, status, camera, schedule = setTimeout,
         }
         break;
       case 'error':
-        if (e.error?.code !== 'conversation_already_has_active_response') {
+        // A Stop that lands as Nova finishes asks to cancel nothing
+        if (e.error?.code !== 'conversation_already_has_active_response' && e.error?.code !== 'response_cancel_not_active') {
           status('failed');
         }
         break;
@@ -113,6 +114,15 @@ export function voiceConversation({ send, status, camera, schedule = setTimeout,
 
   return {
     event, interaction,
+    // Stop: cut Nova off, as a person who starts talking does
+    interrupt() {
+      if (responding) {
+        post('response.cancel');
+      }
+      if (playing) {
+        post('output_audio_buffer.clear');
+      }
+    },
     photo(image) {
       post('conversation.item.create', { item: { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: image }] } });
       resume = true;
@@ -125,8 +135,9 @@ export function voiceConversation({ send, status, camera, schedule = setTimeout,
   };
 }
 
-export async function startVoice(host = window) {
+export async function startVoice(host = window, { reduced = false } = {}) {
   const native = message => host.webkit.messageHandlers.voice.postMessage(message);
+  const meter = soundWaves(host, { reduced });
   const status = state => native({ state });
   const peer = new host.RTCPeerConnection();
   const channel = peer.createDataChannel('oai-events');
@@ -141,6 +152,7 @@ export async function startVoice(host = window) {
   });
   function end() {
     stopped = true;
+    meter.stop();
     session.close();
     stream?.getTracks().forEach(track => track.stop());
     peer.close();
@@ -150,9 +162,13 @@ export async function startVoice(host = window) {
     end,
     mute(on) { stream?.getAudioTracks().forEach(t => { t.enabled = !on; }); },
     interaction: session.interaction,
+    interrupt: session.interrupt,
     photo: session.photo,
   };
-  peer.ontrack = ({ track }) => { audio.srcObject = new host.MediaStream([track]); };
+  peer.ontrack = ({ track }) => {
+    audio.srcObject = new host.MediaStream([track]);
+    meter.listen(audio.srcObject);
+  };
   channel.onmessage = ({ data }) => session.event(JSON.parse(data)).catch(() => status('failed'));
   channel.onclose = () => { if (!stopped) { status('failed'); } };
   peer.onconnectionstatechange = () => {
@@ -167,6 +183,7 @@ export async function startVoice(host = window) {
       return;
     }
     peer.addTrack(stream.getAudioTracks()[0], stream);
+    meter.listen(stream);
     const offer = await peer.createOffer();
     await peer.setLocalDescription(offer);
     const sdp = await native({ offer: offer.sdp });
@@ -177,4 +194,86 @@ export async function startVoice(host = window) {
     end();
     status(e.name === 'NotAllowedError' ? 'denied' : 'failed');
   }
+}
+
+// The call's sound waves, drawn on the page, which fills the composer's field:
+// what the microphone hears and what Nova says, together, as rounded bars
+// that scroll left, the newest at the right. With reduced motion the bars
+// stay in place and only their heights follow the sound. Without Web Audio
+// or a canvas (tests), nothing is drawn.
+function soundWaves(host, { reduced }) {
+  const Context = host.AudioContext ?? host.webkitAudioContext;
+  const canvas = host.document?.createElement?.('canvas');
+  if (!Context || !canvas?.getContext || !host.requestAnimationFrame) {
+    return { listen() {}, stop() {} };
+  }
+  const context = new Context();
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 1024;
+  const samples = new Float32Array(analyser.fftSize);
+  const ink = canvas.getContext('2d');
+  Object.assign(host.document.documentElement.style, { margin: '0', height: '100%', background: 'transparent' });
+  Object.assign(host.document.body.style, { margin: '0', height: '100%', background: 'transparent', overflow: 'hidden' });
+  Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%' });
+  host.document.body.append(canvas);
+  const dark = host.matchMedia?.('(prefers-color-scheme: dark)');
+  const bar = 3;
+  const gap = 2.5;
+  let levels = [];
+  let frame = 0;
+  let last = 0;
+  let stopped = false;
+
+  function draw(now) {
+    if (stopped) {
+      return;
+    }
+    frame = host.requestAnimationFrame(draw);
+    const scale = host.devicePixelRatio || 1;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+    }
+    const count = Math.max(1, Math.floor((width + gap) / (bar + gap)));
+    // A new bar about every 70 ms: loud enough to see a syllable
+    if (now - last > 70) {
+      last = now;
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const sample of samples) {
+        sum += sample * sample;
+      }
+      const level = Math.min(1, Math.sqrt(sum / samples.length) * 5);
+      levels = reduced ? Array(count).fill(level) : [...levels, level].slice(-count);
+    }
+    ink.setTransform(scale, 0, 0, scale, 0, 0);
+    ink.clearRect(0, 0, width, height);
+    ink.fillStyle = dark?.matches ? '#0091ff' : '#0088ff';
+    const shown = levels.slice(-count);
+    const start = width - shown.length * (bar + gap) + gap;
+    shown.forEach((level, i) => {
+      const tall = Math.max(bar, level * height);
+      ink.beginPath();
+      ink.roundRect(start + i * (bar + gap), (height - tall) / 2, bar, tall, bar / 2);
+      ink.fill();
+    });
+  }
+
+  frame = host.requestAnimationFrame(draw);
+  return {
+    // Adds what `stream` carries to the waves
+    listen(stream) {
+      if (!stopped) {
+        context.createMediaStreamSource(stream).connect(analyser);
+        void context.resume?.();
+      }
+    },
+    stop() {
+      stopped = true;
+      host.cancelAnimationFrame?.(frame);
+      void context.close?.();
+    },
+  };
 }

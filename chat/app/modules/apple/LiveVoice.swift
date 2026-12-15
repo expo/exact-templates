@@ -11,7 +11,7 @@ final class LiveVoice: ExactNativeInstance {
     override var view: UIView { call.web }
 
     init(props: [String: String], events: ExactNativeEvents) {
-        call = VoiceCall(events: events)
+        call = VoiceCall(events: events, reduced: props["motion"] == "reduce")
         super.init(events: events)
         call.start()
     }
@@ -32,17 +32,25 @@ private final class VoiceCall: NSObject, WKScriptMessageHandlerWithReply, WKUIDe
     private var ended = false
     private var ready = false
     private var cameraOffered = false
+    private var interrupts = "0"
+    private let reduced: Bool
     private let origin = URL(string: "https://voice.invalid/")!
 
-    init(events: ExactNativeEvents) {
+    init(events: ExactNativeEvents, reduced: Bool) {
         self.events = events
+        self.reduced = reduced
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsInlineMediaPlayback = true
         web = WKWebView(frame: .zero, configuration: config)
         super.init()
+        // The page draws the call's sound waves on the field's own glass
         web.isOpaque = false
+        web.backgroundColor = .clear
+        web.scrollView.backgroundColor = .clear
+        web.scrollView.isScrollEnabled = false
+        web.isUserInteractionEnabled = false
         web.uiDelegate = self
         web.navigationDelegate = self
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "voice")
@@ -56,7 +64,7 @@ private final class VoiceCall: NSObject, WKScriptMessageHandlerWithReply, WKUIDe
             return
         }
         let policy = "default-src 'none'; script-src 'unsafe-inline'; media-src blob:; connect-src 'none'"
-        web.loadHTMLString("<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\"><body><script type=module>\(script)\nstartVoice()</script>", baseURL: origin)
+        web.loadHTMLString("<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><body><script type=module>\(script)\nstartVoice(window, { reduced: \(reduced) })</script>", baseURL: origin)
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
             if let self, !self.ready { self.fail() }
         }
@@ -78,6 +86,10 @@ private final class VoiceCall: NSObject, WKScriptMessageHandlerWithReply, WKUIDe
             if ready, let key = props["control"], let value = props["selection"], !key.isEmpty {
                 web.callAsyncJavaScript("window.voice.interaction(key, value)", arguments: ["key": key, "value": value], in: nil, in: .page, completionHandler: nil)
             }
+        }
+        if let next = props["interrupt"], next != interrupts {
+            interrupts = next
+            if ready { web.callAsyncJavaScript("window.voice?.interrupt()", arguments: [:], in: nil, in: .page, completionHandler: nil) }
         }
         if let next = props["shutter"], next != camera {
             camera = next

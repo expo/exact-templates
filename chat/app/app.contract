@@ -1,6 +1,6 @@
 use Message, Thread, Peek, PeekMessage, Window, ChosenMessage, Search, Change, Person, Typers, Feed, Live, AgentState, CatalogItem, Viewport, Time, Canvas, Ink, Secondary, Avatar, Initials, appear, fade, Page, timeTravel, timeReleaseVelocity, Replies, balloonRoom, panelIn from "./types.contract"
 use MessageRow, Typing, Balloon, Sent, Received, bubbleRadius from "./bubble.contract"
-use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, LiveVoiceBar, AgentMemorySheet, AgentExamplesSheet, SheetHeader, SheetPlacement, sheetFill from "./agent.contract"
+use AgentMessageRow, AgentPollRow, AgentApprovalCard, AgentToolbar, AgentVoiceSheet, AgentMemorySheet, AgentExamplesSheet, SheetHeader, SheetPlacement, sheetFill from "./agent.contract"
 use speak, cancelSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice, SpeechSynthesisVoices from "@exact/speech-synthesis"
 use Composer, ChoiceBar from "./composer.contract"
 use SendFlight from "./flight.contract"
@@ -133,6 +133,8 @@ component ExactChat
   // Nova's replies aloud while it is open
   state voiceOpen = false
   state calling = false
+  // A live call with Nova shows in the composer: its field and its + become the call's
+  derive voiceLive = calling and conversation.isAgent and threadRoot == ""
   // The key of the call with Nova this device placed
   state callKey = ""
   state controlKey = ""
@@ -634,8 +636,9 @@ component ExactChat
   // The device's offer for a call with Nova; the server answers in `agentState`
   action placeCall(offer: string)
     let at = wall.epochAtZero + performanceNow()
-    callKey = `call-${floor(at)}`
-    send called = command(persona, "callNova", openId, offer, "", "", at, callKey)
+    let key = `call-${floor(at)}`
+    callKey = key
+    send called = command(persona, "callNova", openId, offer, "", "", at, key)
   action forgetCall
     callKey = ""
   action hangUp
@@ -1084,21 +1087,21 @@ component ExactChat
             box id="flight-ground" position="absolute" left=0 right=0 bottom=0 height=0 pointer-events="none" aria-hidden=true
             SendFlight(flying=flying, body=flightBody, bodySize=bodySize, hasStatus=true, ground="flight-ground", rows="transcript", landing="bubble-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="send", handOff=handOff, ended=flightEnded, aim=aim)
             SendFlight(flying=threadFlying, body=threadFlightBody, bodySize=bodySize, hasStatus=false, ground="flight-ground", rows="thread-rows", landing="thread-", pill="composer-pill", marginLeft="var(--route-margin-left)", marginRight="var(--route-margin-right)", name="thread", handOff=threadHandOff, ended=threadFlightEnded, aim=aim)
-            if calling and conversation.isAgent
-              LiveVoiceBar(persona=persona, control=controlKey, selection=controlValue, revision=controlRevision, answer=(agentState.callKey == callKey ? agentState.callAnswer : ""), callStatus=(agentState.callKey == callKey ? agentState.callStatus : ""), callError=(agentState.callKey == callKey ? agentState.callError : ""), placeCall=placeCall, forgetCall=forgetCall, endCall=hangUp, barResized=barResized)
-            else if choosing
+            if choosing
               ChoiceBar(count=chosen.length, share=shareChosen, barResized=barResized)
             else
-              Composer(members=mentionPeople, dismissReply=dismissReply, draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keyboardHeight=viewport.keyboardHeight, barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=addPressed, overKeyboard=overKeyboard, actionsOpen=(overKeyboard and actionsOpen), voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice)
+              Composer(members=mentionPeople, dismissReply=dismissReply, draft=(threadRoot != "" ? threadDraft : draft), replying=(threadRoot != ""), answering=(threadRoot == "" and conversation.isAgent and agentActive), stop=cancelAgent, busy=(threadRoot != "" ? pending(replied) : pending(changed)), maximumHeight=composerHeight, error=(threadRoot != "" ? replyError : sendError), edit=composerEdited, keyboardHeight=viewport.keyboardHeight, barResized=barResized, began=began, ended=keysEnded, send=composerSent, menuOpened=addPressed, overKeyboard=overKeyboard, actionsOpen=(overKeyboard and actionsOpen), voiceable=(threadRoot == "" and conversation.isAgent), voice=openVoice, live=voiceLive, endVoice=hangUp, control=controlKey, selection=controlValue, revision=controlRevision, answer=(agentState.callKey == callKey ? agentState.callAnswer : ""), callStatus=(agentState.callKey == callKey ? agentState.callStatus : ""), callError=(agentState.callKey == callKey ? agentState.callError : ""), reduced=viewport.prefersReducedMotion, placeCall=placeCall, forgetCall=forgetCall)
                 // Nova's bars, above the field in the composer's bar, which hide
                 // while the composer writes a thread's reply: a question to allow
                 // a step rises into place above the chips (`panelIn`), and the
-                // chips are there from the conversation's first frame
-                if agentState.pendingStepId != ""
-                  column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
-                    AgentApprovalCard(label=agentState.pendingLabel, approve=approveAgent, deny=denyAgent)
-                if threadRoot == "" and conversation.isAgent
-                  AgentToolbar(model=agentModel, answering=(agentActive or pending(changed)), openCatalog=openExamples, openContext=openMemory, sendPrompt=sendStarter)
+                // chips are there from the conversation's first frame. They fade
+                // out during a call and keep their place, so the field stays put
+                column opacity=(voiceLive ? 0 : 1) transition=(viewport.prefersReducedMotion ? "none" : "opacity 0.2s ease") pointer-events=(voiceLive ? "none" : "auto") aria-hidden=voiceLive
+                  if agentState.pendingStepId != ""
+                    column animation=(viewport.prefersReducedMotion ? "none" : "panelIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both")
+                      AgentApprovalCard(label=agentState.pendingLabel, approve=approveAgent, deny=denyAgent)
+                  if threadRoot == "" and conversation.isAgent
+                    AgentToolbar(model=agentModel, answering=(agentActive or pending(changed)), openCatalog=openExamples, openContext=openMemory, sendPrompt=sendStarter)
         if entry.name == "inbox"
           // Its ground is the platform's: beside the conversation, UIKit's
           // sidebar, from the first frame, before its rows have loaded
