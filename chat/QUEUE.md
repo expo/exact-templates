@@ -11,6 +11,9 @@
 
 ## Conversation UI
 
+- **Join each app card's app in the data module** (2026-12-16). `AppCard` in `agent.contract` finds its app with `agentApps.filter`, so each update walks every shown row times every app in the conversation, and Exact warns (`lower-row-lookup`). With a handful of apps per conversation it costs little; giving a card's block its app where the transcript's source reads its messages would remove the walk.
+- **The transcript's offset holds still while Nova adds to it** (2026-12-15, reported on the phone). After a send, when Nova's reply arrives, or when its text, cards and a built app grow, the transcript can slide up and down. Several decisions move the offset: `following` (`heldEnd`, `endKey`), `revealedRow`, the `scrollIntoView` calls in `sendText`, `handOff` and `revealFound`, the send's flight, Exact's own scroll anchoring, and inset changes (the keyboard, `barResized`). Record, per frame on the phone, the content height, insets, offset and which decision moved it; read the cause from that; then make the offset one function of content, insets and where the reader is. Exact's branch `ide/scroll-pan-trace` keeps a pan admission trace from earlier probes.
+
 - Mark a conversation read only while the app is in front. Check launch selection on a portrait iPad and the first frame after reopening a conversation outside the first page.
 - Keep the tapped row steady when a disclosure changes height. Check hit testing during a deletion or a send that scrolls the list. A swipe can reach a neighboring row while rows are moving.
 - Check the row highlight, menu position, avatar alignment and preview width while scrolling or rotating with a preview open. Cover committing a preview through the platform gesture.
