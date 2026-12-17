@@ -268,9 +268,9 @@ component ExactChat
   // key the answer is saved under, and once the transcript has that message
   // the saved one takes the same row, so nothing is removed and added
   derive liveKey = agentState.contact == openId ? agentState.streamKey : ""
-  // The step Nova is on (making a poll), beside its dots while it answers;
-  // its thinking and writing show as themselves, in the disclosure and the card
-  derive agentStatus = agentState.streamStatus == "tool_use" ? agentState.streamLabel : ""
+  // What Nova is doing while it answers, in a few words: the heading of its
+  // newest thought, or its step (making a poll)
+  derive agentStatus = agentState.streamLabel
   derive answering = liveKey != "" and not loaded.map(m => m.id).includes(liveKey)
   derive streamShown = answering and atEnd and flying == ""
   derive streamRuns = streamShown and not viewport.prefersReducedMotion ? agentState.streamRuns : []

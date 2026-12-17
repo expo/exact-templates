@@ -628,6 +628,28 @@ component PollCard
             row height=4 border-radius=2 overflow="hidden" background-color="light-dark(#e5e8f0, #252936)"
               box height=4 border-radius=2 width=`${votePercent(choice.votes, message.pollTotalVotes)}%` background-color=(choice.voted ? "-exact-system-blue" : "light-dark(#8fa4c8, #4d5f80)") -exact-layout-transition="-exact-spring(157.914, 25.1327, 1)"
 
+// A highlight sweeps across a status while Nova works: a brighter copy of the
+// words in a window that slides over them, the copy sliding back as far so its
+// letters stay on the base's. Both slide on Core Animation's clock, in step.
+keyframes sweep
+  from translate="-100% 0"
+  to translate="100% 0"
+
+keyframes unsweep
+  from translate="100% 0"
+  to translate="-100% 0"
+
+component Shimmer
+  props
+    words: string
+    reduced: bool
+  view
+    box position="relative" min-width=0 aria-label=words
+      text words font="-exact-caption1" font-weight=600 color="-exact-secondary-label" white-space="nowrap" aria-hidden=true
+      if not reduced
+        box position="absolute" top=0 bottom=0 left=0 right=0 overflow="clip" mask-image="linear-gradient(90deg, transparent 25%, black 50%, transparent 75%)" animation="sweep 1.6s linear infinite" aria-hidden=true
+          text words font="-exact-caption1" font-weight=600 color="-exact-label" white-space="nowrap" animation="unsweep 1.6s linear infinite"
+
 // Nova's answer, the same row from its first frame of thinking to the saved
 // message. The transcript owns the motion of the row as it grows.
 // Keep its last line, actions and optional next step in the same flow.
@@ -689,11 +711,15 @@ component AgentMessageRow
         row justify-content="flex-start" margin-bottom=6
           text message.quoted class=AgentDetail border-left="2px solid -exact-separator" padding-left=8 max-width="85%" font-size="0.764706rem" line-clamp=2
       column max-width="38rem" gap=6 animation=(cardArrival ? "appear 155ms 120ms ease-out both" : "none")
-        if hasWork
+        if hasWork or live
           column gap=4
             button appearance="none" press=toggleThinking testId=`thinking-toggle-${message.id}` aria-expanded=showThinking display="flex" flex-direction="row" align-items="center" gap=6 padding="4px 8px" border-radius=10 align-self="flex-start" background-color="light-dark(#eef1f7, #1e2128)" -exact-hit-slop="10px 0px"
               image "symbol:sparkles" aria-hidden=true font-size="0.764706rem" color="-exact-system-blue"
-              text workLabel font="-exact-caption1" font-weight=600 class=AgentDetail
+              // While Nova works, what it is doing in a few words, shimmering
+              if live
+                Shimmer(words=(status != "" ? status : "Thinking"), reduced=reduced)
+              else
+                text workLabel font="-exact-caption1" font-weight=600 class=AgentDetail
               image "symbol:forward-chevron" aria-hidden=true font-size="0.647059rem" color="-exact-secondary-label" rotate=(showThinking ? "90deg" : "0deg") transition=(reduced ? "none" : "rotate -exact-spring(438.65, 41.888, 1)")
             // Its height follows on the same spring as the chevron: the one a
             // collection view's batch update moves its cells on (0.3 s, no
@@ -724,13 +750,7 @@ component AgentMessageRow
         column testId=`agent-footer-${message.id}` gap=6 flex-shrink=0 animation=(arriving and not live and not reduced and not standaloneCard ? "appear 150ms ease-out" : "none")
           row testId=(live ? "agent-live-status" : `agent-actions-${message.id}`) align-items="center" gap=6 height="1.75rem" flex-wrap="nowrap" flex-shrink=0
             if live and not hasAnswer
-              row align-items="center" gap=6 min-width=0 padding-left=6
-                row gap=3 align-items="center" aria-hidden=true flex-shrink=0
-                  box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out infinite alternate")
-                  box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out 0.2s infinite alternate")
-                  box width=5 height=5 border-radius=2.5 background-color="-exact-label" opacity=0.35 animation=(reduced ? "none" : "dot 1.2s ease-in-out 0.4s infinite alternate")
-                if status != ""
-                  text status font="-exact-caption1" class=AgentDetail min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+              row min-width=0
             else if not live
               button appearance="none" press=copyAnswer testId=`copy-agent-${message.id}` aria-label="Copy response" class=AgentAction min-width=(iconsOnly ? 44 : 0) justify-content="center"
                 box font-size="0.764706rem"

@@ -9,6 +9,7 @@
 import { resolve } from 'node:path';
 import { recordDesign } from '../studio/feedback.mjs';
 import { preview } from '../studio/design.mjs';
+import { statusOf } from './lib/status.mjs';
 import { EFFECTS, createServiceApi, partitions, serviceOps } from '../generated.ts';
 import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './lib/providers.mjs';
 import { buildFormattingPayload, parseRichBlocks, toPlainText } from './lib/rich.mjs';
@@ -100,6 +101,7 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
       let thinkEndedAt = 0;
       let streamedBody = '';
       let turnThinking = '';
+      let shown = '';
       await updateRun(api, chat, run, { status: 'thinking', summary: 'Thinking', model });
       draft.replace({ status: 'thinking', label: 'Thinking', thinking: thinking.slice(0, DRAFT_CHARS), body: '', startedAt });
 
@@ -114,6 +116,12 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
           cancelled.soon();
           turnThinking += delta;
           appendCapped(draft, 'thinking', delta);
+          // The status line reads the newest heading of the reasoning's summary
+          const status = statusOf(turnThinking);
+          if (status && status !== shown) {
+            shown = status;
+            draft.patch({ label: status });
+          }
         },
         onChunk: (delta) => {
           cancelled.soon();
