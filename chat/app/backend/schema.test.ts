@@ -472,6 +472,34 @@ describe('voice calls', () => {
   });
 });
 
+describe('apps', () => {
+  test('the agent saves an app once under its key, within its sizes, which members read and the agent revises from the newest', async () => {
+    const [, alex] = await people(harness, 'sam', 'alex');
+    await chat(harness, 'room', 'group', 'sam', 'alex');
+    const app = { key: 'a1', title: 'Snake', program: 'component App\n  view\n    text "Snake"', plan: 'AAEC', script: '', logic: '', receipt: '' };
+    expect((await harness.service.ops.saveApp('room', { ...app, title: '' })).code).toBe('TITLE_SIZE');
+    expect((await harness.service.ops.saveApp('room', { ...app, program: 'x'.repeat(16001) })).code).toBe('PROGRAM_SIZE');
+    expect((await harness.service.ops.saveApp('room', { ...app, plan: 'A'.repeat(32001) })).code).toBe('PLAN_SIZE');
+    expect((await harness.service.ops.saveApp('room', { ...app, script: 'x'.repeat(8001) })).code).toBe('SCRIPT_SIZE');
+    expect((await harness.service.ops.saveApp('room', { ...app, logic: 'A'.repeat(12001) })).code).toBe('LOGIC_SIZE');
+    expect((await harness.service.ops.saveApp('room', { ...app, receipt: '{'.repeat(2001) })).code).toBe('RECEIPT_SIZE');
+    orThrow(await harness.service.ops.saveApp('room', app));
+    expect((await harness.service.ops.saveApp('room', app)).code).toBe('KEY_TAKEN');
+    // A revision comes minutes later, never in the same millisecond
+    await harness.dev.advanceTime(60_000);
+    // The revision has TypeScript: its script, bytecode and receipt travel with it
+    const scripted = { ...app, key: 'a2', title: 'Snake, faster', script: 'export const grants = "";', logic: 'xBg=', receipt: '{"abi":1}' };
+    orThrow(await harness.service.ops.saveApp('room', scripted));
+    const last = (await harness.service.queries.lastApp({ partition: partitions.chats('room') })).data?.rows;
+    expect(last?.map(row => [row._key, row.script])).toEqual([['a2', scripted.script]]);
+    await synced(alex, 'room');
+    expect(alex.read.apps('room').map(row => [row._key, row.title, row.plan, row.logic, row.receipt])).toEqual([
+      ['a1', 'Snake', 'AAEC', '', ''],
+      ['a2', 'Snake, faster', 'AAEC', 'xBg=', '{"abi":1}'],
+    ]);
+  });
+});
+
 // The payloads of the effects of a type the server holds, in the order they were emitted
 async function effects(type: string): Promise<unknown[]> {
   return (await harness.dev.service.listEffects({ opTags: [type], state: 'all' })).map(e => e.payload);

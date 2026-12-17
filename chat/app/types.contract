@@ -234,6 +234,15 @@ shape AgentMemoryInfo
   key: string
   value: string
 
+// An app Nova built in the conversation: its key, which its card names, its
+// title, and the plan Exact compiled, in base64
+shape AgentApp
+  key: string
+  title: string
+  plan: string
+  logic: string
+  receipt: string
+
 shape StreamRun
   id: string
   start: number
@@ -270,6 +279,7 @@ shape AgentState
   callStatus: string
   callAnswer: string
   callError: string
+  apps: AgentApp[]
 
 // A message chosen to share, its text kept as it is chosen
 shape ChosenMessage

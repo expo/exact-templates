@@ -235,6 +235,16 @@ export interface AgentMemoryInfo {
   value: string;
 }
 
+/** An app the agent built in the conversation: its key, which its card names, its title, and its plan in base64 */
+export interface AgentApp {
+  key: string;
+  title: string;
+  plan: string;
+  /** The bytecode of the app's TypeScript, in base64, and its bake's module receipt; empty for a Contract app */
+  logic: string;
+  receipt: string;
+}
+
 /** The current draft, the active or most recent run, and the conversation’s settings. */
 export interface AgentState {
   contact: string;
@@ -264,6 +274,7 @@ export interface AgentState {
   callStatus: string;
   callAnswer: string;
   callError: string;
+  apps: AgentApp[];
 }
 
 /** An empty Thread placeholder for an unknown or not-yet-loaded conversation. */
@@ -283,7 +294,7 @@ export function emptyAgentState(contact = ''): AgentState {
     pendingStepId: '', pendingLabel: '',
     enabled: true, mode: 'mention', requireApproval: false, canAdd: false,
     memory: [],
-    callKey: '', callStatus: '', callAnswer: '', callError: '',
+    callKey: '', callStatus: '', callAnswer: '', callError: '', apps: [],
   };
 }
 

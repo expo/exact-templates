@@ -785,7 +785,8 @@ describe('the model client', () => {
         input: [{ role: 'user', content: 'Sam: search for pastries' }, { role: 'user', content: expect.stringContaining('"tool":"remember"') }],
         tools: expect.arrayContaining([{ type: 'function', name: tool.name, description: tool.description, parameters: tool.parameters, strict: false }]),
       })]);
-      expect((bodies[0]!.tools as { name: string }[]).length).toBe(TOOL_DEFS.length);
+      // The builder is off until `builder.enabled`, so every tool goes but make_app
+      expect((bodies[0]!.tools as { name: string }[]).map(t => t.name)).toEqual(TOOL_DEFS.map(t => t.name).filter(name => name !== 'make_app'));
 
       // A mode the configuration maps carries its reasoning effort
       const fast = generateTurn({
@@ -846,7 +847,7 @@ describe('the model client', () => {
       for (const name of names) {
         delete process.env[name];
       }
-      expect(await loadProviderConfig(projectDir)).toEqual({ apiKey: '', keychain: '', baseUrl: 'http://127.0.0.1:4410/v1', api: 'chat', model: 'mock-gpt-5-thinking', models: undefined, retryDelayMs: 150, idleTimeoutMs: 45_000 });
+      expect(await loadProviderConfig(projectDir)).toEqual({ apiKey: '', keychain: '', baseUrl: 'http://127.0.0.1:4410/v1', api: 'chat', model: 'mock-gpt-5-thinking', models: undefined, builder: {}, retryDelayMs: 150, idleTimeoutMs: 45_000 });
       mkdirSync(join(projectDir, 'data'));
       file({ keychain: 'OPENAI_API_KEY', model: 'gpt-6.2-sol' });
       expect(await loadProviderConfig(projectDir)).toMatchObject({ apiKey: '', keychain: 'OPENAI_API_KEY', baseUrl: 'https://api.openai.com/v1', api: 'responses', model: 'gpt-6.2-sol' });

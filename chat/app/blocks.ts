@@ -364,6 +364,10 @@ function readCard(raw: Record<string, unknown>, id: string): RichBlock {
     const rows = [first, second].map((part, i): RichRow => ({ id: i ? 'b1' : 'a0', key: part.value, value: part.text }));
     return block(id, 'card', { text: 'chat', title: text(card.title, 60) || 'Chat', tone: cardTones.has(tone) ? tone : 'info', lines, rows });
   }
+  // An app Nova built (`make_app`): its key in the conversation's apps, which the card runs
+  if (lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'text' && first.name === 'novaApp' && first.copy) {
+    return block(id, 'card', { text: 'app', title: text(card.title, 60) || 'App', design: first.copy, lines });
+  }
   if (lines.length === 1 && lines[0]?.leaves.length === 1 && first?.kind === 'text' && first.name === 'novaDesign' && first.copy) {
     if (first.copy === dropFourSource) {
       return block(id, 'card', { text: 'drop', title: text(card.title, 60) || 'Drop four', board: dropBoard(), lines });

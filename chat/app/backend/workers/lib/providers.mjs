@@ -19,10 +19,12 @@ const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 /**
  * The model to call: `data/agent-provider.json` in `projectDir` (`apiKey`, `keychain`, `baseUrl`, `api`, `model`,
  * `models`, `retryDelayMs`, `idleTimeoutMs`), under the environment's `AGENT_API_KEY`, `AGENT_KEYCHAIN`, `AGENT_BASE_URL`,
- * `AGENT_API` and `AGENT_MODEL`. `keychain` names the login keychain item that holds the key by its service, which
+ * `AGENT_API` and `AGENT_MODEL`, and `AGENT_BUILDER` (`1` turns the app builder on) and `AGENT_BUILDER_EXACT`. `keychain` names the login keychain item that holds the key by its service, which
  * each turn reads when there is no `apiKey`. With no key and no base URL it is Mock GPT on its default port; with a key
  * alone, OpenAI. `api` is `responses` for OpenAI and `chat` (chat completions) for other servers. `models` maps the
- * model a conversation asks for (`resolveModel`) to one of this server's, `{ model, effort }`.
+ * model a conversation asks for (`resolveModel`) to one of this server's, `{ model, effort }`. `builder` sets the app
+ * builder's `model`, `effort` and `exact`, the Exact checkout whose compiler builds its plans, and `enabled`, which
+ * offers it to the agent (`appsEnabled`).
  */
 export async function loadProviderConfig(projectDir) {
   let file = {};
@@ -41,6 +43,12 @@ export async function loadProviderConfig(projectDir) {
     api: process.env.AGENT_API ?? file.api ?? (baseUrl.replace(/\/$/, '') === OPENAI ? 'responses' : 'chat'),
     model: process.env.AGENT_MODEL ?? file.model ?? (apiKey || keychain ? 'gpt-4.1-mini' : MOCK_MODEL),
     models: file.models,
+    // The app builder's model, effort and Exact checkout (`studio/builder.mjs`), where they differ from the defaults
+    builder: {
+      ...file.builder,
+      ...(process.env.AGENT_BUILDER ? { enabled: process.env.AGENT_BUILDER === '1' } : {}),
+      ...(process.env.AGENT_BUILDER_EXACT ? { exact: process.env.AGENT_BUILDER_EXACT } : {}),
+    },
     // The wait before the first retry, which doubles for each one after
     retryDelayMs: file.retryDelayMs ?? 150,
     // How long a stream may send nothing before the turn fails
@@ -62,6 +70,11 @@ export function resolveModel(config, ctx) {
   return { model: chosen?.model ?? config.model, effort: chosen?.effort };
 }
 
+/** Whether the agent offers `make_app`: on the Responses API, which the builder calls, once `builder.enabled` is set */
+export function appsEnabled(config) {
+  return config.api === 'responses' && config.builder?.enabled === true;
+}
+
 /** The model to call for a conversation (`resolveModel`) */
 export function resolveEffectiveModel(config, ctx) {
   return resolveModel(config, ctx).model;
@@ -69,18 +82,22 @@ export function resolveEffectiveModel(config, ctx) {
 
 // How an answer is laid out, which the app draws (`blocks.ts`): Markdown for what is read, and cards the model composes
 // from parts for what a person sets or presses. The parts are the app's own list, so the two cannot disagree.
-const ANSWER_FORMAT = [
+// An app Nova builds with Exact (`make_app`), on the Responses API, which the builder calls; elsewhere, a design the
+// card's interpreter runs (`designPrompt`)
+const APPS_PROMPT = 'For a game, a tool, or anything a person would play with beyond a card, call make_app; it builds the app with Exact and attaches it under your answer. Never write the app’s code in your answer.';
+
+const answerFormat = apps => [
   'Answer in Markdown: headings, short paragraphs, lists, `- [ ]` checklists a person can tick, tables, fenced code, and callouts (`> [!tip]`, `[!info]`, `[!warning]` or `[!success]` with a title, then `>` lines).',
   'When the person would act on your answer (choose, set a number, tick things, press), add a card: a ```ui fence holding JSON {"title": "…", "tone": "neutral|info|success|warning", "lines": [[part, part], [part]]}. A line lays its parts side by side, sharing its width; give each input its own line. Mix parts as the task needs, and keep a card to what the person will use. Each part is {"kind": …} with its words in "text" and:',
   ...Object.entries(leafKinds).map(([kind, reads]) => `- ${kind}: ${reads}`),
-  designPrompt,
+  apps ? APPS_PROMPT : designPrompt,
   'Normally finish with the answer alone. Only if one specific next question would materially advance the person’s stated goal, append a separate final ```ui fence containing {"lines":[[{"kind":"button","name":"novaNextStep","text":"…"}]]}. Use their voice and language, at most 90 characters. Omit it for completed tasks, direct facts, cards and generic invitations. Never suggest a question the answer already covers.',
   'A button’s `{name}` is what the person set: a choice’s text, a number with its unit, a check’s text when ticked, and `{checked}` every ticked check. A button stays off until each value it names is set. What it sends shows as the person’s own message, so word it as they would.',
 ].join('\n');
 
 /** The system prompt: the agent's own, how to lay out an answer, the conversation's instructions, its people, title and memory */
-export function buildSystemPrompt(ctx) {
-  const parts = [ctx.agent?.systemPrompt ?? 'You are Nova, a concise, helpful AI assistant inside Chat.', ANSWER_FORMAT];
+export function buildSystemPrompt(ctx, { apps = false } = {}) {
+  const parts = [ctx.agent?.systemPrompt ?? 'You are Nova, a concise, helpful AI assistant inside Chat.', answerFormat(apps)];
   if (ctx.config?.instructions) {
     parts.push(`Conversation instructions: ${ctx.config.instructions}`);
   }
@@ -116,7 +133,7 @@ export async function generateTurn({ config, systemPrompt, messages, toolResults
     method: 'POST',
     signal,
     headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-    body: JSON.stringify(api.request({ ...resolveModel(config, ctx), systemPrompt, history })),
+    body: JSON.stringify(api.request({ ...resolveModel(config, ctx), systemPrompt, history, apps: appsEnabled(config) })),
   }, { signal, delayMs: config.retryDelayMs });
   if (!response.ok) {
     throw new Error(`The model's server answered HTTP ${response.status}: ${await response.text()}`);
@@ -158,7 +175,7 @@ const CHAT_COMPLETIONS = {
     stream: true,
     stream_options: { include_usage: true },
     messages: [{ role: 'system', content: systemPrompt }, ...history],
-    tools: TOOL_DEFS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
+    tools: TOOL_DEFS.filter(t => t.name !== 'make_app').map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
   }),
   read(json, turn, emit) {
     if (json?.usage) {
@@ -191,14 +208,14 @@ const CHAT_COMPLETIONS = {
 // (https://platform.openai.com/docs/api-reference/responses-streaming)
 const RESPONSES = {
   path: 'responses',
-  request: ({ model, effort, systemPrompt, history }) => ({
+  request: ({ model, effort, systemPrompt, history, apps }) => ({
     model,
     stream: true,
     store: false,
     instructions: systemPrompt,
     input: history,
     reasoning: { summary: 'auto', ...(effort ? { effort } : {}) },
-    tools: TOOL_DEFS.map(t => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false })),
+    tools: TOOL_DEFS.filter(t => apps || t.name !== 'make_app').map(t => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false })),
   }),
   read(json, turn, emit) {
     switch (json?.type) {
@@ -237,7 +254,7 @@ const RESPONSES = {
 
 // Retries a status that says the server failed for a moment, and a request that did not reach it, twice, waiting
 // `delayMs` and then twice that (or the server's `retry-after`, up to 2 s), with a little jitter
-async function fetchWithRetry(url, init, { signal, delayMs, retries = 2 }) {
+export async function fetchWithRetry(url, init, { signal, delayMs, retries = 2 }) {
   for (let attempt = 0; ; attempt++) {
     let wait;
     try {
@@ -269,7 +286,7 @@ function sleep(ms, signal) {
 }
 
 // The `data:` payloads of a server-sent event stream, failing when the stream sends nothing for `idleTimeoutMs`
-async function* readSSE(stream, { signal, idleTimeoutMs }) {
+export async function* readSSE(stream, { signal, idleTimeoutMs }) {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -303,7 +320,7 @@ function* payloadsOf(lines) {
   }
 }
 
-function parsed(text) {
+export function parsed(text) {
   try {
     return JSON.parse(text);
   } catch {

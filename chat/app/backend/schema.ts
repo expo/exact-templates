@@ -221,6 +221,22 @@ export const app = defineSchema({
             ended_at: f.int({ min: 0 }),
           },
         }),
+        // The apps Nova built for the conversation (`studio/builder.mjs`), each its Contract program and the plan
+        // Exact compiled from it, in base64, which a message's card runs; an app with TypeScript, its script, the
+        // bytecode baked from it, in base64, and the bake's module receipt
+        apps: collection({
+          fields: {
+            title: f.text({ minChars: 1, maxChars: 60, required: true }),
+            program: f.text({ minChars: 1, maxChars: 16000, required: true }),
+            plan: f.text({ minChars: 1, maxChars: 32000, required: true }),
+            script: f.text({ maxChars: 8000 }),
+            logic: f.text({ maxChars: 12000 }),
+            receipt: f.text({ maxChars: 2000 }),
+            made_at: f.int({ required: true, default: 'nowMs' }),
+          },
+          orderBy: ['made_at'],
+          indexes: [['made_at']],
+        }),
       },
     }),
 
@@ -288,6 +304,12 @@ export const app = defineSchema({
       readsGroups: ['chats'],
       params: { key: 'Text' },
       plan: { collection: 'voiceCalls', keyParam: 'key', single: true, selectFields: ['started_by', 'status', 'offer'] },
+    }),
+    // The conversation's newest app, whose program the agent revises
+    lastApp: defineQuery({
+      audience: 'Service',
+      readsGroups: ['chats'],
+      plan: { collection: 'apps', orderBy: { field: 'made_at', descending: true }, defaultLimit: 1, maxLimit: 1 },
     }),
     // A run's status, which the agent checks while it streams to stop when someone cancels
     runStatus: defineQuery({
@@ -1028,6 +1050,34 @@ app.op('voiceEnded', { partitions: 1, caller: 'ServiceOnly', params: { key: 'Tex
       offer: null,
       answer: null,
       ended_at: nowMs,
+    }),
+  ])
+  .build();
+
+// Saves an app the agent built for the conversation, under the key its message's card names
+app.op('saveApp', {
+  partitions: 1,
+  caller: 'ServiceOnly',
+  params: { key: 'Text', title: 'Text', program: 'Text', plan: 'Text', script: 'Text', logic: 'Text', receipt: 'Text' },
+})
+  .reads((r, p) => [r.row('app', { collection: 'apps', key: p.key, mustBeAbsent: 'KEY_TAKEN' })])
+  .guards((ex, { params }) => [
+    [ex.between(ex.charLen(params.title), 1, 60), 'TITLE_SIZE'],
+    [ex.between(ex.charLen(params.program), 1, 16000), 'PROGRAM_SIZE'],
+    [ex.between(ex.charLen(params.plan), 1, 32000), 'PLAN_SIZE'],
+    [ex.between(ex.charLen(params.script), 0, 8000), 'SCRIPT_SIZE'],
+    [ex.between(ex.charLen(params.logic), 0, 12000), 'LOGIC_SIZE'],
+    [ex.between(ex.charLen(params.receipt), 0, 2000), 'RECEIPT_SIZE'],
+  ])
+  .writes((w, { params, nowMs }) => [
+    w.put('app', {
+      title: params.title,
+      program: params.program,
+      plan: params.plan,
+      script: params.script,
+      logic: params.logic,
+      receipt: params.receipt,
+      made_at: nowMs,
     }),
   ])
   .build();

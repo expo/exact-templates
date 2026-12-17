@@ -21,6 +21,7 @@ Keywords: chat, messaging, groups, mentions, inbox, transcript, split view, comp
 | Open Examples or Memory in Nova’s conversation. Tap the waveform in the empty composer for Voice. | `AgentExamplesSheet`, `AgentMemorySheet`, `AgentVoiceSheet` and `LiveVoiceBar` in `agent.contract` |
 | Turn on Ask Before Acting and ask Nova to make a poll. | `AgentApprovalCard` and `PollCard` in `agent.contract`, `awaitApproval` and `decideAgentStep` in `backend/schema.ts` |
 | Ask Nova for a scoreboard, change the scoring rule or play four in a row. | `RichContent` in `agent.contract`, `board.ts` and [custom interfaces](app/backend/README.md#custom-interfaces) |
+| With the app builder on (`backend/README.md`), ask Nova for a game. On iOS the app it builds runs in its message. | `make_app` in `backend/workers/lib/tools.mjs`, `backend/studio/builder.mjs`, `AppCard` in `agent.contract` |
 | Tap Arcade and steer through a 3D course. | `backend/arcade.mjs` builds the course. `gpu/src/game.rs`, `scene.rs` and `world.wgsl` handle play, geometry and lighting. |
 
 ## Files

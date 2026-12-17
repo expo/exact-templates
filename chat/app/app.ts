@@ -7,7 +7,7 @@ import { answerText, parseFormatting } from './formatting';
 import { peekMessage, summary } from './preview';
 import {
   append, emptyAgentState, emptyThread, kept, latestFirst, loadMore, matched, present, searchLimit, sending, streamText, viewing,
-  windowOf, type AgentMemoryInfo, type AgentState, type Found, type Person, type PollChoiceInfo,
+  windowOf, type AgentApp, type AgentMemoryInfo, type AgentState, type Found, type Person, type PollChoiceInfo,
   type Message, type Replies, type SavedMessage, type StreamText, type Thread, type Window,
 } from './model';
 import { ExactPort, portSchema } from './port';
@@ -214,6 +214,7 @@ const sources: Sources = {
       callStatus: call?.status ?? '',
       callAnswer: call?.answer ?? '',
       callError: call?.error ?? '',
+      apps: read.apps(room).map((row): AgentApp => ({ key: row._key, title: row.title, plan: row.plan, logic: row.logic ?? '', receipt: row.receipt ?? '' })),
     };
   },
 

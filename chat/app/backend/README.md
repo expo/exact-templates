@@ -100,6 +100,20 @@ The script alternative uses the functions in `studio/library.js`. The bridge str
 
 Run `bun studio/build.mjs` after changing the renderer or starters to rebuild `../assets/nova.html` and `../starters.generated.ts`. To make a result selectable, use `user-select="text"` in Contract, `text(value, true)` in a script or `class="selectable"` in HTML. Inputs remain editable.
 
+## Apps Nova builds
+
+With OpenAI's Responses API, Nova can build an app with Exact for a message, and on iOS the message runs it natively. Turn the builder on in `data/agent-provider.json`:
+
+```json
+"builder": { "enabled": true }
+```
+
+`builder.exact` names the Exact checkout that builds the apps, by default the app's own (`.exact/checkout`), and `builder.model` and `builder.effort` choose the model and reasoning effort, by default `model` and `high`. `AGENT_BUILDER=1` and `AGENT_BUILDER_EXACT` set `enabled` and `exact` for one server.
+
+Nova then calls `make_app` for a game or a tool. Sol writes one Contract program, with TypeScript in `app.ts` where the app needs logic, and `studio/builder.mjs` builds it with the checkout's compiler and `exact-js-bake` until it builds without errors, then saves it in the conversation's `apps`. Each server process builds `exact-js-bake` in the checkout before its first app, which takes a minute or two. On iOS the message's card runs the app as a guest app, in a sandbox with no network or storage. Exact's guest tag, `exact-app_experimental`, is experimental and may change or go away. Elsewhere the card shows the app's title.
+
+To try the builder, run `bun studio/try-builder.mjs "<request>" out.contract`, or start a test server with `bun dev.mjs --memory --port 4401 --provider-file`, which answers with `data/agent-provider.json`'s model instead of Mock GPT.
+
 ## Reviewing generated UI
 
 The persistent server keeps UI requests, answers, rejected drafts and preview errors in `data/designs.sqlite`. The Mac bridge records its own requests. For other providers the worker records them. Detection can miss unusual requests. An ordinary suggested reply alone does not count as a design.

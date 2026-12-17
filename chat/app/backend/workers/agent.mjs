@@ -10,8 +10,9 @@ import { resolve } from 'node:path';
 import { recordDesign } from '../studio/feedback.mjs';
 import { preview } from '../studio/design.mjs';
 import { statusOf } from './lib/status.mjs';
+import { buildApp } from '../studio/builder.mjs';
 import { EFFECTS, createServiceApi, partitions, serviceOps } from '../generated.ts';
-import { buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './lib/providers.mjs';
+import { appsEnabled, buildSystemPrompt, generateTurn, loadProviderConfig, resolveEffectiveModel } from './lib/providers.mjs';
 import { buildFormattingPayload, parseRichBlocks, toPlainText } from './lib/rich.mjs';
 import { logError, runFromEnvironment, watch } from './lib/service.mjs';
 import { APPROVALS, phrases } from './lib/tools.mjs';
@@ -62,9 +63,17 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
   const replyKey = `${ctx.run.triggerMessage}.reply`;
   const stopped = new AbortController();
   signal.addEventListener('abort', () => stopped.abort(), { once: true });
-  const draft = service.createStreamPublisher({ partition: partitionOf(chat), key: run, messageKey: replyKey, signal: stopped.signal });
+  // The run holds its effect's lease while it streams, renewed at half the lease, since a turn or a tool (an app's
+  // build) can outlast it
+  const draft = service.createStreamPublisher({
+    partition: partitionOf(chat),
+    key: run,
+    messageKey: replyKey,
+    signal: stopped.signal,
+    autoRenewLease: { effectId: effect.effectId, leaseToken: effect.leaseToken, leaseMs: 60_000 },
+  });
   const cancelled = watchCancel(service, chat, run, stopped);
-  const tools = { service, api, ctx, chat, run, effect, citations: [] };
+  const tools = { service, api, ctx, chat, run, effect, citations: [], apps: [], draft, config: providerConfig, signal: stopped.signal };
   let nextPos = ctx.steps.length;
   const toolResults = [];
   let thinking = ctx.run.thinking ?? '';
@@ -88,7 +97,7 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
       }
     }
 
-    const systemPrompt = buildSystemPrompt(ctx);
+    const systemPrompt = buildSystemPrompt(ctx, { apps: appsEnabled(providerConfig) });
     const messages = toLlmMessages(ctx);
     const requireApproval = Boolean(ctx.config?.requireApproval ?? ctx.agent?.requireApproval ?? false);
     let finalMarkdown = '';
@@ -184,10 +193,15 @@ async function handleRun({ service, api, projectDir, turn }, effect, signal) {
     }
     finalMarkdown ||= 'Done.';
     feedback.response = finalMarkdown;
+    // The app the run built goes under the answer as its card, the last where it built more than one
+    for (const app of tools.apps.slice(-1)) {
+      finalMarkdown += `\n\n\`\`\`ui\n${JSON.stringify({ title: app.title, lines: [[{ kind: 'text', name: 'novaApp', text: 'App', copy: app.key }]] })}\n\`\`\``;
+    }
     let blocks = parseRichBlocks(finalMarkdown, tools.citations);
-    if (blocks.some(block => block.design)) {
+    const designs = blocks.filter(block => block.design && block.text !== 'app');
+    if (designs.length > 0) {
       try {
-        for (const block of blocks.filter(block => block.design)) {
+        for (const block of designs) {
           await preview(JSON.parse(block.design).source);
         }
       } catch (e) {
@@ -307,10 +321,41 @@ async function executeTool(tools, name, args, nextPos) {
   }
 }
 
-async function runTool({ service, api, ctx, chat, run }, name, args) {
+async function runTool({ service, api, ctx, chat, run, apps, draft, config, signal }, name, args) {
   const nameOf = account => ctx.members.find(m => m.principal === account)?.person?.short ?? account;
   const trigger = ctx.run.triggerMessage;
   switch (name) {
+    case 'make_app': {
+      const request = String(args.request ?? '').trim().slice(0, 2000);
+      if (!request) {
+        throw new Error('Say what the app should be.');
+      }
+      const last = args.revise ? (await service.queryFn('lastApp', { partition: partitionOf(chat) })).data.rows[0] : undefined;
+      const previous = last && { program: last.program, script: last.script ?? '' };
+      const app = await buildApp({
+        config,
+        request,
+        previous,
+        signal,
+        onStatus: status => draft.patch({ label: status }),
+        onThinking: delta => appendCapped(draft, 'thinking', delta),
+      });
+      const key = `app-${run}-${apps.length}`;
+      const saved = await api.ops.saveApp(chat, {
+        key,
+        title: app.title,
+        program: app.program,
+        plan: app.plan.toString('base64'),
+        script: app.script,
+        logic: app.logic?.toString('base64') ?? '',
+        receipt: app.receipt,
+      });
+      if (!saved.accepted) {
+        throw new Error(`saveApp refused: ${saved.code} ${saved.detail ?? ''}`.trim());
+      }
+      apps.push({ key, title: app.title });
+      return { title: app.title, summary: app.summary, attached: true };
+    }
     case 'search_messages': {
       const q = String(args.query ?? '').trim().slice(0, 100);
       const rows = q ? (await service.queryFn('searchRoom', { partition: partitionOf(chat), q })).data.rows : [];

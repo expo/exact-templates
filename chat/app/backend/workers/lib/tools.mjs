@@ -68,6 +68,22 @@ export const TOOL_DEFS = [
     },
   },
   {
+    name: 'make_app',
+    doing: 'Making the app',
+    done: 'Made the app',
+    verb: 'make the app',
+    description: 'Build an app or game that runs in this conversation, natively, with Exact. Use it whenever the person asks for something to play, tap, drag, set or watch: a game, tool, calculator, timer, tracker, quiz, simulation or visualization. It takes a few minutes and attaches the app under your reply; then say in a sentence or two what you made. Call it once per answer, and if it fails, do not call it again: say what went wrong. To change the app you made last, set revise and say what to change.',
+    mutating: false,
+    parameters: {
+      type: 'object',
+      properties: {
+        request: { type: 'string', description: 'What to build or change, with every detail the person gave' },
+        revise: { type: 'boolean', description: 'Change the last app in this conversation instead of making a new one' },
+      },
+      required: ['request'],
+    },
+  },
+  {
     name: 'create_poll',
     doing: 'Making a poll',
     done: 'Made a poll',

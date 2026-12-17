@@ -953,7 +953,9 @@ component ExactChat
   derive platform = host.platform
   derive savingCard = pending(widgeted)
   derive reduceMotion = viewport.prefersReducedMotion
+  derive agentApps = agentState.apps
   provide
+    agentApps
     reduceMotion
     savingCard
     platform

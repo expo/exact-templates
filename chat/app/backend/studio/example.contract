@@ -1,0 +1,50 @@
+// Tap the lit square before it moves: 30 seconds, a point a hit
+fn cellLabel(i: number, lit: number): string = i == lit ? `Square ${i + 1}, lit` : `Square ${i + 1}`
+
+keyframes pop
+  from scale="0.6"
+  to scale="1"
+
+component App
+  state score = 0
+  state best = 0
+  state lit = 4
+  state playing = false
+  state endsAt = 0
+  state now = 0
+  derive left = max(0, ceil((endsAt - now) / 1000))
+  task clock when playing
+    every(100, tick)
+  task mover when playing
+    every(700, move)
+  action start
+    let t = performanceNow()
+    score = 0
+    playing = true
+    now = t
+    endsAt = t + 30000
+  action tick
+    let t = performanceNow()
+    now = t
+    if t >= endsAt
+      playing = false
+      best = max(best, score)
+  action move
+    lit = (lit + 1 + floor(performanceNow()) % 8) % 9
+  action hit(i: number)
+    if playing and i == lit
+      score = score + 1
+      move()
+  view
+    column gap=16 padding=16 align-items="stretch"
+      row justify-content="space-between" align-items="baseline"
+        text "Quick Tap" font-size=22 font-weight=700
+        text (playing ? `${left}s` : `Best ${best}`) font-variant-numeric="tabular-nums" color="-exact-secondary-label"
+      box display="grid" grid-template-columns="1fr 1fr 1fr" gap=8
+        for i in range(9) key=i
+          button press=hit(i) aria-label=cellLabel(i, lit) height=72 border-radius=16 background-color=(playing and i == lit ? "light-dark(#ff9500, #ff9f0a)" : "light-dark(#e9e9eb, #2c2c2e)") animation=(playing and i == lit ? "pop 160ms ease-out" : "none")
+            text ""
+      row justify-content="space-between" align-items="center"
+        text `Score ${score}` font-size=17 font-weight=600 font-variant-numeric="tabular-nums"
+        button press=start disabled=playing buttonStyle="filled"
+          text (score > 0 ? "Play again" : "Start")

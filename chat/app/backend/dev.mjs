@@ -25,6 +25,8 @@ const { values: options } = parseArgs({ options: {
   apple: { type: 'boolean', default: false },
   fresh: { type: 'boolean', default: false },
   memory: { type: 'boolean', default: false },
+  // A memory server's agent answers with data/agent-provider.json's model instead of Mock GPT
+  'provider-file': { type: 'boolean', default: false },
   port: { type: 'string', default: '4400' },
 } });
 
@@ -39,6 +41,11 @@ if (apple) {
 const temporary = options.memory ? mkdtempDisposableSync(join(tmpdir(), 'chat-workers-')) : undefined;
 if (temporary) {
   process.once('exit', () => temporary.remove());
+  // The workers read their model from their own data folder
+  if (options['provider-file'] && existsSync(join(backend, 'data', 'agent-provider.json'))) {
+    mkdirSync(join(temporary.path, 'data'), { recursive: true });
+    writeFileSync(join(temporary.path, 'data', 'agent-provider.json'), readFileSync(join(backend, 'data', 'agent-provider.json')));
+  }
 } else {
   mkdirSync(join(backend, 'data'), { recursive: true });
 }
@@ -108,7 +115,7 @@ const front = Bun.serve({
 });
 
 const provider = apple ?? await startMockOpenAI(options.memory ? { port: 0 } : {});
-if (options.memory && !apple) {
+if (options.memory && !apple && !options['provider-file']) {
   process.env.AGENT_BASE_URL = provider.v1Url;
 }
 // A worker's wait for effects holds `snapback6 dev`'s admission barrier, which a reset waits on: a second at most

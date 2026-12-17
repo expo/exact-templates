@@ -1,4 +1,4 @@
-use Message, Page, BoardRow, RichBlock, StreamRun, CatalogItem, AgentState, Ink, Secondary, appear, dot from "./types.contract"
+use Message, Page, BoardRow, RichBlock, StreamRun, CatalogItem, AgentState, AgentApp, Ink, Secondary, appear, dot from "./types.contract"
 use stampDay from "./bubble.contract"
 use RowText from "exact:content"
 use getBattery, connection, powerState, BatteryManager, NetworkInformation, PowerState from "@exact/device"
@@ -444,6 +444,8 @@ component RichContent
                 text block.title font="-exact-footnote" font-weight=600 class=Ink
               if block.text != ""
                 text block.text font="-exact-footnote" class=AgentDetail white-space="pre-wrap" overflow-wrap="break-word"
+        else if block.kind == "card" and block.text == "app"
+          AppCard(block=block)
         else if block.kind == "card" and block.design != ""
           Design(block=block, messageId=messageId, widgetUpdate=widgetUpdate)
         else if block.kind == "card" and block.text == "drop"
@@ -627,6 +629,30 @@ component PollCard
               text (message.pollTotalVotes > 0 ? `${choice.votes}` : "") font="-exact-caption1" font-weight=600 font-variant-numeric="tabular-nums" text-align="right" min-width="1.5rem" flex-shrink=0 color=(choice.voted ? "-exact-system-blue" : "-exact-secondary-label")
             row height=4 border-radius=2 overflow="hidden" background-color="light-dark(#e5e8f0, #252936)"
               box height=4 border-radius=2 width=`${votePercent(choice.votes, message.pollTotalVotes)}%` background-color=(choice.voted ? "-exact-system-blue" : "light-dark(#8fa4c8, #4d5f80)") -exact-layout-transition="-exact-spring(157.914, 25.1327, 1)"
+
+// An app Nova built (`make_app`), which Exact runs in the message from the
+// plan the server compiled and its TypeScript's bytecode
+// (`exact-app_experimental`, which may change or go away): on iOS for now, its
+// title elsewhere. Its key keeps a game's state while its row scrolls away and
+// back.
+component AppCard
+  inject
+    agentApps: AgentApp[]
+  props
+    block: RichBlock
+  resource page = exactPage() as shape Page
+  derive app = agentApps.filter(a => a.key == block.design).at(0)
+  derive plan = match app { case some(a) => a.plan, case none => "" }
+  derive logic = match app { case some(a) => a.logic, case none => "" }
+  derive receipt = match app { case some(a) => a.receipt, case none => "" }
+  view
+    column testId="nova-app" class=CardSurface box-sizing="border-box" min-width=0 overflow="clip"
+      if page.platform == "ios" and plan != ""
+        exact-app_experimental plan=plan logic=logic receipt=receipt appTitle=block.title guestKey=block.design width="100%" height=560 testId="nova-app-view"
+      else
+        column padding=12 gap=4
+          text block.title font-weight=600
+          text (plan == "" ? "Getting the app…" : "This app runs in Chat on iPhone.") class=AgentDetail
 
 // A highlight sweeps across a status while Nova works: a brighter copy of the
 // words in a window that slides over them, the copy sliding back as far so its
