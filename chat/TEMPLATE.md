@@ -45,7 +45,7 @@ An iPhone can also [talk to Nova over WebRTC](app/backend/README.md#live-voice-o
 
 ## Verified
 
-At the [pinned Exact commit](exact.json), the generated app’s Chat suite passes on web, macOS and the folded iOS 27.1 Duo simulator. The two-person test covers typing, delivery, previews and read receipts. On the unfolded simulator, the Mac model produced a bill calculator and a French grammar explanation with a suggested exercise. The suggestion survived reopening the conversation and sent its visible text. The voice tests use simulated speech and Realtime events. Live calls, interruption timing and camera capture need a device and a server with a Realtime key.
+At the [pinned Exact commit](exact.json), the generated app’s Chat suite passes on web and macOS. On the folded iOS 27.1 Duo simulator it passes but for two thread tests, which tap the thread before it settles above the keyboard (`QUEUE.md`). The two-person test covers typing, delivery, previews and read receipts. On the unfolded simulator, the Mac model produced a bill calculator and a French grammar explanation with a suggested exercise. The suggestion survived reopening the conversation and sent its visible text. The voice tests use simulated speech and Realtime events. Live calls, interruption timing and camera capture need a device and a server with a Realtime key.
 
 ## Needs
 
